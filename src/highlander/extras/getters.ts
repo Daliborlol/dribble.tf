@@ -8,6 +8,7 @@
 // Two lookups that would otherwise walk long tracks (MEDIC! calls, convars) build small indices lazily, once per
 // extras object, in module-level WeakMaps.
 
+import type { AsyncParser } from '@components/Analyse/Data/AsyncParser'
 import { itemInfo, itemKind, itemName, itemSlot } from '../items'
 
 import { condSet, CPF, HL, RULES, ROUND_STATE, TIMER } from './enums'
@@ -263,12 +264,30 @@ export function eyeZAt(x: HighlanderExtras, p: number, tick: number): number | n
   return z
 }
 
-/** CTFPlayer::GetMaxHealth with the player's items (Gunslinger 150, Kunai 70), overheal not included; null when unknown. */
-export function maxHealthAt(x: HighlanderExtras, p: number, tick: number): number | null {
+/** The player resource is updated every 0.1 s, and the health cache holds a value from up to 3 ticks before it. */
+const MAX_HEALTH_LAG = 10
+
+/**
+ * CTFPlayer::GetMaxHealth with the player's items (Gunslinger 150, Kunai 70), overheal not included; null when unknown.
+ * It belongs to the health the base cache has at the tick: after a class or item change the new maximum arrives a few
+ * ticks later than the new health, so it counts from the tick that health starts.
+ */
+export function maxHealthAt(x: HighlanderExtras, demo: AsyncParser, p: number, tick: number): number | null {
   if (!x.meta.available.resource) return null
   const t = x.players.resource
   const i = trackIndexAt(t, p, tick)
-  return i >= 0 && t.maxHealth[i] > 0 ? t.maxHealth[i] : null
+  if (i < 0) return null
+  let max = t.maxHealth[i]
+  const { healthCache } = demo.playerCache
+  for (let j = i + 1; j < t.offsets[p + 1] && t.ticks[j] - tick <= MAX_HEALTH_LAG; j++) {
+    if (t.maxHealth[j] === max) continue
+    let same = tick
+    while (same < t.ticks[j] && healthCache.get(p, same + 1) === healthCache.get(p, tick)) same++
+    if (same === t.ticks[j]) max = t.maxHealth[j]
+    break
+  }
+  // 1 until the resource has seen the player alive
+  return max > 1 ? max : null
 }
 
 /** Null when alive or unknown. Seconds until m_flNextRespawnTime, never below 0. */

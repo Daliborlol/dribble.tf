@@ -29,7 +29,7 @@ const FocusedPlayerCard = ({ demo, intervalPerTick, entityId }: FocusedPlayerPro
   const hlEnabled = useHlSetting<boolean>('enabled')
   const maxHealthOf = (tick: number) => {
     const p = extras && hlEnabled ? playerIndexOf(extras, entityId) : -1
-    return p >= 0 ? maxHealthAt(extras!, p, tick) : null
+    return p >= 0 ? maxHealthAt(extras!, demo, p, tick) : null
   }
   useStore(state => {
     const focused = playersAt(demo, renderTickOf(state.playback.tick)).byEntity.get(entityId)

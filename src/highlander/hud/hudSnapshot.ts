@@ -236,8 +236,8 @@ function badgesOf(x: HighlanderExtras, p: number, classId: number, alive: boolea
 
 // ─── rows ──────────────────────────────────────────────────────────────────────
 
-function maxHealthOf(x: HighlanderExtras | undefined, p: number, classId: number, tick: number): number {
-  return (x ? maxHealthAt(x, p, tick) : null) ?? HEALTH_MAP[classId] ?? 100
+function maxHealthOf(demo: AsyncParser, x: HighlanderExtras | undefined, p: number, classId: number, tick: number): number {
+  return (x ? maxHealthAt(x, demo, p, tick) : null) ?? HEALTH_MAP[classId] ?? 100
 }
 
 function titleOf(demo: AsyncParser, x: HighlanderExtras | undefined, p: number, name: string, tick: number): string {
@@ -381,7 +381,7 @@ export function computeHudSnapshot(
       teamId: player.teamId,
       classId: player.classId,
       health: player.health,
-      maxHealth: maxHealthOf(x, p, player.classId, tick),
+      maxHealth: maxHealthOf(demo, x, p, player.classId, tick),
       alive,
       respawn,
       badges: x && p >= 0 ? badgesOf(x, p, player.classId, alive, tick, player.chargeLevel) : null,

@@ -295,7 +295,7 @@ export function computeNameplateExtra(input: FxInput, state: FxState): Nameplate
   }
 
   // Items that change the maximum health; a spy drawn as his disguise keeps the class value
-  const maxHealth = drawnAsDisguise ? null : maxHealthAt(x, p, tick)
+  const maxHealth = drawnAsDisguise ? null : maxHealthAt(x, demo, p, tick)
   if (maxHealth !== null && maxHealth !== HEALTH_MAP[classId]) {
     extra.maxHealth = maxHealth
     any = true

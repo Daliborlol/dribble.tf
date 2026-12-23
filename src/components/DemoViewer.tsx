@@ -281,6 +281,11 @@ const Controls = () => {
   const tryApplyPendingSetupCamera = useCallback(() => {
     if (!pendingSetupCameraRef.current || !cameraRef.current) return false
 
+    // A setup that loaded its map gets here before this component has rendered the new scene. The camera reset above
+    // would then undo it, so it waits for the effect below, which runs after the reset.
+    const { bounds: liveBounds, controls } = getState().scene
+    if (liveBounds !== bounds || controls.mode !== controlsMode) return false
+
     const pendingCamera = pendingSetupCameraRef.current
 
     if (pendingCamera.mode === 'rts') {
@@ -303,29 +308,21 @@ const Controls = () => {
     cameraRef.current.updateMatrixWorld()
     pendingSetupCameraRef.current = null
     return true
-  }, [controlsMode])
+  }, [bounds, controlsMode])
 
   const applySetupCamera = useCallback(
     (camera: SavedSetupCamera) => {
       pendingSetupCameraRef.current = camera
 
-      if (camera.mode === 'spectator') {
-        skipSpectatorAutoEnableRef.current = true
-      }
-
-      if (camera.mode === 'rts' && controlsMode !== ControlsMode.RTS) {
-        changeControlsModeAction(ControlsMode.RTS)
-        return
-      }
-
-      if (camera.mode === 'spectator' && controlsMode !== ControlsMode.SPECTATOR) {
-        changeControlsModeAction(ControlsMode.SPECTATOR)
+      if (getState().scene.controls.mode !== camera.mode) {
+        if (camera.mode === 'spectator') skipSpectatorAutoEnableRef.current = true
+        changeControlsModeAction(camera.mode)
         return
       }
 
       tryApplyPendingSetupCamera()
     },
-    [controlsMode, tryApplyPendingSetupCamera]
+    [tryApplyPendingSetupCamera]
   )
 
   useEffect(() => {

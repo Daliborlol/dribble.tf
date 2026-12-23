@@ -34,7 +34,10 @@ export interface TickPlayers {
 const memo = new WeakMap<AsyncParser, [TickPlayers | null, TickPlayers | null]>()
 
 function build(demo: AsyncParser, tick: number): TickPlayers {
-  const list = demo.getPlayersAtTick(tick).filter(({ connected, teamId }) => connected && (teamId === 2 || teamId === 3))
+  // `connected` is stored per 16 ticks, positions per tick: a player who just left is at 0,0,0, which means no data
+  const list = demo
+    .getPlayersAtTick(tick)
+    .filter(({ connected, teamId, position: { x, y, z } }) => connected && (teamId === 2 || teamId === 3) && (x !== 0 || y !== 0 || z !== 0))
   const byEntity = new Map<number, CachedPlayer>()
   let roster = ''
   for (const player of list) {

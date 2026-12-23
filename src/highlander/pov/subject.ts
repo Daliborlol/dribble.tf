@@ -130,6 +130,8 @@ export function aliveWithActorAt(demo: AsyncParser, p: number, tick: number): bo
   if (p < 0 || p >= demo.nextMappedPlayer) return false
   if (baseHealthAt(demo, p, tick) <= 0) return false
   if (!demo.playerCache.connectedCache.get(p, tick)) return false
+  const { x, y, z } = demo.playerCache.positionCache.getPosition(p, tick)
+  if (x === 0 && y === 0 && z === 0) return false // he just left: tickData's playersAt drops him too
   const team = demo.playerCache.metaCache.getMeta(p, tick).teamId
   return team === 2 || team === 3
 }

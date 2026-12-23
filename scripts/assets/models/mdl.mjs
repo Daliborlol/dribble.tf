@@ -71,6 +71,35 @@ export function mdlSequences(buf) {
   return out
 }
 
+// The bodygroup events of every local sequence that has any (mstudioevent_t, 80 bytes: cycle, event, type, 64 bytes
+// of options and the event's name), in cycle order. AE_CL_ENABLE_BODYGROUP and AE_CL_DISABLE_BODYGROUP name a group
+// and mean its models 1 and 0; AE_CL_BODYGROUP_SET_VALUE gives the model after the name.
+//
+//   mdlBodygroupEvents(buf) -> { [sequence]: [{ cycle, group, model }] }
+export function mdlBodygroupEvents(buf) {
+  header(buf)
+  const count = buf.readInt32LE(188)
+  const index = buf.readInt32LE(192)
+  const out = {}
+  for (let i = 0; i < count; i++) {
+    const at = index + i * 212
+    if (at + 212 > buf.length) break
+    const first = at + buf.readInt32LE(at + 28)
+    const events = []
+    for (let k = 0; k < buf.readInt32LE(at + 24); k++) {
+      const e = first + k * 80
+      if (e + 80 > buf.length) break
+      const nameAt = buf.readInt32LE(e + 76)
+      const name = nameAt ? readName(buf, e + nameAt) : ''
+      const options = readName(buf, e + 12).trim().split(/\s+/)
+      const model = name === 'AE_CL_ENABLE_BODYGROUP' ? 1 : name === 'AE_CL_DISABLE_BODYGROUP' ? 0 : name === 'AE_CL_BODYGROUP_SET_VALUE' ? Number(options[1]) : NaN
+      if (options[0] && Number.isInteger(model)) events.push({ cycle: Math.round(buf.readFloatLE(e) * 1e4) / 1e4, group: options[0], model })
+    }
+    if (events.length) out[readName(buf, at + buf.readInt32LE(at + 4))] = events.sort((a, b) => a.cycle - b.cycle)
+  }
+  return out
+}
+
 export function mdlAnimMotion(buf) {
   header(buf)
   const count = buf.readInt32LE(180)

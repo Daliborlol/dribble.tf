@@ -134,6 +134,14 @@ export class PackCopy {
     for (const node of this.parts) if (node.userData.sourceBodyPart === part) node.visible = node.userData.sourceModel === model
   }
 
+  /** The bodygroups as the events of `handle`'s sequence `clip` leave them at `cycle` (0..1), from the defaults. */
+  playBodygroups(handle: PackModelHandle, clip: THREE.AnimationClip, cycle: number) {
+    const events = handle.info.sequences?.find(s => s.clip === clip.name)?.bodygroups
+    if (!events) return
+    for (const e of events) this.setBodygroup(e.group, 0)
+    for (const e of events) if (e.cycle <= cycle) this.setBodygroup(e.group, e.model)
+  }
+
   private toolbox: THREE.Object3D | null | undefined
 
   /**
@@ -365,9 +373,11 @@ export class PackBuilding {
       if (heavy && upgrade && !flags) {
         body = heavy
         body.play(upgrade, upSeconds)
+        body.playBodygroups(body.handle, upgrade, upSeconds / upgrade.duration)
       } else if (builder && build) {
         body = builder
         body.play(build, d.builtFrac * build.duration)
+        body.playBodygroups(this.anims!, build, d.builtFrac)
         squash = false
         toolbox = true
       } else {
@@ -380,6 +390,7 @@ export class PackBuilding {
         const build = body?.clipNamed('a_build_1') ?? body?.handle.clips.find(c => /build/.test(c.name)) ?? null
         if (body && build) {
           body.play(build, d.builtFrac * build.duration)
+          body.playBodygroups(body.handle, build, d.builtFrac)
           squash = false
         } else body?.play(null, 0)
       } else {
@@ -388,6 +399,7 @@ export class PackBuilding {
         // dispenser_light) its build: their last frame is the built model
         const clip = body ? (level >= 2 ? body.clipNamed('@upgrade') : body.clipNamed('a_build_1')) : null
         if (body) body.play(clip, upgrading && level >= 2 ? upSeconds : Infinity)
+        if (body && clip && level === 1) body.playBodygroups(body.handle, clip, 1)
       }
     } else if (this.type === BUILDING_TYPE.TELEPORTER) {
       const built = flags ? null : this.copy('teleporter_light')

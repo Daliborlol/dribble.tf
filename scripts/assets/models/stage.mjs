@@ -25,7 +25,7 @@ import { resolveMaterial, vmtBaseTexture, vmtAlpha } from '../lib/vmt.mjs'
 import { vtfReflectivity, parseVtfHeader, VTF_FLAGS } from '../lib/vtf.mjs'
 import { sha256 } from '../lib/vpk.mjs'
 import { MODEL_LIST } from './list.mjs'
-import { mdlPoseParams } from './mdl.mjs'
+import { mdlBodygroupEvents, mdlPoseParams } from './mdl.mjs'
 import { exportVtf } from './texture-export.mjs'
 import { loadSchema } from '../lib/schema.mjs'
 import { thirdPersonModels, worldWeaponEntries, thirdPersonPoses } from './thirdperson.mjs'
@@ -33,6 +33,7 @@ import { buildPlayerModels } from './players.mjs'
 
 const TEXTURE_EXPORT_VERSION = 1
 const MODEL_EXPORT_VERSION = 3 // 2: rest pose from the default sequence; 3: triangle winding reversed
+const BODYGROUP_EVENTS_VERSION = 1 // buildings only: sequences[].bodygroups
 const round = v => Math.round(v * 1e5) / 1e5
 
 /** A `read(path)` source over a folder of extracted PAK files. */
@@ -138,7 +139,8 @@ export async function run(ctx) {
     if (!mdl) { stats.failed.push({ model: key, error: 'not found' }); ctx.removeItem(key); continue }
     const parts = ['.vvd', '.dx90.vtx', '.ani'].map(ext => { const d = readFirst(sources, base + ext); return d ? sha256(d) : null })
     const entryMaxSize = entry.textureMaxSize ?? maxSize
-    const inputKey = ctx.inputKey({ model: key, entry, mdl: sha256(mdl), parts, tool, maxSize: entryMaxSize, textureExport: TEXTURE_EXPORT_VERSION, modelExport: MODEL_EXPORT_VERSION })
+    const isBuilding = entry.role === 'building'
+    const inputKey = ctx.inputKey({ model: key, entry, mdl: sha256(mdl), parts, tool, maxSize: entryMaxSize, textureExport: TEXTURE_EXPORT_VERSION, modelExport: MODEL_EXPORT_VERSION, ...(isBuilding ? { bodygroupEvents: BODYGROUP_EVENTS_VERSION } : {}) })
     const file = `${base}.glb`
     const prev = ctx.previous?.items?.[key]
     let materials
@@ -158,11 +160,12 @@ export async function run(ctx) {
         const anims = studio.animations ?? []
         const clipNames = new Set()
         const sequences = []
+        const bodygroupEvents = isBuilding ? mdlBodygroupEvents(mdl) : {}
         for (const seq of studio.sequences ?? []) {
           const anim = anims[seq.animationIndices?.[0]]
           const keep = entry.clips === 'sequences' && seq.name !== 'ref' && anim
           if (keep) for (const ai of seq.animationIndices ?? []) if (anims[ai]) clipNames.add(anims[ai].name)
-          sequences.push({ name: seq.name, frames: anim?.frameCount ?? 0, fps: anim?.fps ?? 30, clip: keep ? anim.name : null })
+          sequences.push({ name: seq.name, frames: anim?.frameCount ?? 0, fps: anim?.fps ?? 30, clip: keep ? anim.name : null, ...(bodygroupEvents[seq.name] ? { bodygroups: bodygroupEvents[seq.name] } : {}) })
         }
         const firstSeq = (studio.sequences ?? [])[0]
         const restPoseClip = anims[firstSeq?.animationIndices?.[0]]?.name ?? null

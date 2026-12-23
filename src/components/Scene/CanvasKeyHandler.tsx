@@ -173,6 +173,8 @@ export const CanvasKeyHandler = () => {
 
           case 'tab':
             if (!highlanderOn()) break
+            // Shift+Tab is the keyboard's way from the canvas to the toolbar; in flight Shift is the sprint key
+            if (event.shiftKey && !document.pointerLockElement) break
             event.preventDefault() // Tab would move the focus away from the canvas
             useInstance.getState().setScoreboardOpen(true)
             break

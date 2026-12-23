@@ -699,8 +699,9 @@ export const PlaybackPanel = () => {
           <motion.div
             className="pointer-events-none inline-block rounded-3xl bg-black/70 p-2"
             initial={{ opacity: 1, y: 4 }}
-            animate={{ opacity: 0, y: 0 }}
-            transition={{ duration: 0.6 }}
+            // Text stays a moment to be read, and until a hidden bar has faded in; the icons of play and seek do not
+            animate={{ opacity: lastEventHistory.value ? [1, 1, 0] : 0, y: 0 }}
+            transition={{ duration: lastEventHistory.value ? 1.6 : 0.6 }}
             key={`${lastEventHistory.type}.${lastEventHistory.timestamp}`}
           >
             <EventHistoryText {...lastEventHistory} />

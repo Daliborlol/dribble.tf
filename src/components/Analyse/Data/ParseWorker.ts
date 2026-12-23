@@ -115,8 +115,34 @@ export const DELAYED_START_FALLBACK_SECONDS = 5
 // SDK public/demofile/demoformat.h: demoheader_t (1072 bytes, "HL2DEMO", DEMO_PROTOCOL 3), then frames of
 // `cmd u8, tick i32`; dem_signon and dem_packet carry democmdinfo_t (76 bytes) and two sequence numbers.
 const DEMO_HEADER_BYTES = 1072
+const DEMO_HEADER_TICKS_AT = 1060
 const DEMO_PROTOCOL = 3
 const MESSAGE_META_BYTES = 84
+
+/** A view on the file, null when it is not an HL2DEMO file of demo protocol 3. */
+const demoView = (bytes: Uint8Array): DataView | null => {
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)
+  const stamp = String.fromCharCode(...bytes.subarray(0, 8))
+  const valid =
+    view.byteLength >= DEMO_HEADER_BYTES && stamp === 'HL2DEMO\0' && view.getInt32(8, true) === DEMO_PROTOCOL
+  return valid ? view : null
+}
+
+/** Offset after the frame at `offset`; null at the Stop frame, at no demo frame and at a cut one, where the parsers stop. */
+const frameEnd = (view: DataView, offset: number): number | null => {
+  const size = view.byteLength
+  if (offset + 5 > size) return null
+  const type = view.getUint8(offset)
+  if (type === 3) return offset + 5
+  let lengthAt: number
+  if (type === 1 || type === 2) lengthAt = offset + 5 + MESSAGE_META_BYTES
+  else if (type === 4 || type === 6 || type === 8) lengthAt = offset + 5
+  else if (type === 5) lengthAt = offset + 9
+  else return null
+  if (lengthAt + 4 > size) return null
+  const end = lengthAt + 4 + view.getUint32(lengthAt, true)
+  return end > size ? null : end
+}
 
 /**
  * Frame scan of a demo file (header 1072 bytes, then frames of `type u8, tick i32` plus a type-specific body; the
@@ -126,36 +152,44 @@ const MESSAGE_META_BYTES = 84
  * file has no such Message frame or is not an HL2DEMO file of demo protocol 3. Reads only frame headers.
  */
 export function demoWarmup(bytes: Uint8Array): { firstPacketTick: number | null; warmupEndTick: number | null } {
-  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)
-  const size = bytes.byteLength
+  const view = demoView(bytes)
   let firstPacketTick: number | null = null
-  const stamp = String.fromCharCode(...bytes.subarray(0, 8))
-  if (size < DEMO_HEADER_BYTES || stamp !== 'HL2DEMO\0' || view.getInt32(8, true) !== DEMO_PROTOCOL) {
-    return { firstPacketTick, warmupEndTick: null }
-  }
+  if (!view) return { firstPacketTick, warmupEndTick: null }
   let offset = DEMO_HEADER_BYTES
-  for (let frame = 1; offset + 5 <= size; frame++) {
+  for (let frame = 1; ; frame++) {
+    const end = frameEnd(view, offset)
+    if (end === null) break
     const type = view.getUint8(offset)
-    if (type === 7) break // Stop
     const tick = view.getInt32(offset + 1, true)
-    let next: number
-    if (type === 1 || type === 2) {
-      if (offset + 5 + MESSAGE_META_BYTES + 4 > size) break
-      next = offset + 5 + MESSAGE_META_BYTES + 4 + view.getUint32(offset + 5 + MESSAGE_META_BYTES, true)
-    } else if (type === 3) next = offset + 5
-    else if (type === 4 || type === 6 || type === 8) {
-      if (offset + 9 > size) break
-      next = offset + 9 + view.getUint32(offset + 5, true)
-    } else if (type === 5) {
-      if (offset + 13 > size) break
-      next = offset + 13 + view.getUint32(offset + 9, true)
-    } else break // not a demo frame
-    if (next > size) break // a cut frame: the parsers stop before it
     if (type === 2 && firstPacketTick === null) firstPacketTick = tick
     if (frame === WARMUP_PACKETS) return { firstPacketTick, warmupEndTick: type === 2 ? tick : null }
-    offset = next
+    offset = end
   }
   return { firstPacketTick, warmupEndTick: null }
+}
+
+/**
+ * The server writes the header's tick count when the recording stops, so a crash (or a copy taken while recording)
+ * leaves 0. Both cache builders size their timeline by it and would return one tick of a complete match. Writes the
+ * tick of the last Message frame into such a header and returns it; null when the file needs no repair or has no
+ * packets.
+ */
+export function repairHeaderTicks(bytes: Uint8Array): number | null {
+  const view = demoView(bytes)
+  if (!view || view.getInt32(DEMO_HEADER_TICKS_AT, true) > 0) return null
+  let last = 0
+  let offset = DEMO_HEADER_BYTES
+  for (let end = frameEnd(view, offset); end !== null; end = frameEnd(view, offset)) {
+    if (view.getUint8(offset) === 2) {
+      const tick = view.getInt32(offset + 1, true)
+      if (tick < last) break // damaged from here on
+      last = tick
+    }
+    offset = end
+  }
+  if (last === 0) return null
+  view.setInt32(DEMO_HEADER_TICKS_AT, last, true)
+  return last
 }
 
 export interface DelayedStart {
@@ -241,6 +275,12 @@ onmessage = async (event: MessageEvent) => {
     await (fallback ? ensureFallbackWasm() : ensureWasm())
 
     const parseStart = performance.now()
+    // In place, so the fallback and the extras parse get the repaired file too
+    const repairedTicks = repairHeaderTicks(new Uint8Array(buffer))
+    if (repairedTicks !== null) {
+      console.warn(`[parser] the demo header has no tick count, its recording was not closed: using ${repairedTicks}`)
+    }
+
     // Both builders reach 100 at the end of their parse (parser2 reports nothing before that when its cache never
     // starts). Hold that 100 back until the result is the one this load keeps, so a demo that is parsed again does
     // not show 100 % first.

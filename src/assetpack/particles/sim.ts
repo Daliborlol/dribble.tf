@@ -77,9 +77,13 @@ export function orientControlPoint(cp: ControlPoint, fx: number, fy: number, fz:
 
 /**
  * Control point at absolute time t (seconds); false when there is none then (no particle is born). `epoch` changes when
- * the source starts answering differently for the same times (the POV owner's anchor).
+ * the source starts answering differently for the same times (the POV owner's anchor). `held` answers for a time without
+ * a control point: where it last was after `birth`, for the particles locked to it (a pipe that exploded, a dead pyro).
  */
-export type ControlPointSource = ((t: number, out: ControlPoint) => boolean) & { epoch?: number }
+export type ControlPointSource = ((t: number, out: ControlPoint) => boolean) & {
+  epoch?: number
+  held?: (t: number, birth: number, out: ControlPoint) => boolean
+}
 
 export interface EffectInstance {
   system: string
@@ -859,7 +863,7 @@ function particleAt(sys: CompiledSystem, inst: EffectInstance, seed: number, k: 
   motion(sys, a, posA, velA)
   if (sys.lock && p.lockT > 0) {
     const until = Math.min(a, p.lockT)
-    if (until > 0 && inst.cp(birth + until, cpLock)) {
+    if (until > 0 && (inst.cp(birth + until, cpLock) || inst.cp.held?.(birth + until, birth, cpLock))) {
       posA[0] += cpLock.pos.x - cpBirth.pos.x
       posA[1] += cpLock.pos.y - cpBirth.pos.y
       posA[2] += cpLock.pos.z - cpBirth.pos.z

@@ -128,6 +128,12 @@ function skinTemplate(model: PackModel): Object3D {
   return template
 }
 
+/** The bodygroups the buildings layer switches: a mini sentry's light. */
+function switchedBodygroups(info: PackModelItem): Set<number> {
+  const names = new Set(info.variants?.mini ? ['mini_sentry_light'] : [])
+  return new Set((info.bodygroups ?? []).flatMap((group, part) => (names.has(group.name) ? [part] : [])))
+}
+
 function prepareSource(model: PackModel) {
   model.gltf.scene.traverse(node => {
     if (node.userData?.defaultBodygroup === false) node.visible = false
@@ -154,7 +160,7 @@ function disposeEntry(key: string, entry: Entry) {
 async function build(key: string, entry: Entry, renderer: WebGLRenderer, scene: Scene, camera: Camera) {
   const info = modelItem(key)
   if (!info) return null
-  const model = await loadPackItem(key, url => loadPackModel(url))
+  const model = await loadPackItem(key, url => loadPackModel(url, switchedBodygroups(info)))
   if (!model) return null
   if (entry.disposed || entry.refs <= 0) {
     model.dispose()

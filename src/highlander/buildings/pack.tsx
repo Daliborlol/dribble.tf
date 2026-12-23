@@ -97,6 +97,7 @@ export class PackCopy {
   private fireDuration = 0
   private layerNodes: Rest[] = []
   private pad: { rest: Rest; up: THREE.Vector3 } | null = null
+  private parts: THREE.Object3D[] = []
 
   constructor(handle: PackModelHandle, skin: number) {
     this.handle = handle
@@ -106,6 +107,7 @@ export class PackCopy {
     hideBoneSubtrees(this.object)
     this.mixer = new THREE.AnimationMixer(this.object)
     this.object.traverse(node => this.rest.push({ node, p: node.position.clone(), q: node.quaternion.clone(), s: node.scale.clone() }))
+    this.parts = this.rest.flatMap(({ node }) => (node.userData.sourceBodyPart === undefined ? [] : [node]))
     const clip = (name: string) => handle.clips.find(c => c.name === name)
     // the aim layers by pose name, positive yaw to the left and positive pitch down as Source angles
     const yawPoses: [number, string][] = [[-180, 'a_yaw_back'], [-90, 'a_yaw_right'], [0, 'a_yaw_forward'], [90, 'a_yaw_left'], [180, 'a_yaw_back']]
@@ -123,6 +125,13 @@ export class PackCopy {
     this.layerNodes = this.rest.filter(r => touched.has(r.node))
     const pad = this.rest.find(r => r.node.name === 'mid_section')
     if (pad) this.pad = { rest: pad, up: new THREE.Vector3(0, 0, 1).applyQuaternion(pad.node.getWorldQuaternion(_qa).invert()) }
+  }
+
+  /** Draws model `model` of bodygroup `name` (0 is the default); nothing happens when the model has no such group. */
+  setBodygroup(name: string, model: number) {
+    const part = this.handle.info.bodygroups?.findIndex(g => g.name === name) ?? -1
+    if (part < 0) return
+    for (const node of this.parts) if (node.userData.sourceBodyPart === part) node.visible = node.userData.sourceModel === model
   }
 
   private toolbox: THREE.Object3D | null | undefined
@@ -292,6 +301,7 @@ export class PackBuilding {
     const handle = this.handles.get(key)
     if (!copy && handle) {
       copy = new PackCopy(handle, skinOf(handle, this.team, this.mini))
+      if (this.mini) copy.setBodygroup('mini_sentry_light', 1)
       this.copies.set(key, copy)
       this.group.add(copy.object)
     }

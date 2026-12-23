@@ -330,8 +330,30 @@ function stripMorphTargets(root: Object3D): void {
   })
 }
 
-export async function loadPackModel(url: string): Promise<PackModel> {
+/**
+ * Adds the non-default models of bodygroups `parts` (indices) beside the default ones, hidden. The exporter keeps
+ * those nodes outside the GLB's scene, so GLTFLoader does not build them on its own.
+ */
+async function attachAlternates(gltf: GLTF, parts: ReadonlySet<number>): Promise<void> {
+  const defs = (gltf.parser.json.nodes ?? []) as { extras?: { defaultBodygroup?: boolean; sourceBodyPart?: number } }[]
+  let parent: Object3D = gltf.scene
+  gltf.scene.traverse(node => {
+    if (node.parent && node.userData?.sourceBodyPart !== undefined) parent = node.parent
+  })
+  for (let i = 0; i < defs.length; i++) {
+    const extras = defs[i].extras
+    if (extras?.defaultBodygroup !== false || !parts.has(extras.sourceBodyPart ?? -1)) continue
+    const node = (await gltf.parser.getDependency('node', i)) as Object3D
+    if (node.parent) continue
+    node.visible = false
+    parent.add(node)
+  }
+}
+
+/** Loads a pack model; `parts` names the bodygroups whose other models the caller will switch to (none by default). */
+export async function loadPackModel(url: string, parts?: ReadonlySet<number>): Promise<PackModel> {
   const [{ clone }, gltf] = await Promise.all([loadLibs(), loadPackGltf(url)])
+  if (parts?.size) await attachAlternates(gltf, parts)
   let skinned = false
   gltf.scene.traverse(node => {
     if ((node as any).isSkinnedMesh) skinned = true

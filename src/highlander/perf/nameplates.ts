@@ -217,6 +217,8 @@ function applyMoving(entry: PlateEntry, on: boolean) {
   const state = entry.moving
   if (state.element === wrapper && state.on === on) return
   if (state.element && state.element !== wrapper && state.on) state.element.style.removeProperty('will-change')
+  // A remounted plate has a new wrapper without a z-index
+  if (state.element !== wrapper) entry.zWritten = -1
   state.element = wrapper
   state.on = on
   if (!wrapper) return

@@ -31,7 +31,7 @@ import { KillIcon } from '@highlander/objectives/glyphs'
 // module Map (killfeedModel.ts), built once per weapon.
 //
 // The newest event at the playhead is marked and kept in view. Scrolling the list by hand stops that until "Jump to
-// now" or the next time the panel opens, and the list never moves under the mouse.
+// now", another demo or the next time the panel opens, and playback never moves the list under the mouse.
 
 const teamTextColorMap: { [key: string]: string } = {
   red: 'text-pp-killfeed-text-red',
@@ -231,7 +231,7 @@ const EventList = React.memo(({ parser, x, tickRate, filterText, chips, onSeek, 
 
   const ticks = useMemo(() => filteredEvents.map(event => event.tick), [filteredEvents])
   const now = useStore(state => countAtOrBefore(ticks, renderTickOf(state.playback.tick)) - 1)
-  const { listRef, nowOutOfView, onScroll, scrollToNow } = useFollowNow(now, filteredEvents)
+  const { listRef, nowOutOfView, onScroll, scrollToNow } = useFollowNow(now, filteredEvents, parser)
 
   return (
     <div className="relative">
@@ -269,8 +269,11 @@ const EventList = React.memo(({ parser, x, tickRate, filterText, chips, onSeek, 
   )
 })
 
-/** Keeps the row at index `now` of a scrolling list in its middle, until the user scrolls the list. */
-function useFollowNow(now: number, rows: unknown) {
+/**
+ * Keeps the row at index `now` of a scrolling list in its middle until the user scrolls the list. Another `demo`
+ * resumes that.
+ */
+function useFollowNow(now: number, rows: unknown, demo: unknown) {
   const listRef = useRef<HTMLDivElement>(null)
   const following = useRef(true)
   const ownScrollTop = useRef(0) // where scrollToNow left the list; any other position is the user's
@@ -309,17 +312,27 @@ function useFollowNow(now: number, rows: unknown) {
     checkNow()
   }, [checkNow])
 
+  const follow = useCallback(() => (following.current ? scrollToNow() : checkNow()), [scrollToNow, checkNow])
+
   useLayoutEffect(() => {
-    if (following.current && !listRef.current?.matches(':hover')) scrollToNow()
-    else checkNow()
-  }, [now, rows, scrollToNow, checkNow])
+    following.current = true
+  }, [demo])
+
+  // Also under the mouse, where a row's filter button is clicked: a shorter list clamps its scroll, and unless
+  // scrollToNow has set a new position by then, that scroll event reads as the user's
+  useLayoutEffect(follow, [rows, follow])
+
+  useLayoutEffect(() => {
+    if (listRef.current?.matches(':hover')) checkNow()
+    else follow()
+  }, [now, follow, checkNow])
 
   // When the list mounts, the opening panel is still display: none and cannot scroll: its first size is the moment
   useEffect(() => {
-    const observer = new ResizeObserver(() => (following.current ? scrollToNow() : checkNow()))
+    const observer = new ResizeObserver(follow)
     observer.observe(listRef.current!)
     return () => observer.disconnect()
-  }, [scrollToNow, checkNow])
+  }, [follow])
 
   return { listRef, nowOutOfView, onScroll, scrollToNow }
 }

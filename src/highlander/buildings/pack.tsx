@@ -53,21 +53,29 @@ export const packTeamSkinOf = (handle: PackModelHandle, team: 'red' | 'blue') =>
 
 interface Rest { node: THREE.Object3D; p: THREE.Vector3; q: THREE.Quaternion; s: THREE.Vector3 }
 interface Delta { node: THREE.Object3D; q: THREE.Quaternion | null; p: THREE.Vector3 | null }
+/** One track of the fire sequence, which holds deltas like the aim layers (STUDIO_DELTA). */
+interface FireTrack { node: THREE.Object3D; path: string; at: THREE.Interpolant }
 
 const _qa = new THREE.Quaternion()
 const _qb = new THREE.Quaternion()
 const _va = new THREE.Vector3()
 const _zero = new THREE.Vector3()
 
+/** The node and the property a track of `clip` writes; null for a node the copy lacks. */
+function trackTarget(copy: THREE.Object3D, track: THREE.KeyframeTrack): { node: THREE.Object3D; path: string } | null {
+  const dot = track.name.lastIndexOf('.')
+  const node = copy.getObjectByName(track.name.slice(0, dot))
+  return node ? { node, path: track.name.slice(dot + 1) } : null
+}
+
 /** Frame 0 of an additive layer clip, resolved to the copy's nodes. */
 function layerDeltas(copy: THREE.Object3D, clip: THREE.AnimationClip | undefined): Map<THREE.Object3D, Delta> | null {
   if (!clip) return null
   const out = new Map<THREE.Object3D, Delta>()
   for (const track of clip.tracks) {
-    const dot = track.name.lastIndexOf('.')
-    const node = copy.getObjectByName(track.name.slice(0, dot))
-    const path = track.name.slice(dot + 1)
-    if (!node) continue
+    const target = trackTarget(copy, track)
+    if (!target) continue
+    const { node, path } = target
     const d = out.get(node) ?? { node, q: null, p: null }
     if (path === 'quaternion') d.q = new THREE.Quaternion().fromArray(track.values, 0)
     else if (path === 'position') d.p = new THREE.Vector3().fromArray(track.values, 0)
@@ -84,6 +92,8 @@ export class PackCopy {
   private active: THREE.AnimationClip | null = null
   private yaw: { deg: number; deltas: Map<THREE.Object3D, Delta> | null }[] = []
   private pitch: { deg: number; deltas: Map<THREE.Object3D, Delta> | null }[] = []
+  private fire: FireTrack[] = []
+  private fireDuration = 0
   private layerNodes: Rest[] = []
 
   constructor(handle: PackModelHandle, skin: number) {
@@ -100,7 +110,13 @@ export class PackCopy {
     const pitchPoses: [number, string][] = [[-50, 'a_pitch_up'], [0, 'a_pitch_center'], [50, 'a_pitch_down']]
     if (yawPoses.every(([, n]) => clip(n))) this.yaw = yawPoses.map(([deg, n]) => ({ deg, deltas: layerDeltas(this.object, clip(n)) }))
     if (pitchPoses.every(([, n]) => clip(n))) this.pitch = pitchPoses.map(([deg, n]) => ({ deg, deltas: layerDeltas(this.object, clip(n)) }))
-    const touched = new Set<THREE.Object3D>()
+    const fire = this.hasAim ? clip('@fire') : undefined
+    for (const track of fire?.tracks ?? []) {
+      const target = trackTarget(this.object, track)
+      if (target) this.fire.push({ ...target, at: track.createInterpolant() })
+    }
+    this.fireDuration = fire?.duration ?? 0
+    const touched = new Set<THREE.Object3D>(this.fire.map(f => f.node))
     for (const pose of [...this.yaw, ...this.pitch]) pose.deltas?.forEach((_, node) => touched.add(node))
     this.layerNodes = this.rest.filter(r => touched.has(r.node))
   }
@@ -166,16 +182,28 @@ export class PackCopy {
     })
   }
 
+  get hasFire() {
+    return this.fireDuration > 0
+  }
+
   /**
-   * The aim layers at relYaw and pitch (degrees, Source signs) over the rest pose, or over `clip` at `seconds`
-   * (the fire and disabled sequences), as Source adds its aim layers to the playing sequence.
+   * The aim layers at relYaw and pitch (degrees, Source signs) over the rest pose, and under them the looping fire
+   * sequence at `fireSeconds` (negative: not firing). That sequence is a delta too: the mixer would write it as the
+   * absolute pose, and skips values that did not change, so it is sampled and added here.
    */
-  aim(relYaw: number, pitch: number, clip: THREE.AnimationClip | null = null, seconds = 0, loop = false) {
+  aim(relYaw: number, pitch: number, fireSeconds = -1) {
+    this.play(null, 0)
     for (const r of this.layerNodes) {
       r.node.position.copy(r.p)
       r.node.quaternion.copy(r.q)
     }
-    this.play(clip, seconds, loop)
+    if (fireSeconds >= 0 && this.hasFire) {
+      for (const { node, path, at } of this.fire) {
+        const v: number[] = at.evaluate(fireSeconds % this.fireDuration)
+        if (path === 'quaternion') node.quaternion.multiply(_qa.fromArray(v))
+        else if (path === 'position') node.position.add(_va.fromArray(v))
+      }
+    }
     const yaw = ((((relYaw + 180) % 360) + 360) % 360) - 180
     this.applyLayer(this.yaw, yaw)
     this.applyLayer(this.pitch, Math.max(-50, Math.min(50, pitch)))
@@ -276,13 +304,9 @@ export class PackBuilding {
       body.aim(d.aim.relYaw, d.aim.pitch + (DROOP_PITCH - d.aim.pitch) * Math.min(1, seconds / DROOP_SECONDS))
       return
     }
-    const fire = body.clipNamed('@fire')
-    const shots = fire ? lastShotTicks(x, d.instance, tickF, FIRE_HOLD_SECONDS / ipt) : null
-    if (fire && shots && (tickF - shots.last) * ipt < FIRE_HOLD_SECONDS) {
-      body.aim(d.aim.relYaw, d.aim.pitch, fire, (tickF - shots.first) * ipt, true)
-      return
-    }
-    body.aim(d.aim.relYaw, d.aim.pitch)
+    const shots = body.hasFire ? lastShotTicks(x, d.instance, tickF, FIRE_HOLD_SECONDS / ipt) : null
+    const firing = !!shots && (tickF - shots.last) * ipt < FIRE_HOLD_SECONDS
+    body.aim(d.aim.relYaw, d.aim.pitch, firing ? (tickF - shots!.first) * ipt : -1)
   }
 
   /**

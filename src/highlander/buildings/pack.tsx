@@ -241,6 +241,9 @@ export interface PackFrame {
 /** Picks and poses the copy for a draw state; returns null when the placeholder draws. */
 export class PackBuilding {
   readonly group = new THREE.Group()
+  private handles = new Map<string, PackModelHandle>()
+  private team: 'red' | 'blue' = 'red'
+  /** made on first use: a sentry may draw nine models and mostly draws one or two */
   private copies = new Map<string, PackCopy>()
   /** the clip-only sentry1_animations model (no copy: its clips play on sentry1_heavy) */
   private anims: PackModelHandle | null = null
@@ -252,35 +255,38 @@ export class PackBuilding {
   }
 
   sync(handles: (PackModelHandle | null)[], team: 'red' | 'blue') {
-    const want = new Set<string>()
     this.anims = null
+    this.handles.clear()
     for (const h of handles) {
       if (!h) continue
-      if (h.key === SENTRY_ANIMS) {
-        this.anims = h
-        continue
-      }
-      want.add(h.key)
-      if (this.copies.has(h.key)) continue
-      const copy = new PackCopy(h, skinOf(h, team, this.mini))
-      this.copies.set(h.key, copy)
-      this.group.add(copy.object)
+      if (h.key === SENTRY_ANIMS) this.anims = h
+      else this.handles.set(h.key, h)
     }
     for (const [key, copy] of this.copies) {
-      if (want.has(key)) continue
+      if (this.handles.get(key) === copy.handle && team === this.team) continue
       copy.dispose()
       this.copies.delete(key)
     }
+    this.team = team
   }
 
   dispose() {
     for (const copy of this.copies.values()) copy.dispose()
     this.copies.clear()
+    this.handles.clear()
     this.frame.body = this.frame.sapper = null
   }
 
   private copy(name: string) {
-    return this.copies.get(M(name)) ?? null
+    const key = M(name)
+    let copy = this.copies.get(key) ?? null
+    const handle = this.handles.get(key)
+    if (!copy && handle) {
+      copy = new PackCopy(handle, skinOf(handle, this.team, this.mini))
+      this.copies.set(key, copy)
+      this.group.add(copy.object)
+    }
+    return copy
   }
 
   /**

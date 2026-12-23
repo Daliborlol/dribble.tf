@@ -47,7 +47,8 @@ export const PLAYBACK_SPEED_OPTIONS = [
 ]
 
 interface PlaybackActionProps {
-  content: React.ReactNode
+  /** As a function it gets a callback that closes the popup of a `mobileTooltipBypass` action */
+  content: React.ReactNode | ((close: () => void) => React.ReactNode)
   icon: React.ReactNode
   onClick?: () => void
   /**
@@ -59,16 +60,41 @@ interface PlaybackActionProps {
 
 const PlaybackAction = (props: PlaybackActionProps) => {
   const [open, setOpen] = useState(false)
+  // Radix closes a tooltip as soon as the pointer leaves it, so the popup is pinned while its text field is in use.
+  // A ref, not state: Radix asks to close in the same event that unpins it.
+  const pinned = useRef(false)
+  const triggerRef = useRef<HTMLDivElement>(null)
 
-  let bypassProps = { root: {}, trigger: {} }
+  const close = () => {
+    pinned.current = false
+    setOpen(false)
+  }
+
+  let bypassProps = { root: {}, trigger: {}, content: {} }
 
   if (props.mobileTooltipBypass) {
     bypassProps = {
-      root: { open, onOpenChange: setOpen },
+      root: {
+        open,
+        onOpenChange: (next: boolean) => {
+          if (next || !pinned.current) setOpen(next)
+        },
+      },
       trigger: {
-        onClick: () => setOpen(prevOpen => !prevOpen),
-        onFocus: () => setTimeout(() => setOpen(true), 0),
-        onBlur: () => setOpen(false),
+        onClick: () => (pinned.current ? close() : setOpen(prevOpen => !prevOpen)),
+      },
+      content: {
+        onFocusCapture: (event: React.FocusEvent) => {
+          if (event.target instanceof HTMLInputElement) pinned.current = true
+        },
+        onEscapeKeyDown: () => {
+          pinned.current = false
+        },
+        onPointerDownOutside: (event: Event) => {
+          // The trigger's own click closes it
+          if (triggerRef.current?.contains(event.target as Node)) event.preventDefault()
+          else pinned.current = false
+        },
       },
     }
   }
@@ -78,6 +104,7 @@ const PlaybackAction = (props: PlaybackActionProps) => {
       <Tooltip.Root {...bypassProps.root}>
         <Tooltip.Trigger asChild {...bypassProps.trigger}>
           <div
+            ref={triggerRef}
             className={cn(
               'cursor-pointer opacity-80',
               'transform transition-all hover:scale-125 hover:opacity-100 active:scale-110 active:opacity-100'
@@ -89,8 +116,10 @@ const PlaybackAction = (props: PlaybackActionProps) => {
         </Tooltip.Trigger>
 
         <Tooltip.Portal>
-          <Tooltip.Content sideOffset={5}>
-            <div className="rounded-lg bg-pp-panel/90 px-4 py-3">{props.content}</div>
+          <Tooltip.Content sideOffset={5} {...bypassProps.content}>
+            <div className="rounded-lg bg-pp-panel/90 px-4 py-3">
+              {typeof props.content === 'function' ? props.content(close) : props.content}
+            </div>
             <Tooltip.Arrow className="fill-pp-panel/90" />
           </Tooltip.Content>
         </Tooltip.Portal>
@@ -196,7 +225,7 @@ const PlaybackButtons = React.memo((props: PlaybackButtonsProps) => {
               </div>
             </div>
           }
-          content={
+          content={close => (
             <div className="text-center">
               <div>Jump to tick</div>
               <form
@@ -204,9 +233,10 @@ const PlaybackButtons = React.memo((props: PlaybackButtonsProps) => {
                 onSubmit={(e: React.ChangeEvent<HTMLFormElement>) => {
                   e.preventDefault()
                   const tickEl = e.target.elements.namedItem('tick') as HTMLInputElement
-                  const newTick = Number(tickEl.value)
-                  if (isNaN(newTick)) return
+                  const newTick = tickEl.valueAsNumber
+                  if (isNaN(newTick)) return // an empty field
                   goToTick(Math.round(newTick))
+                  close()
                 }}
               >
                 <input
@@ -228,7 +258,7 @@ const PlaybackButtons = React.memo((props: PlaybackButtonsProps) => {
                 <div className="font-bold">{maxTicks}</div>
               </div>
             </div>
-          }
+          )}
         />
       )}
 

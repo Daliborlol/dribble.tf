@@ -15,7 +15,6 @@ import {
 import { STICKER_CLASS_IDS } from '@constants/stickers'
 import { CLASS_ORDER_MAP } from '@constants/mappings'
 import {
-  ControlsMode,
   StickerAnnotation,
   StickerDefinition,
   StickerSymbol,
@@ -61,7 +60,6 @@ export const Stickers = () => {
   const { camera, gl, scene } = useThree()
   const isMobile = useIsMobile()
 
-  const controlsMode = useStore(state => state.scene.controls.mode)
   const stickers = useStore(state => state.drawing.stickerHistory.present)
   const stickerDrag = useStore(state => state.drawing.stickerDrag)
   const selectedStickerId = useStore(state => state.drawing.selectedStickerId)
@@ -72,8 +70,7 @@ export const Stickers = () => {
     [classIconsAtlas.image]
   )
   const ringTexture = useMemo(() => createStickerRingTexture(), [])
-  // The canvas textures are this component's own: freed when replaced and on unmount. Before the isMobile return,
-  // so these hooks run on every render.
+  // The canvas textures are this component's own: freed when replaced and on unmount.
   useEffect(() => () => Object.values(stickerTextures).forEach(texture => texture.dispose()), [stickerTextures])
   useEffect(() => () => ringTexture.dispose(), [ringTexture])
   const dragCursorRef = useRef<{ screenX: number; screenY: number } | null>(null)
@@ -85,12 +82,14 @@ export const Stickers = () => {
   const dragPlaneAnchorRef = useRef(new THREE.Vector3())
   const dragPlaneIntersectionRef = useRef(new THREE.Vector3())
 
-  if (isMobile) {
-    return null
-  }
+  // Phones show the stickers of a saved or shared setup, but cannot place or move any. isMobile changes when a phone
+  // is turned or a window resized, so nothing here may return before the last hook.
+  const interactionEnabled = !isMobile
 
-  const interactionEnabled =
-    controlsMode === ControlsMode.RTS || controlsMode === ControlsMode.SPECTATOR
+  // The window became phone-sized in the middle of a drag
+  useEffect(() => {
+    if (!interactionEnabled && stickerDrag.active) cancelStickerDragAction()
+  }, [interactionEnabled, stickerDrag.active])
 
   useEffect(() => {
     if (!interactionEnabled || stickerDrag.active) return

@@ -52,7 +52,8 @@ export const PlateHtml = React.forwardRef<HTMLDivElement, PlateHtmlProps>(({ ent
     root.current?.render(<div ref={ref} style={styles} className={className}>{children}</div>)
   })
 
-  useFrame(() => {
+  // camera and size of this frame: a render after a camera switch comes a frame late
+  useFrame(({ camera, size }) => {
     const g = group.current
     if (!g) return
     const state = shownState.current

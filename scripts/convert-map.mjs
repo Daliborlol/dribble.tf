@@ -1189,7 +1189,7 @@ const downscaledTextureScale = parseNormalizedScaleArg(
   getArg('downscaled-texture-scale', null),
   'downscaled-texture-scale'
 )
-const skyboxImageFormat = String(getArg('skybox-image-format', 'webp')).toLowerCase()
+const skyboxImageFormat = String(getArg('skybox-image-format', 'png')).toLowerCase()
 const requestedKeepVertexAttributes = toBool(getArg('keep-vertex-attributes', 'true'), true)
 const skipSkybox = toBool(getArg('skip-skybox', 'true'), true)
 const requireSkybox = toBool(getArg('require-skybox', 'true'), true)
@@ -1243,7 +1243,7 @@ ensureDir(decompileDir)
 ensureDir(outDir)
 
 const sourceBspPath = path.resolve(String(bspPathArg))
-const bspFileName = path.basename(sourceBspPath)
+const bspFileName = path.basename(sourceBspPath).replace(/\.bz2$/i, '')
 const bspPath = path.join(tempDir, bspFileName)
 
 if (!fs.existsSync(sourceBspPath)) {
@@ -1255,16 +1255,14 @@ if (isLikelyBzip2File(sourceBspPath)) {
   console.log('Detected bzip2-compressed BSP, decompressing...')
   const bspBz2Path = path.join(tempDir, `${bspFileName}.bz2`)
   fs.copyFileSync(sourceBspPath, bspBz2Path)
-  const decompressedName = bspFileName.replace(/\.bz2$/i, '')
-  const decompressedPath = path.join(tempDir, decompressedName)
   try {
     runCommand(sevenZip, ['x', '-y', `-o${tempDir}`, bspBz2Path])
   } catch {
     console.warn('7zip extraction failed; falling back to bunzip2...')
     runCommand('bunzip2', ['-fk', bspBz2Path])
   }
-  if (!fs.existsSync(decompressedPath)) {
-    throw new Error(`BSP decompression failed: expected ${decompressedPath}`)
+  if (!fs.existsSync(bspPath)) {
+    throw new Error(`BSP decompression failed: expected ${bspPath}`)
   }
 } else {
   fs.copyFileSync(sourceBspPath, bspPath)

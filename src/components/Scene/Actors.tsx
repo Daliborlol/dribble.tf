@@ -24,7 +24,6 @@ import {
 } from '@utils/geometry'
 import { getAsset } from '@utils/misc'
 import { playersAt, renderTickOf, useStoreValue } from '@utils/tickData'
-import { useEventListener } from '@utils/hooks'
 
 import { registerActor, unregisterActor, getActor, useActorRegistryVersion } from '@highlander/scene/actorRegistry'
 import { actorFxAt, type ActorFx, type NameplateExtra } from '@highlander/scene/actorFx'
@@ -759,15 +758,13 @@ export const POVCamera = React.memo(({}: POVCameraProps) => {
   const ref = useRef<THREE.PerspectiveCamera>(null)
 
   const settings = useSyncExternalStore(subscribeSettings, readSettings)
+  const size = useThree(state => state.size)
 
-  const updateCamera = () => {
+  useEffect(() => {
     if (!ref.current) return
-    ref.current.aspect = window.innerWidth / window.innerHeight
+    ref.current.aspect = size.width / Math.max(1, size.height)
     ref.current.updateProjectionMatrix()
-  }
-
-  useEffect(updateCamera, [settings])
-  useEventListener('resize', updateCamera, window)
+  }, [settings, size.width, size.height])
 
   // The viewmodel is portalled under this camera, about 200 nodes. drei's Html calls camera.updateMatrixWorld() once per
   // plate every frame, and the declutter pass once more: a direct call (no force) updates the camera's own matrices
@@ -790,6 +787,7 @@ export const POVCamera = React.memo(({}: POVCameraProps) => {
       name="povCamera"
       ref={ref}
       {...settings?.camera}
+      far={settings.ui.viewDistance || 15000}
       position={[0, 0, 0]}
       rotation={[0, 0, 0]}
     />

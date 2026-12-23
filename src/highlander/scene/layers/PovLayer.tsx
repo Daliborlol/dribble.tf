@@ -145,7 +145,7 @@ export const PovLayer = React.memo(() => {
   const tf2Fov = useHlSetting<boolean>('pov.tf2Fov')
   const viewmodelOn = useHlSetting<boolean>('pov.viewmodel')
   const settingsFov = useStore(s => s.settings.camera.fov)
-  const settingsFar = useStore(s => s.settings.camera.far)
+  const settingsFar = useStore(s => s.settings.ui.viewDistance || 15000)
   const registryVersion = useActorRegistryVersion()
   const { size } = useThree()
 

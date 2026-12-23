@@ -132,6 +132,14 @@ function attach(root: THREE.Object3D, state: GlowState) {
     const list = groups.get(mesh.skeleton)
     if (list) list.push(mesh)
     else groups.set(mesh.skeleton, [mesh])
+/** Model-space skinning (assetpack/flatSkin.ts): the glow takes the mesh's constant inverse, as for the mesh itself. */
+function followFlatSkin(glow: THREE.SkinnedMesh, source: THREE.SkinnedMesh) {
+  if (!source.userData.flatSkin) return
+  glow.bindMatrixInverse.copy(source.bindMatrixInverse)
+  glow.updateMatrixWorld = THREE.Object3D.prototype.updateMatrixWorld
+  glow.userData.flatSkin = true
+}
+
   })
   for (const meshes of groups.values()) {
     if (meshes.length < 2) continue
@@ -150,6 +158,7 @@ function attach(root: THREE.Object3D, state: GlowState) {
     first.add(skinned)
     for (const m of meshes) {
       m.userData.xrayRenderOrder = m.renderOrder
+    followFlatSkin(skinned, first)
       m.renderOrder = 2
       // the merged glow hangs off the first mesh; the others hold it for bookkeeping
       state.glows.set(m, skinned)
@@ -165,12 +174,7 @@ function attach(root: THREE.Object3D, state: GlowState) {
       if (source.boundingSphere) skinned.boundingSphere = source.boundingSphere
       skinned.bindMode = source.bindMode
       skinned.bind(source.skeleton, source.bindMatrix)
-      // model-space skinning (assetpack/flatSkin.ts): the mesh's constant inverse, as for the mesh itself
-      if (source.userData.flatSkin) {
-        skinned.bindMatrixInverse.copy(source.bindMatrixInverse)
-        skinned.updateMatrixWorld = THREE.Object3D.prototype.updateMatrixWorld
-        skinned.userData.flatSkin = true
-      }
+      followFlatSkin(skinned, source)
       glow = skinned
     } else {
       glow = new THREE.Mesh(mesh.geometry, state.material)

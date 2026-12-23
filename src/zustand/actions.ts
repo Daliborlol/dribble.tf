@@ -554,6 +554,27 @@ export const updateSettingsOptionAction = async (option: string, value: any) => 
   }
 }
 
+/** Every setting back to its default, except the map centres the user picked by hand. */
+export const resetSettingsAction = async () => {
+  try {
+    const defaultsWith = (rtsCenters: StoreState['settings']['scene']['rtsCenters']) => {
+      const settings = cloneDeep(initialState.settings)
+      settings.scene.rtsCenters = rtsCenters
+      return settings
+    }
+    const { rtsCenters } = getState().settings.scene
+
+    dispatch({ type: 'LOAD_SETTINGS', payload: { settings: defaultsWith(rtsCenters) } })
+    addEventHistoryAction('resetSettings', 'Settings reset')
+
+    updateStored<StoreState['settings']>('settings', stored =>
+      defaultsWith({ ...rtsCenters, ...stored?.scene?.rtsCenters })
+    ).catch(console.error)
+  } catch (error) {
+    console.error(error)
+  }
+}
+
 export const toggleMapCenterPickerAction = async (active?: boolean) => {
   try {
     const nextActive =

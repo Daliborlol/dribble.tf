@@ -3,6 +3,8 @@
 
 import React from 'react'
 
+import { ErrorBoundary } from '@components/Misc/ErrorBoundary'
+import { useInstance } from '@zus/store'
 import { useHlSetting } from '@highlander/extras/hooks'
 import { BuildingsLayer } from '@highlander/scene/layers/BuildingsLayer'
 import { CombatFxLayer } from '@highlander/scene/layers/CombatFxLayer'
@@ -15,21 +17,31 @@ import { ProjectilesExtraLayer } from '@highlander/scene/layers/ProjectilesExtra
 import { SniperLayer } from '@highlander/scene/layers/SniperLayer'
 import { ViewmodelLayer } from '@highlander/scene/viewmodel/ViewmodelLayer'
 
+// Each layer behind its own boundary (the name is what the user reads when it fails), in draw order
+const LAYERS: [string, React.ComponentType][] = [
+  ['Player effects', PlayerFxLayer],
+  ['Buildings', BuildingsLayer],
+  ['Highlander projectiles', ProjectilesExtraLayer],
+  ['Combat effects', CombatFxLayer],
+  ['Sniper dots', SniperLayer],
+  ['Objectives', ObjectivesLayer],
+  ['Doors, trains and pickups', MapDynamicsLayer],
+  ['POV cameras', PovLayer],
+  ['Viewmodel', ViewmodelLayer],
+  ['Damage numbers', DamageNumbersLayer],
+]
+
 export const HighlanderScene = React.memo(() => {
   const enabled = useHlSetting<boolean>('enabled')
+  const demo = useInstance(state => state.parsedDemo)
   if (!enabled) return null
   return (
     <group name="highlander">
-      <PlayerFxLayer />
-      <BuildingsLayer />
-      <ProjectilesExtraLayer />
-      <CombatFxLayer />
-      <SniperLayer />
-      <ObjectivesLayer />
-      <MapDynamicsLayer />
-      <PovLayer />
-      <ViewmodelLayer />
-      <DamageNumbersLayer />
+      {LAYERS.map(([name, Layer]) => (
+        <ErrorBoundary key={name} name={name} notify resetKey={demo}>
+          <Layer />
+        </ErrorBoundary>
+      ))}
     </group>
   )
 })

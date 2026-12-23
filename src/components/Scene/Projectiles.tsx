@@ -7,6 +7,7 @@ import * as SkeletonUtils from 'three/addons/utils/SkeletonUtils.js'
 
 import { CachedProjectile } from '@components/Analyse/Data/ProjectileCache'
 import type { AsyncParser } from '@components/Analyse/Data/AsyncParser'
+import { ErrorBoundary } from '@components/Misc/ErrorBoundary'
 import { useStore, useInstance, getState } from '@zus/store'
 import { renderTickOf, useRenderTick } from '@utils/tickData'
 
@@ -144,9 +145,11 @@ export interface ProjectileModelProps {
   backface?: boolean
 }
 
+const projectileModelUrl = (type: string, team: string) =>
+  getAsset(`/models/projectiles/${normalizeProjectileModelKey(type, team)}.glb`)
+
 export const ProjectileModel = (props: ProjectileModelProps) => {
-  const modelKey = normalizeProjectileModelKey(props.type, props.team)
-  const model = getAsset(`/models/projectiles/${modelKey}.glb`)
+  const model = projectileModelUrl(props.type, props.team)
   const gltf = useGLTF(model, true)
 
   // One clone per loaded model. A projectile component stays mounted when its entity id passes to a projectile of
@@ -185,6 +188,34 @@ function fallbackMaterial(color: string): THREE.MeshBasicMaterial {
 const ProjectileFallback = ({ color = TRAIL_FALLBACK_COLOR }: { color?: string }) => (
   <mesh geometry={fallbackGeometry} material={fallbackMaterial(color)} />
 )
+
+// A failed model file leaves its projectiles as plain spheres. The failure stays in the loader's cache, so it is
+// dropped for the projectiles that come later, at most once in this time: each rocket would ask for the file again.
+const MODEL_RETRY_MS = 10000
+const modelClearedAt = new Map<string, number>()
+
+function dropFailedModel(url: string) {
+  const now = performance.now()
+  if (now - (modelClearedAt.get(url) ?? -Infinity) < MODEL_RETRY_MS) return
+  modelClearedAt.set(url, now)
+  useGLTF.clear(url)
+}
+
+const ProjectileBody = ({ color, ...model }: ProjectileModelProps & { color?: string }) => {
+  const url = projectileModelUrl(model.type, model.team)
+  return (
+    <ErrorBoundary
+      key={url}
+      name={`${model.type} model`}
+      fallback={<ProjectileFallback color={color} />}
+      onError={() => dropFailedModel(url)}
+    >
+      <Suspense fallback={<ProjectileFallback color={color} />}>
+        <ProjectileModel {...model} />
+      </Suspense>
+    </ErrorBoundary>
+  )
+}
 
 //
 // ─── INTERPOLATED PROJECTILE ────────────────────────────────────────────────────
@@ -881,9 +912,7 @@ export const RocketProjectile = (props: BaseProjectileProps) => {
 
   return (
     <group name="rocket" ref={ref} position={position} userData={{ hlProjectile: 'legacy', entityId: props.entityId }}>
-      <Suspense fallback={<ProjectileFallback />}>
-        <ProjectileModel type="rocket" team="shared" />
-      </Suspense>
+      <ProjectileBody type="rocket" team="shared" />
     </group>
   )
 }
@@ -946,9 +975,7 @@ export const PipebombProjectile = (props: BaseProjectileProps) => {
 
   return (
     <group name="pipebomb" ref={ref} position={position} rotation={rotation} userData={{ hlProjectile: 'legacy', entityId: props.entityId }}>
-      <Suspense fallback={<ProjectileFallback color={teamColor} />}>
-        {team && <ProjectileModel type="pipebomb" team={team} />}
-      </Suspense>
+      {team && <ProjectileBody type="pipebomb" team={team} color={teamColor} />}
     </group>
   )
 }
@@ -1011,9 +1038,7 @@ export const StickybombProjectile = (props: BaseProjectileProps) => {
 
   return (
     <group name="stickybomb" ref={ref} position={position} rotation={rotation} userData={{ hlProjectile: 'legacy', entityId: props.entityId }}>
-      <Suspense fallback={<ProjectileFallback color={teamColor} />}>
-        {team && <ProjectileModel type="stickybomb" team={team} />}
-      </Suspense>
+      {team && <ProjectileBody type="stickybomb" team={team} color={teamColor} />}
     </group>
   )
 }
@@ -1236,11 +1261,11 @@ const ExtrasBaseProjectile = React.memo(({ x, demo, entityId, type, teamNumber }
       {type === 'healingBolt' ? (
         <mesh geometry={healingBoltGeometry} material={healingBoltMaterial} />
       ) : (
-        <Suspense fallback={<ProjectileFallback color={type === 'rocket' ? TRAIL_FALLBACK_COLOR : teamColor} />}>
-          {type === 'rocket' && <ProjectileModel type="rocket" team="shared" />}
-          {type === 'pipebomb' && team && <ProjectileModel type="pipebomb" team={team} />}
-          {type === 'stickybomb' && team && <ProjectileModel type="stickybomb" team={team} />}
-        </Suspense>
+        <>
+          {type === 'rocket' && <ProjectileBody type="rocket" team="shared" />}
+          {type === 'pipebomb' && team && <ProjectileBody type="pipebomb" team={team} color={teamColor} />}
+          {type === 'stickybomb' && team && <ProjectileBody type="stickybomb" team={team} color={teamColor} />}
+        </>
       )}
       <mesh name="hl-crit-glow" ref={glowRef} visible={false} geometry={critGlowGeometry} material={critGlowMaterial(teamGlowColor(teamNumber))} />
       <mesh name="hl-deflect-ring" ref={ringRef} visible={false} geometry={deflectRingGeometry} material={deflectRingMaterial(teamGlowColor(teamNumber))} />

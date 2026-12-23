@@ -7,6 +7,7 @@ import { GlobalKeyHandler } from '@components/Misc/GlobalKeyHandler'
 import { DemoDropzone } from '@components/Misc/DemoDropzone'
 import { UrlDemoNotice } from '@components/Misc/UrlDemoNotice'
 import { DemoDrawing } from '@components/Misc/DemoDrawing'
+import { ErrorBoundary, FailurePanel } from '@components/Misc/ErrorBoundary'
 import { DemoViewer } from '@components/DemoViewer'
 import {
   POVCameraTipPanel,
@@ -18,7 +19,7 @@ import { useStore, useInstance } from '@zus/store'
 import { applySetupAction } from '@zus/actions'
 import { useIsMobile } from '@utils/hooks'
 
-const ViewerPage = () => {
+const Viewer = () => {
   const parser = useStore(state => state.parser)
   const parsedDemo = useInstance(state => state.parsedDemo)
   const loadedMap = useStore(state => state.scene.map)
@@ -141,5 +142,17 @@ const ViewerPage = () => {
     </div>
   )
 }
+
+// The parsed demo lives in the store: a retry shows it again without another parse
+const ViewerPage = () => (
+  <ErrorBoundary
+    name="Viewer"
+    fallback={(error, retry) => (
+      <FailurePanel className="h-screen" title="The viewer stopped working" error={error} onRetry={retry} />
+    )}
+  >
+    <Viewer />
+  </ErrorBoundary>
+)
 
 export { ViewerPage }

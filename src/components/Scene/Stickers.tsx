@@ -56,6 +56,19 @@ type SceneStickerProps = {
   dragPreviewPositionRef?: MutableRefObject<THREE.Vector3 | null>
 }
 
+/** Drops the atlas from the loader's cache, a failed one included: the next mount asks for it again. */
+export const clearStickerAtlas = () => useLoader.clear(THREE.TextureLoader, classIconsAtlasUrl)
+
+/** While the atlas loads, or when it failed. Nothing here can end a drag from the palette, and one that stays open
+ * holds the camera. */
+export const StickersFallback = () => {
+  const dragging = useStore(state => state.drawing.stickerDrag.active)
+  useEffect(() => {
+    if (dragging) cancelStickerDragAction()
+  }, [dragging])
+  return null
+}
+
 export const Stickers = () => {
   const { camera, gl, scene } = useThree()
   const isMobile = useIsMobile()

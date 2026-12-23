@@ -18,7 +18,7 @@ import { Actors } from '@components/Scene/Actors'
 import { Projectiles } from '@components/Scene/Projectiles'
 import { World } from '@components/Scene/World'
 import { Skybox } from '@components/Scene/Skybox'
-import { Stickers } from '@components/Scene/Stickers'
+import { clearStickerAtlas, Stickers, StickersFallback } from '@components/Scene/Stickers'
 import { AsyncParser } from './Analyse/Data/AsyncParser'
 
 // UI Panels
@@ -43,6 +43,7 @@ import { HudLayout } from '@highlander/hud/HudLayout'
 
 import { motion } from 'framer-motion'
 import { AiFillFastForwardIcon } from '@components/Misc/Icons'
+import { ErrorBoundary, FailurePanel, FaultNotice } from '@components/Misc/ErrorBoundary'
 
 // Actions & utils
 import { useStore, getState, useInstance } from '@zus/store'
@@ -50,6 +51,7 @@ import {
   changeControlsModeAction,
   forceShowPanelAction,
   goToTickAction,
+  jumpToRtsCamera,
   playbackJumpAction,
   setSceneRtsCenterAction,
 } from '@zus/actions'
@@ -653,7 +655,6 @@ class DemoViewer extends Component<DemoViewerProps> {
   private readonly antialias = useStore.getState().settings.ui.antialias !== false
 
   settingsSub = function () {}
-  canvasRef = createRef<HTMLCanvasElement>()
   uiLayers = createRef<HTMLDivElement>()
 
   // Perf logging
@@ -663,6 +664,7 @@ class DemoViewer extends Component<DemoViewerProps> {
   // Timing variables for animation loop
   elapsedTime = 0
   lastTimestamp = 0
+  animationFrame = 0
   tapStart: { x: number; y: number } | null = null
 
   // Only the settings: playback.tick changes on every frame, and no render depends on it here (react-perf)
@@ -686,16 +688,12 @@ class DemoViewer extends Component<DemoViewerProps> {
     this.settingsSub = useStore.subscribe((state, prev) => {
       if (state.settings !== prev.settings) this.setState({ settings: state.settings })
     })
-
-    // Force tabIndex (r3f seems to ignore it if provided in props) as this is how
-    // we can ensure separation of Global and Canvas-only keyboard events when certain
-    // elements are in focus (e.g. when menu is open, we don't want to trigger Canvas events)
-    // https://github.com/pmndrs/react-three-fiber/issues/1238
-    this.canvasRef.current?.setAttribute('tabindex', '0')
   }
 
   componentWillUnmount() {
     this.settingsSub()
+    // A second viewer (after a retry) would otherwise play next to this one, at twice the speed
+    cancelAnimationFrame(this.animationFrame)
   }
 
   //
@@ -747,7 +745,7 @@ class DemoViewer extends Component<DemoViewerProps> {
 
     this.lastTimestamp = timestamp
 
-    requestAnimationFrame(this.animate)
+    this.animationFrame = requestAnimationFrame(this.animate)
   }
 
   onPointerDown = (event: React.PointerEvent<HTMLDivElement>) => {
@@ -817,62 +815,98 @@ class DemoViewer extends Component<DemoViewerProps> {
 
     return (
       <div className="h-full w-full">
-        <Canvas
-          ref={this.canvasRef}
-          id="main-canvas"
-          gl={{ alpha: true, antialias: this.antialias }}
-          dpr={canvasDpr}
-          // Every touch on the scene is the camera's; in POV mode no controls are there to keep the browser from
-          // panning and zooming the page
-          style={{ touchAction: 'none' }}
-          onCreated={({ scene }) => {
-            // The root never moves. Composing its matrix every frame would mark it dirty, and three's scene update
-            // then forces every descendant, the frozen world included.
-            scene.matrixAutoUpdate = false
+        <ErrorBoundary
+          name="3D view"
+          resetKey={demo}
+          // The POV camera and the focused player belong to the scene that is gone
+          onRetry={() => {
+            jumpToRtsCamera()
+            useInstance.getState().setLastFocusedPOV(undefined)
           }}
-          onContextMenu={e => e.preventDefault()}
-          onPointerDown={this.onPointerDown}
-          onPointerUp={this.onPointerUp}
+          fallback={(error, retry) => (
+            <FailurePanel title="The 3D view stopped working" error={error} onRetry={retry} />
+          )}
         >
-          {/* Base scene elements */}
+          <Canvas
+            id="main-canvas"
+            gl={{ alpha: true, antialias: this.antialias }}
+            dpr={canvasDpr}
+            // Every touch on the scene is the camera's; in POV mode no controls are there to keep the browser from
+            // panning and zooming the page
+            style={{ touchAction: 'none' }}
+            onCreated={({ scene, gl }) => {
+              // The root never moves. Composing its matrix every frame would mark it dirty, and three's scene update
+              // then forces every descendant, the frozen world included.
+              scene.matrixAutoUpdate = false
 
-          <MemoLights map={map} />
-          <Controls />
-          <PerfProbe enabled={this.perfLoggingEnabled} />
-          <MemoCanvasKeyHandler />
+              // Force tabIndex (r3f seems to ignore it if provided in props) as this is how
+              // we can ensure separation of Global and Canvas-only keyboard events when certain
+              // elements are in focus (e.g. when menu is open, we don't want to trigger Canvas events)
+              // https://github.com/pmndrs/react-three-fiber/issues/1238
+              gl.domElement.setAttribute('tabindex', '0')
+            }}
+            onContextMenu={e => e.preventDefault()}
+            onPointerDown={this.onPointerDown}
+            onPointerUp={this.onPointerUp}
+          >
+            {/* Base scene elements */}
 
-          {/* World Map */}
+            <ErrorBoundary name="Lights" notify resetKey={demo}>
+              <MemoLights map={map} />
+            </ErrorBoundary>
+            <Controls />
+            <PerfProbe enabled={this.perfLoggingEnabled} />
+            <MemoCanvasKeyHandler />
 
-          <Suspense fallback={null}>
-            <MemoWorld map={map} mode={settings.scene.mode} />
-          </Suspense>
+            {/* World Map */}
 
-          {ENABLE_DEBUG_MAP_OFFSET && <MapCenterMarker />}
+            <ErrorBoundary name="Map" notify resetKey={map}>
+              <Suspense fallback={null}>
+                <MemoWorld map={map} mode={settings.scene.mode} />
+              </Suspense>
+            </ErrorBoundary>
 
-          <MemoStickers />
+            {ENABLE_DEBUG_MAP_OFFSET && <MapCenterMarker />}
 
-          {/* Skybox */}
+            <ErrorBoundary name="Stickers" notify resetKey={map} onRetry={clearStickerAtlas} fallback={<StickersFallback />}>
+              <Suspense fallback={<StickersFallback />}>
+                <MemoStickers />
+              </Suspense>
+            </ErrorBoundary>
 
-          {settings.ui.showSkybox && <MemoSkybox map={map} />}
+            {/* Skybox */}
 
-          {/* Actors */}
+            {settings.ui.showSkybox && (
+              <ErrorBoundary name="Skybox" notify resetKey={map}>
+                <MemoSkybox map={map} />
+              </ErrorBoundary>
+            )}
 
-          <Suspense fallback={null}>
-            <Selection>
-              <Actors />
+            {/* Actors */}
 
-              <OutlineComposer enabled={settings.ui.playerOutlines} antialias={this.antialias} />
-            </Selection>
-          </Suspense>
+            <Suspense fallback={null}>
+              <Selection>
+                <ErrorBoundary name="Players" notify resetKey={demo}>
+                  <Actors />
+                </ErrorBoundary>
 
-          {/* Projectiles */}
+                <ErrorBoundary name="Player outlines" notify>
+                  <OutlineComposer enabled={settings.ui.playerOutlines} antialias={this.antialias} />
+                </ErrorBoundary>
+              </Selection>
+            </Suspense>
 
-          <Projectiles intervalPerTick={demo?.intervalPerTick ?? 0.015} />
+            {/* Projectiles */}
 
-          {/* Highlander scene layers */}
+            <ErrorBoundary name="Projectiles" notify resetKey={demo}>
+              <Projectiles intervalPerTick={demo?.intervalPerTick ?? 0.015} />
+            </ErrorBoundary>
 
-          <HighlanderScene />
-        </Canvas>
+            {/* Highlander scene layers */}
+
+            <HighlanderScene />
+          </Canvas>
+        </ErrorBoundary>
 
         {/* Normal React (non-THREE.js) UI elements */}
 
@@ -888,9 +922,11 @@ class DemoViewer extends Component<DemoViewerProps> {
 
           <ControlsAutoHide target={this.uiLayers} />
 
-          <div className="ui-layer hl-autohide mb-4 items-end justify-center text-center">
-            <MemoPlaybackPanel />
-          </div>
+          <ErrorBoundary name="Playback bar" notify resetKey={demo}>
+            <div className="ui-layer hl-autohide mb-4 items-end justify-center text-center">
+              <MemoPlaybackPanel />
+            </div>
+          </ErrorBoundary>
 
           {ENABLE_DEBUG_MAP_OFFSET && (
             <div className="ui-layer m-4 items-start justify-end">
@@ -901,20 +937,34 @@ class DemoViewer extends Component<DemoViewerProps> {
           )}
 
           {demo && (
-            // phones have the player strip there
-            <div className="ui-layer m-4 items-end justify-start max-md:hidden">
-              <ChatHud parser={demo} />
-            </div>
+            <ErrorBoundary name="Chat" notify resetKey={demo}>
+              {/* phones have the player strip there */}
+              <div className="ui-layer m-4 items-end justify-start max-md:hidden">
+                <ChatHud parser={demo} />
+              </div>
+            </ErrorBoundary>
           )}
 
           {/* Killfeed and player statuses */}
-          <HudLayout demo={demo} intervalPerTick={demo?.intervalPerTick ?? 0.015} />
+          <ErrorBoundary name="Killfeed and player lists" notify resetKey={demo}>
+            <HudLayout demo={demo} intervalPerTick={demo?.intervalPerTick ?? 0.015} />
+          </ErrorBoundary>
 
-          {demo && <FocusedPlayerLayer demo={demo} intervalPerTick={demo?.intervalPerTick ?? 0.015} />}
+          {demo && (
+            <ErrorBoundary name="Followed player" notify resetKey={demo}>
+              <FocusedPlayerLayer demo={demo} intervalPerTick={demo?.intervalPerTick ?? 0.015} />
+            </ErrorBoundary>
+          )}
 
-          <HighlanderHud />
+          <ErrorBoundary name="Highlander HUD" notify resetKey={demo}>
+            <HighlanderHud />
+          </ErrorBoundary>
 
-          <PanelToolbar hasDemoLoaded={!!demo} />
+          <ErrorBoundary name="Panels" notify resetKey={demo}>
+            <PanelToolbar hasDemoLoaded={!!demo} />
+          </ErrorBoundary>
+
+          <FaultNotice />
         </div>
       </div>
     )

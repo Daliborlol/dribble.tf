@@ -288,8 +288,9 @@ export class SurfaceJob {
     this.world.updateMatrixWorld(true)
     const visit = (object: THREE.Object3D) => {
       if (!object.visible || this.exclude.has(object)) return
-      // as/perf: the merged copies of static brush entities (map/staticBatch.ts), which are brush-entity geometry
-      if (object.userData?.dribble?.kind === 'staticBrushBatch') return
+      // staticBrushBatch (as/perf, map/staticBatch.ts): merged copies of brush entities whose own nodes are visited
+      const kind = object.userData?.dribble?.kind
+      if (kind === 'staticBrushBatch' || kind === 'skybox3d') return
       const mesh = object as THREE.Mesh
       if (mesh.isMesh) this.addMesh(mesh, overlapsSpot, detectBaked)
       for (const child of object.children) visit(child)

@@ -82,6 +82,9 @@ const clearGeometry = new THREE.BufferGeometry()
 clearGeometry.setAttribute('position', new THREE.Float32BufferAttribute([0, 0, 0, 0, 0, 0, 0, 0, 0], 3))
 const clearMaterial = new THREE.MeshBasicMaterial({ colorWrite: false, depthWrite: false, depthTest: false })
 
+/** Marks the props group like the skybox_3d node: it follows the camera, so it is no map geometry (mapdyn/surface.ts). */
+const SKY_PROPS_DATA = { dribble: { kind: 'skybox3d' } }
+
 export interface Skybox3DProps {
   /** The loaded pack world (gltf.scene, identity transform inside World's group). */
   root: THREE.Object3D
@@ -168,7 +171,7 @@ export const Skybox3D = ({ root, props, mode }: Skybox3DProps) => {
         raycast={NO_RAYCAST}
       />
       {props ? (
-        <group ref={propsGroupRef} name="skybox_3d_props">
+        <group ref={propsGroupRef} name="skybox_3d_props" userData={SKY_PROPS_DATA}>
           <StaticProps
             key={props.key}
             source="sky"

@@ -1,4 +1,5 @@
 import { AsyncParser, CachedDeath } from '@components/Analyse/Data/AsyncParser'
+import type { PlayerRef } from '@components/Analyse/Data/Types'
 import type { HighlanderExtras } from '@highlander/extras/types'
 import { findTicks } from '@highlander/extras/findTicks'
 import { medigunAt } from '@highlander/extras/getters'
@@ -62,6 +63,9 @@ export interface AnnotatedMatchKillEvent extends MatchKillEvent {
   streak: KillstreakInfo | null
 }
 
+// Bots share the steam id "BOT", so a player is steam id plus entity
+const playerKey = (ref: PlayerRef) => `${ref.user.steamId}:${ref.user.entityId}`
+
 export function annotateKillstreaks(
   kills: MatchKillEvent[],
   tickRate: number
@@ -71,7 +75,7 @@ export function annotateKillstreaks(
   // Pass 1: Build streak groups
   // Track last kill tick per player and current group
   const lastKillTick = new Map<string, number>()
-  const currentGroupStart = new Map<string, number>() // steamId → index of group start
+  const currentGroupStart = new Map<string, number>() // player key → index of group start
   const groups = new Map<number, number[]>() // startIndex → [indices in this group]
 
   for (let i = 0; i < kills.length; i++) {
@@ -79,22 +83,22 @@ export function annotateKillstreaks(
     const { killer, victim } = kill
 
     // Skip world kills and self-kills
-    if (!killer || killer.user.steamId === victim.user.steamId) continue
+    if (!killer || playerKey(killer) === playerKey(victim)) continue
 
-    const steamId = killer.user.steamId
-    const prevTick = lastKillTick.get(steamId)
+    const player = playerKey(killer)
+    const prevTick = lastKillTick.get(player)
 
     if (prevTick !== undefined && kill.tick - prevTick <= graceTicks) {
       // Extend current group
-      const groupStart = currentGroupStart.get(steamId)!
+      const groupStart = currentGroupStart.get(player)!
       groups.get(groupStart)!.push(i)
     } else {
       // Start new group
-      currentGroupStart.set(steamId, i)
+      currentGroupStart.set(player, i)
       groups.set(i, [i])
     }
 
-    lastKillTick.set(steamId, kill.tick)
+    lastKillTick.set(player, kill.tick)
   }
 
   // Pass 2: Annotate kills that belong to groups of 2+
@@ -187,7 +191,8 @@ export function getUberPops(parser: AsyncParser, extras?: HighlanderExtras): Mat
       // Detect when charge crosses below 95 from a near-full state.
       // Uber drains ~3% per 16-tick sample, so a single-step drop from
       // >=95 to <95 reliably catches the first moment of activation.
-      if (prevCharge !== null && currCharge !== null && prevCharge >= 95 && currCharge < 95) {
+      // A drop straight to 0 is the medic's death or a loadout change, not a pop.
+      if (prevCharge !== null && currCharge !== null && prevCharge >= 95 && currCharge < 95 && currCharge > 0) {
         const meta = metaCache.getMeta(i, tick)
         if (meta.classId === 5) {
           events.push({
@@ -228,7 +233,8 @@ export function getMatchNotes(parser: AsyncParser, extras: HighlanderExtras): Ma
     })
   }
   for (const e of eventsOf(extras, 'destroyed')) {
-    const team = e.building >= 0 ? extras.buildings.team[e.building] : teamOfAt(parser, e.owner, e.tick)
+    const ownerTeam = e.building >= 0 ? extras.buildings.team[e.building] : teamOfAt(parser, e.owner, e.tick)
+    const team = player(e.attacker) ? teamAt(parser, e.attacker, e.tick, ownerTeam) : ownerTeam
     notes.push({
       type: 'note',
       category: 'buildings',

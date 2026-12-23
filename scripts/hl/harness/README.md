@@ -418,7 +418,8 @@ Useful query parameters: `perf=true` (the app's `[Perf]` lines), `hlExtrasBudget
 the extras memory plan skip or exclude groups), `hlProjectileRelease=manual` (the base projectile cache stays
 until the `memory.release` probe frees it, so one page can measure both sides). Without it the release lands
 about 2 s after the extras are ready: a plan that reads `memory.projectiles` right after `hl.waitReady()` sees
-`pending`.
+`pending`. `recents=on` turns on the recent demos (`src/utils/recentDemos.ts`), which keep and read nothing under the
+debug bridge otherwise.
 
 ## GPU backends
 

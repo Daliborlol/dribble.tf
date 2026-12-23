@@ -14,6 +14,7 @@ import { BRUSH_COLOR_OPTIONS } from '@constants/drawing'
 import { useStore } from '@zus/store'
 import { toggleUIPanelAction, updateSettingsOptionAction } from '@zus/actions'
 import { cn } from '@utils/styling'
+import { clearRecentDemos } from '@utils/recentDemos'
 import { useIsMobile } from '@utils/hooks'
 import { HighlanderSettingsSection } from '@highlander/settings/HighlanderSettingsSection'
 import { AssetSettingsSection } from '@pack/AssetSettingsSection'
@@ -355,6 +356,15 @@ export const SettingsPanel = () => {
             step={1}
             value={settings.ui.killfeedSeekBuffer}
             onChange={value => updateSettingsOption('ui.killfeedSeekBuffer', value)}
+          />
+
+          <ToggleOption
+            label="Keep recent demos in this browser (off deletes them)"
+            checked={settings.ui.recentDemos}
+            onChange={checked => {
+              updateSettingsOption('ui.recentDemos', checked)
+              if (!checked) clearRecentDemos()
+            }}
           />
 
           <ResetSettings />

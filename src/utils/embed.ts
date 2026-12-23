@@ -2,6 +2,7 @@ import axios from 'axios'
 
 import { beginDemoLoad, downloadFileAction, openDemoFileAction } from '@zus/actions'
 import { clearNotice, reportError, showStatus } from '@utils/notice'
+import { readRecentDemo } from '@utils/recentDemos'
 
 //
 // ─── LOADING A DEMO FROM THE URL ────────────────────────────────────────────────
@@ -70,6 +71,8 @@ export interface UrlDemoRequest {
   map?: string
   tick: number
   demoId?: string
+  /** The sample is always one click away, so it takes no place in the recent demos. */
+  isSample?: boolean
 }
 
 const reportUrlDemoError = (message: string, demoId?: string) =>
@@ -156,8 +159,14 @@ export const loadUrlDemoAction = async (
   let fileBuffer: ArrayBuffer
   clearNotice()
 
+  // A demos.tf file never changes, unlike the one behind another link
+  const kept = request.demoId ? await readRecentDemo({ demoId: request.demoId }) : undefined
+  if (load.aborted) return null
+
   try {
-    fileBuffer = await downloadFileAction({ type: 'demo', url: request.url, name: request.name }, load)
+    fileBuffer =
+      kept?.buffer ??
+      (await downloadFileAction({ type: 'demo', url: request.url, name: request.name }, load))
   } catch (error) {
     if (load.aborted) return null
     console.error('[url-demo] failed to download demo', error)
@@ -165,6 +174,10 @@ export const loadUrlDemoAction = async (
     return null
   }
 
-  const demo = await openDemoFileAction(fileBuffer, load)
+  const demo = await openDemoFileAction(
+    fileBuffer,
+    load,
+    request.isSample ? undefined : { name: request.name, demoId: request.demoId, file: kept?.file }
+  )
   return demo ? { tick: request.tick } : null
 }

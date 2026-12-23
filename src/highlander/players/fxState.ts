@@ -438,7 +438,7 @@ export interface OverlayState {
   smokeTick: number | null
   /** CLOAKED falling-edge tick while the decloak ring lasts, else null */
   decloakTick: number | null
-  /** nameplates are shown: they cover the space above the head, so the stun stars and the skull move below them */
+  /** the actor has a nameplate: it covers the space above the head, so the stun stars and the skull move below it */
   plates: boolean
 }
 
@@ -483,6 +483,9 @@ export function computeOverlays(input: FxInput, state: FxState): OverlayState | 
   const decloakTick =
     spy && s.cloak && !on(HL.CLOAKED) ? recentFlagEdge(x, p, tick, HL.CLOAKED, false, DECLOAK_RING_TICKS) : null
 
+  // With view.plates 'focus' only the POV subject's team keeps its plates; a hovered player's shows for a moment
+  const plates = s.nameplates && (s.platesAll || (!!input.pov && input.pov.team === teamIdOf(input.team)))
+
   const o: OverlayState = {
     team: state.drawnTeam,
     scaleZ: state.fx.scaleZ,
@@ -508,7 +511,7 @@ export function computeOverlays(input: FxInput, state: FxState): OverlayState | 
     teleport: overheal && !unseen && on(HL.TELEPORTED),
     smokeTick,
     decloakTick,
-    plates: s.nameplates,
+    plates,
   }
   return o
 }

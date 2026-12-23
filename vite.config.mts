@@ -106,5 +106,18 @@ export default defineConfig({
       /\/assets\/kill_icons\/(?!(skull|crit)\.png)/.test(file.replace(/\\/g, '/'))
         ? false
         : undefined,
+    rollupOptions: {
+      output: {
+        // three.js and React change far less often than the app: in chunks of their own they stay cached over a deploy.
+        // Only packages that import nothing from the rest, so no chunk cycle, and only three's core: its loaders stay
+        // in the lazy chunks that import them (asset contract 3.6).
+        manualChunks: id =>
+          /\/node_modules\/three\/build\//.test(id)
+            ? 'three'
+            : /\/node_modules\/(react|react-dom|scheduler)\//.test(id)
+              ? 'react'
+              : undefined,
+      },
+    },
   },
 })

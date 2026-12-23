@@ -33,6 +33,7 @@ import { SetupsPanel } from '@components/UI/SetupsPanel'
 import { FpsCounter } from '@components/UI/FpsCounter'
 import { Crosshair } from '@components/UI/Crosshair'
 import { MapOffsetDebugPanel } from '@components/UI/MapOffsetDebugPanel'
+import { CameraButton } from '@components/UI/CameraButton'
 
 // Highlander roots (contract section 6.4)
 import { HighlanderScene } from '@highlander/scene/HighlanderScene'
@@ -86,6 +87,7 @@ extend({ RtsControls, SpectatorControls })
 const SPECTATOR_CAMERA_OFFSET = new THREE.Vector3(0, 45, 150)
 const RTS_CAMERA_OFFSET = new THREE.Vector3(0, 250, 1000)
 const RTS_TARGET_DISTANCE = 1500
+const TAP_MAX_TRAVEL_PX = 10
 const ENABLE_DEBUG_MAP_OFFSET = false
 const MARKER_COLOR = '#37ff5f'
 // A longer frame (a hidden tab, a stall while loading) moves playback on by this much at most
@@ -474,55 +476,70 @@ const MapCenterMarker = () => {
   )
 }
 
-// Double-tap seek overlay for mobile (YouTube-style)
+// Double-tap seek for mobile (YouTube-style)
 const DOUBLE_TAP_SEEK_TICKS = 50
 const DOUBLE_TAP_TIMEOUT = 300
+const TAP_MAX_MS = 350
 
 const DoubleTapSeek = memo(() => {
   const isMobile = useIsMobile()
-  const lastTapRef = useRef<{ time: number; side: 'left' | 'right' } | null>(null)
   const [ripple, setRipple] = useState<{ side: 'left' | 'right'; key: number } | null>(null)
 
-  const handleTap = useCallback((e: React.TouchEvent<HTMLDivElement>) => {
-    // Only respond to single-finger taps
-    if (e.touches.length > 1) return
+  // The taps are read from the window: a layer over the scene would take the camera's touches
+  useEffect(() => {
+    if (!isMobile) return
+    let start: { x: number; y: number; time: number } | null = null
+    let last: { side: 'left' | 'right'; time: number } | null = null
 
-    const touch = e.changedTouches[0]
-    const side = touch.clientX < window.innerWidth / 2 ? 'left' : 'right'
-    const now = Date.now()
-
-    if (
-      lastTapRef.current &&
-      lastTapRef.current.side === side &&
-      now - lastTapRef.current.time < DOUBLE_TAP_TIMEOUT
-    ) {
-      // Double tap detected
-      e.preventDefault()
-      if (side === 'right') {
-        playbackJumpAction('seekForward')
-      } else {
-        playbackJumpAction('seekBackward')
-      }
-      setRipple({ side, key: now })
-      lastTapRef.current = null
-    } else {
-      lastTapRef.current = { time: now, side }
+    const onPointerDown = (event: PointerEvent) => {
+      // A second finger is not primary and clears the start: a pinch is no tap
+      const onScene = event.target instanceof Element && !!event.target.closest('#main-canvas')
+      start =
+        onScene && event.isPrimary && event.pointerType === 'touch'
+          ? { x: event.clientX, y: event.clientY, time: performance.now() }
+          : null
     }
-  }, [])
+
+    const onPointerUp = (event: PointerEvent) => {
+      const time = performance.now()
+      const tapped =
+        start &&
+        event.isPrimary &&
+        time - start.time < TAP_MAX_MS &&
+        Math.hypot(event.clientX - start.x, event.clientY - start.y) < TAP_MAX_TRAVEL_PX
+      start = null
+      if (!tapped) {
+        last = null
+        return
+      }
+
+      const side = event.clientX < window.innerWidth / 2 ? 'left' : 'right'
+      if (last && last.side === side && time - last.time < DOUBLE_TAP_TIMEOUT) {
+        last = null
+        playbackJumpAction(side === 'right' ? 'seekForward' : 'seekBackward')
+        setRipple({ side, key: time })
+      } else {
+        last = { side, time }
+      }
+    }
+
+    window.addEventListener('pointerdown', onPointerDown)
+    window.addEventListener('pointerup', onPointerUp)
+    return () => {
+      window.removeEventListener('pointerdown', onPointerDown)
+      window.removeEventListener('pointerup', onPointerUp)
+    }
+  }, [isMobile])
 
   if (!isMobile) return null
 
   return (
-    <div
-      className="ui-layer pointer-events-auto z-10"
-      onTouchEnd={handleTap}
-      style={{ touchAction: 'manipulation' }}
-    >
+    <div className="ui-layer pointer-events-none z-10">
       {/* Ripple feedback */}
       {ripple && (
         <div
           className={cn(
-            'absolute inset-y-0 flex items-center justify-center',
+            'pointer-events-none absolute inset-y-0 flex items-center justify-center',
             ripple.side === 'left' ? 'left-0 w-1/2' : 'right-0 w-1/2'
           )}
         >
@@ -569,6 +586,7 @@ const FocusedPlayerLayer = memo((props: { demo: AsyncParser; intervalPerTick: nu
 // about, setups, match killfeed and bookmarks panels.
 const PanelToolbar = memo(({ hasDemoLoaded }: { hasDemoLoaded: boolean }) => {
   const isMobile = useIsMobile()
+  const coarsePointer = window.matchMedia('(pointer: coarse)').matches
 
   if (isMobile) {
     return (
@@ -579,6 +597,7 @@ const PanelToolbar = memo(({ hasDemoLoaded }: { hasDemoLoaded: boolean }) => {
           <SetupsPanel />
           {hasDemoLoaded && <MatchKillfeedPanel />}
           {hasDemoLoaded && <BookmarksPanel />}
+          <CameraButton />
         </div>
       </div>
     )
@@ -609,6 +628,13 @@ const PanelToolbar = memo(({ hasDemoLoaded }: { hasDemoLoaded: boolean }) => {
           <BookmarksPanel />
         </div>
       )}
+
+      {/* The camera modes have keys only; without a keyboard POV would have no way back */}
+      {coarsePointer && (
+        <div className="ui-layer hl-autohide m-4 mt-64 items-start justify-start">
+          <CameraButton />
+        </div>
+      )}
     </>
   )
 })
@@ -636,7 +662,7 @@ class DemoViewer extends Component<DemoViewerProps> {
   // Timing variables for animation loop
   elapsedTime = 0
   lastTimestamp = 0
-  lastTouchPos = { x: 0, y: 0 }
+  tapStart: { x: number; y: number } | null = null
 
   // Only the settings: playback.tick changes on every frame, and no render depends on it here (react-perf)
   state = {
@@ -724,13 +750,17 @@ class DemoViewer extends Component<DemoViewerProps> {
   }
 
   onPointerDown = (event: React.PointerEvent<HTMLDivElement>) => {
-    this.lastTouchPos = { x: event.clientX, y: event.clientY }
+    // A second finger is not primary: the gesture is a pinch then, and neither finger's release a tap
+    this.tapStart = event.isPrimary ? { x: event.clientX, y: event.clientY } : null
   }
 
   onPointerUp = (event: React.PointerEvent<HTMLDivElement>) => {
+    const start = this.tapStart
+    this.tapStart = null
     const pointerMoved =
-      Math.abs(event.clientX - this.lastTouchPos.x) >= 10 ||
-      Math.abs(event.clientY - this.lastTouchPos.y) >= 10
+      !start ||
+      Math.abs(event.clientX - start.x) >= TAP_MAX_TRAVEL_PX ||
+      Math.abs(event.clientY - start.y) >= TAP_MAX_TRAVEL_PX
 
     if (useInstance.getState().mapCenterPickerActive) {
       if (pointerMoved) {
@@ -791,6 +821,9 @@ class DemoViewer extends Component<DemoViewerProps> {
           id="main-canvas"
           gl={{ alpha: true, antialias: this.antialias }}
           dpr={canvasDpr}
+          // Every touch on the scene is the camera's; in POV mode no controls are there to keep the browser from
+          // panning and zooming the page
+          style={{ touchAction: 'none' }}
           onCreated={({ scene }) => {
             // The root never moves. Composing its matrix every frame would mark it dirty, and three's scene update
             // then forces every descendant, the frozen world included.

@@ -617,7 +617,9 @@ var RtsControls = function (object, domElement) {
       rotateEnd.set(x, y)
     }
 
-    rotateDelta.subVectors(rotateEnd, rotateStart).multiplyScalar(scope.rotateSpeed)
+    rotateDelta
+      .subVectors(rotateEnd, rotateStart)
+      .multiplyScalar(scaleRotateSpeed(scope.rotateSpeed))
 
     var element = scope.domElement
 

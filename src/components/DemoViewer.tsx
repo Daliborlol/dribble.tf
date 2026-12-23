@@ -573,7 +573,8 @@ const FocusedPlayerLayer = memo((props: { demo: AsyncParser; intervalPerTick: nu
     <div
       className={cn(
         'ui-layer items-end justify-center',
-        isMobile ? 'bottom-[12vh]' : 'bottom-[20vh]'
+        // on phones above the playback bar and its button row
+        isMobile ? 'bottom-[max(12vh,10.5rem)]' : 'bottom-[20vh]'
       )}
     >
       <FocusedPlayer {...props} />
@@ -900,7 +901,8 @@ class DemoViewer extends Component<DemoViewerProps> {
           )}
 
           {demo && (
-            <div className="ui-layer m-4 items-end justify-start">
+            // phones have the player strip there
+            <div className="ui-layer m-4 items-end justify-start max-md:hidden">
               <ChatHud parser={demo} />
             </div>
           )}

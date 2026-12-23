@@ -39,7 +39,9 @@ export const TogglePanel = (props: TogglePanelProps) => {
         <motion.div
           className={cn(
             'fixed inset-x-0 bottom-0 z-50 max-h-[85vh] overflow-y-auto rounded-t-3xl bg-pp-panel/95',
-            className
+            className,
+            // the sheet spans the screen, whatever width the panel has on desktop
+            'w-auto'
           )}
           animate={
             isOpen

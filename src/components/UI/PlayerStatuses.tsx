@@ -49,9 +49,9 @@ export const PlayerStatuses = (props: PlayerStatusesProps) => {
 
   if (isMobile) {
     return (
-      <div className="absolute inset-x-0 bottom-0 flex h-8 items-stretch">
+      <div className="absolute inset-x-0 bottom-0 flex h-9 items-stretch">
         {/* Blue team - left half */}
-        <div className="flex flex-1 items-stretch gap-px">
+        <div className="flex min-w-0 flex-1 items-stretch gap-px">
           {bluePlayers.sort(sortPlayersByClassId).map((player, index) => (
             <MobileStatusItem
               key={`blue-mobile-${index}`}
@@ -68,7 +68,7 @@ export const PlayerStatuses = (props: PlayerStatusesProps) => {
         <div className="w-px bg-white/20" />
 
         {/* Red team - right half */}
-        <div className="flex flex-1 items-stretch gap-px">
+        <div className="flex min-w-0 flex-1 items-stretch gap-px">
           {redPlayers.sort(sortPlayersByClassId).map((player, index) => (
             <MobileStatusItem
               key={`red-mobile-${index}`}
@@ -176,17 +176,16 @@ const MobileStatusItem = (props: MobileStatusItemProps) => {
   return (
     <div
       className={cn(
-        'flex flex-1 cursor-pointer items-center justify-center gap-0.5 text-xs font-semibold',
+        // 18 cells at 360 px leave 19 px each: the icon over the number, both in px
+        'flex min-w-0 flex-1 cursor-pointer flex-col items-center justify-center gap-px overflow-hidden text-[10px] font-semibold leading-none',
         team === 'blue' && 'bg-pp-healthbar-blue/40',
         team === 'red' && 'bg-pp-healthbar-red/40',
         health === 0 && 'opacity-40',
-        focused && 'outline outline-1 outline-white'
+        focused && 'outline outline-1 -outline-offset-1 outline-white'
       )}
       onClick={onClickItem}
     >
-      <div className="flex h-5 w-5 shrink-0 items-center justify-center">
-        <ClassIcon classId={player.classId} />
-      </div>
+      <ClassIcon classId={player.classId} size={16} />
       <span
         className={cn(
           'font-bold',

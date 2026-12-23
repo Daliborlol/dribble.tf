@@ -6,8 +6,9 @@
 
 import React from 'react'
 
+import { useIsMobile } from '@utils/hooks'
 import { useHlSetting } from '@highlander/extras/hooks'
-import { BOTTOM_CONTROLS_CLEARANCE, POV_HUD_RAISE_BELOW, POV_HUD_SHORT_RIGHT, SHORT_VIEWPORT, SHORT_VIEWPORT_WIDE, useViewport } from '@highlander/hud/responsive'
+import { BOTTOM_CONTROLS_CLEARANCE, MOBILE_BOTTOM_CONTROLS_CLEARANCE, POV_HUD_RAISE_BELOW, POV_HUD_SHORT_RIGHT, SHORT_VIEWPORT, SHORT_VIEWPORT_WIDE, useViewport } from '@highlander/hud/responsive'
 import { ExtrasNotice } from '@highlander/hud/widgets/ExtrasNotice'
 import { MapNotice } from '@highlander/hud/widgets/MapNotice'
 import { ObjectiveHud } from '@highlander/hud/widgets/ObjectiveHud'
@@ -19,6 +20,7 @@ import { ScopeOverlay } from '@highlander/hud/widgets/ScopeOverlay'
 export const HighlanderHud = React.memo(() => {
   const enabled = useHlSetting<boolean>('enabled')
   const vp = useViewport()
+  const isMobile = useIsMobile()
   const povHud = vp.h < SHORT_VIEWPORT ? (vp.w >= SHORT_VIEWPORT_WIDE ? 'short' : null) : vp.w < POV_HUD_RAISE_BELOW ? 'raised' : 'default'
   return (
     <>
@@ -33,7 +35,7 @@ export const HighlanderHud = React.memo(() => {
             <div className="ui-layer pointer-events-none items-end justify-end">
               <div
                 className={povHud === 'default' ? 'mb-28 mr-4' : povHud === 'raised' ? 'mr-2' : 'mb-4'}
-                style={povHud === 'raised' ? { marginBottom: BOTTOM_CONTROLS_CLEARANCE } : povHud === 'short' ? { marginRight: POV_HUD_SHORT_RIGHT } : undefined}
+                style={povHud === 'raised' ? { marginBottom: isMobile ? MOBILE_BOTTOM_CONTROLS_CLEARANCE : BOTTOM_CONTROLS_CLEARANCE } : povHud === 'short' ? { marginRight: POV_HUD_SHORT_RIGHT } : undefined}
               >
                 <PovWeaponHud />
               </div>

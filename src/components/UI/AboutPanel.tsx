@@ -14,6 +14,7 @@ import {
   goToTickAction,
   loadEmptySceneMapAction,
   addDownloadAction,
+  beginDemoLoad,
   updateDownloadAction,
 } from '@zus/actions'
 import { getAsset } from '@utils/misc'
@@ -53,6 +54,7 @@ export const AboutPanel = () => {
   }
 
   const onClickSampleDemo = async () => {
+    const load = beginDemoLoad()
     let url = getAsset('/samples/i52_snakewater_gc.dem')
 
     await addDownloadAction({ type: 'demo', url, name: 'i52_snakewater_gc.dem' })
@@ -60,6 +62,7 @@ export const AboutPanel = () => {
     const fileBuffer = await axios
       .get(url, {
         responseType: 'arraybuffer',
+        signal: load,
         onDownloadProgress: event => {
           updateDownloadAction(url, {
             progress: event.progress ? event.progress * 100 : 0,
@@ -68,9 +71,12 @@ export const AboutPanel = () => {
         },
       })
       .then(res => res.data)
+      .catch(error => {
+        if (!load.aborted) throw error
+      })
 
-    await parseDemoAction(fileBuffer)
-    goToTickAction(1000) // Skip to the juice
+    // Skip to the juice, unless another demo or map was picked meanwhile
+    if (await parseDemoAction(fileBuffer, load)) goToTickAction(1000)
   }
 
   const onClickMapName = async (mapName: string) => {

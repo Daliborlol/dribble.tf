@@ -30,6 +30,12 @@ const reducers = (state: StoreState, action: StoreAction) => {
         parser: { ...state.parser, status: 'done', progress: 100 },
       }
 
+    case 'PARSE_DEMO_CANCEL':
+      return {
+        ...state,
+        parser: { ...state.parser, status: 'done', error: null },
+      }
+
     case 'PARSE_DEMO_ERROR':
       return {
         ...state,

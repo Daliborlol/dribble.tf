@@ -204,8 +204,9 @@ export class AsyncParser {
     this.progressCallback = progressCallback
   }
 
-  cache(): Promise<void> {
-    return this.getCachedData().then((cachedData: CachedDemo) => {
+  /** Aborting `signal` ends the parse: the worker goes with its wasm heap and the promise rejects. */
+  cache(signal?: AbortSignal): Promise<void> {
+    return this.getCachedData(signal).then((cachedData: CachedDemo) => {
       this.ticks = cachedData.ticks
       this.startTick = cachedData.startTick ?? 0
       this.startDemoTick = cachedData.startDemoTick ?? 0
@@ -253,8 +254,15 @@ export class AsyncParser {
     })
   }
 
-  getCachedData(): Promise<CachedDemo> {
-    return new Promise((resolve, reject) => {
+  getCachedData(signal?: AbortSignal): Promise<CachedDemo> {
+    let stop = () => {}
+    return new Promise<CachedDemo>((resolve, reject) => {
+      let running: Worker | undefined
+      stop = () => {
+        running?.terminate()
+        reject(signal?.reason)
+      }
+      signal?.addEventListener('abort', stop)
       // The progress shown so far. A pass after the first continues from it to 100, so the shown value never falls
       // back: on the delayed-start route parser2's pass reaches about 96 % before the fallback pass starts.
       let shown = 0
@@ -266,12 +274,14 @@ export class AsyncParser {
         const base = firstPass ? null : shown
         firstPass = false
         const worker = new Worker(new URL('./ParseWorker.ts', import.meta.url), { type: 'module' })
+        running = worker
         worker.postMessage(message, [message.buffer])
         worker.onerror = (event: ErrorEvent) => {
           reject(event.message || 'Demo parser worker failed.')
           worker.terminate()
         }
         worker.onmessage = (event: MessageEvent) => {
+          if (signal?.aborted) return
           const failed = event.data.fallbackFailed as { error: string } | undefined
           if (failed && message.fallback?.trigger === 'delayed-start') {
             // parser2's timeline of this demo exists, only late: load it instead of failing the whole load
@@ -301,6 +311,7 @@ export class AsyncParser {
             const request = event.data.fallbackRequest as ParserFallbackRequest
             const buffer = event.data.fileBuffer as ArrayBuffer
             void resolveFallbackBounds(request).then(where => {
+              if (signal?.aborted) return
               console.warn(
                 `[parser] ${request.reason} on ${request.map || 'this demo'}: parsing again with the fallback cache builder (${where.boundsSource} bounds)`
               )
@@ -343,7 +354,8 @@ export class AsyncParser {
         }
       }
       run({ buffer: this.buffer })
-    })
+      // the signal outlives this parse, so it must not keep the parsed demo
+    }).finally(() => signal?.removeEventListener('abort', stop))
   }
 
   /** The demo file the base worker handed back. Returns it once, then forgets it. */

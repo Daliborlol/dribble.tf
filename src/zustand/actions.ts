@@ -40,8 +40,33 @@ import { isMobile } from 'react-device-detect'
 // ─── PARSER ─────────────────────────────────────────────────────────────────────
 //
 
+// The demo or map picked last wins. A demo load holds the signal beginDemoLoad gave it when the user (or the URL) asked
+// for it, before any download or file read, and stops at the next step once the signal is aborted.
+let demoLoad: AbortController | undefined
+let mapRequest = 0
+
+/** Stops the demo load in progress: its download, its parse worker and everything it would still do. */
+const cancelDemoLoad = () => {
+  if (!demoLoad) return
+  demoLoad.abort()
+  demoLoad = undefined
+  getState().downloads.forEach(({ type, status, url }) => {
+    if (type === 'demo' && status === 'loading') dispatch({ type: 'REMOVE_DOWNLOAD', payload: { url } })
+  })
+  if (getState().parser.status === 'loading') dispatch({ type: 'PARSE_DEMO_CANCEL' })
+}
+
+/** Starts a demo load and stops the older one. Pass the signal to the download and to parseDemoAction. */
+export const beginDemoLoad = (): AbortSignal => {
+  cancelDemoLoad()
+  mapRequest++ // a map still waiting for its bounds was picked earlier
+  demoLoad = new AbortController()
+  return demoLoad.signal
+}
+
 export const onUploadDemoAction = async (files: File[]) => {
   const demoFile: File = files[0]
+  const load = beginDemoLoad()
 
   const reader = new FileReader()
 
@@ -49,11 +74,14 @@ export const onUploadDemoAction = async (files: File[]) => {
 
   reader.onload = function () {
     const fileBuffer = reader.result as ArrayBuffer
-    parseDemoAction(fileBuffer)
+    parseDemoAction(fileBuffer, load)
   }
 }
 
-export const parseDemoAction = async (fileBuffer: ArrayBuffer) => {
+/** Resolves with the loaded demo, or with undefined when a newer load replaced this one: do not seek then. */
+export const parseDemoAction = async (fileBuffer: ArrayBuffer, load: AbortSignal = beginDemoLoad()) => {
+  if (load.aborted) return undefined
+
   // D4: the previous demo's extras must not run beside this base parse
   const previousDemo = useInstance.getState().parsedDemo
   const cancelledExtras = cancelHighlanderExtras()
@@ -67,9 +95,10 @@ export const parseDemoAction = async (fileBuffer: ArrayBuffer) => {
     })
 
     try {
-      await parsedDemo.cache()
+      await parsedDemo.cache(load)
+      if (load.aborted) throw load.reason
     } catch (error) {
-      alert(`Unable to load demo. Please make sure it's a valid SourceTV .dem file.`)
+      if (!load.aborted) alert(`Unable to load demo. Please make sure it's a valid SourceTV .dem file.`)
       throw error
     }
 
@@ -79,7 +108,8 @@ export const parseDemoAction = async (fileBuffer: ArrayBuffer) => {
 
     dispatch({ type: 'PARSE_DEMO_SUCCESS' })
 
-    await loadSceneFromDemoAction(parsedDemo)
+    await loadSceneFromDemoAction(parsedDemo, load)
+    if (load.aborted) throw load.reason
 
     // The base worker hands the file buffer back (contract 3.2). Take it in every case so a disabled
     // Highlander setting does not keep a copy of the file alive on the parser.
@@ -96,8 +126,9 @@ export const parseDemoAction = async (fileBuffer: ArrayBuffer) => {
     const instance = useInstance.getState()
     if (cancelledExtras && previousDemo && instance.parsedDemo === previousDemo && instance.extrasStatus === 'loading') {
       instance.setExtras(undefined)
-      instance.setExtrasStatus('error', 100, 'cancelled by the failed load of another file; reload the demo')
+      instance.setExtrasStatus('error', 100, `cancelled by the ${load.aborted ? '' : 'failed '}load of another file; reload the demo`)
     }
+    if (load.aborted) return undefined
     dispatch({ type: 'PARSE_DEMO_ERROR', payload: error })
     throw error
   }
@@ -125,13 +156,14 @@ const medianAlivePlayerPosition = (demo: AsyncParser, fraction: number) => {
   }
 }
 
-export const loadSceneFromDemoAction = async (parsedDemo: AsyncParser) => {
+export const loadSceneFromDemoAction = async (parsedDemo: AsyncParser, load?: AbortSignal) => {
   try {
     toggleUIPanelAction('About', false)
     const mapKey = getMapBoundariesKey(parsedDemo.header.map) ?? parsedDemo.header.map
     const savedRtsCenter = getState().settings.scene.rtsCenters[mapKey]
     const boundaryOverrides: Partial<MapBoundaries> = getMapBoundaries(parsedDemo.header.map) ?? {}
     const modelWorldBounds = await fetchMapWorldBounds(parsedDemo.header.map)
+    if (load?.aborted) return
     const sceneBoundaries = { ...boundaryOverrides, ...parsedDemo.world }
     const referenceBoundaryMin = modelWorldBounds?.boundaryMin ?? sceneBoundaries.boundaryMin
     // Camera: saved centre, then the hand-tuned override, then the converter's automatic camera
@@ -189,11 +221,14 @@ export const loadSceneFromDemoAction = async (parsedDemo: AsyncParser) => {
   }
 }
 
-export const loadEmptySceneMapAction = async (mapName: string) => {
+/** Shows a map without a demo. `keepDemoLoad`: a map nobody picked (a setup link's) lets a demo load go on. */
+export const loadEmptySceneMapAction = async (mapName: string, { keepDemoLoad = false } = {}) => {
   try {
+    const request = ++mapRequest
     // Try to get world bounds from conversion.json (derived from BSP),
     // then merge with any hardcoded camera/control offsets
     const worldBounds = await fetchMapWorldBounds(mapName)
+    if (request !== mapRequest) return // a demo or map picked since
     const overrides = getMapBoundaries(mapName)
 
     const boundaries: MapBoundaries | null = worldBounds
@@ -214,6 +249,8 @@ export const loadEmptySceneMapAction = async (mapName: string) => {
       alert('Unable to load map. Could not determine map boundaries.')
       return
     }
+
+    if (!keepDemoLoad) cancelDemoLoad()
 
     // Remember to update the non-redux instances!
     useInstance.getState().setParsedDemo(undefined)
@@ -766,7 +803,11 @@ export const applySetupAction = async (
     const parsedDemo = useInstance.getState().parsedDemo
 
     if (parsedDemo || currentMap !== setup.map) {
-      await loadEmptySceneMapAction(setup.map)
+      await loadEmptySceneMapAction(setup.map, { keepDemoLoad: options.fromShared })
+      if (getState().scene.map !== setup.map) {
+        dispatch({ type: 'CLEAR_PENDING_SHARED_SETUP' })
+        return false
+      }
     }
 
     dispatch({

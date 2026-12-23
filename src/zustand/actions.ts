@@ -102,9 +102,8 @@ export const parseDemoAction = async (fileBuffer: ArrayBuffer, load: AbortSignal
       throw error
     }
 
-    console.log('%c-------- Demo parsed --------', 'color: blue; font-size: 16px;')
-    console.log(parsedDemo)
-    console.log('%c-----------------------------', 'color: blue; font-size: 16px;')
+    // Plain values only: the browser keeps logged objects alive, and with them the whole demo
+    console.log(`Demo parsed: ${parsedDemo.header.map}, ${parsedDemo.ticks} ticks, ${parsedDemo.entityPlayerMap.size} players`)
 
     dispatch({ type: 'PARSE_DEMO_SUCCESS' })
 

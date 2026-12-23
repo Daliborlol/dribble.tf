@@ -823,7 +823,6 @@ class DemoViewer extends Component<DemoViewerProps> {
         {settings.ui.showStats && <MemoFpsCounter />}
 
         <div className="ui-layer pointer-events-none items-center justify-center">
-          {/* Not memoized: it selects settings.ui.crosshair, which settings changes mutate in place */}
           <Crosshair />
         </div>
 

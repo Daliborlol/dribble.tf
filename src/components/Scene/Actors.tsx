@@ -730,7 +730,7 @@ interface ActorNameplateProps {
   readFx: FxReader
   plateTags: string
   extras: HighlanderExtras | undefined
-  // settings.ui.nameplate as primitives: the settings reducer mutates that object in place
+  // settings.ui.nameplate as primitives: the settings reducer copies it on every change, which would defeat the memo
   plateEnabled: boolean
   showName: boolean
   showHealth: boolean

@@ -182,7 +182,7 @@ A plan is a JSON array of steps. Every field is optional.
 | field | meaning |
 |---|---|
 | `name` | file label: the shot is `NN-<name>.png` (NN = step index). Default `t<tick>-<mode>[-<player>]` |
-| `tick` | playback tick as a number, or a percentage string of the demo such as `"50%"`. Default `"50%"`, clamped to 1 .. maxTicks |
+| `tick` | playback tick as a number, or a percentage string such as `"50%"` of `playback.maxTicks`, the last tick with positions. Default `"50%"`, clamped to 1 .. maxTicks |
 | `mode` | `rts` (default), `pov` or `spectator` |
 | `player` | POV player for `mode: "pov"`, see below. Default `auto` |
 | `reset` | for `rts` and `spectator`: forget the last POV first. Default true |
@@ -200,7 +200,8 @@ The harness logs a warning for any other field and ignores it.
 Each step runs in this order: settings, speed, seek, camera mode, `camera`, `play`, `eval`, HUD hiding,
 settle, state snapshot, screenshot. `eval` runs before the settle wait, so a panel it opens is in the shot.
 Settling waits for network idle, `--settle-frames` animation frames, and `--settle-ms`, or 2.3 s after a camera
-mode change so the camera tip panel has faded.
+mode change so the POV or spectator tip panel has faded. The RTS tip stays 5 s: a shot right after a switch to RTS
+shows it, unless the run has `--settle-ms 5300` or the step hides the HUD.
 
 Ticks. Plan ticks are playback ticks. The scene draws cache tick `renderTick = playback tick - 2`, which the
 manifest records per step. Probes and `hl.findTicks` return cache ticks, so add 2 before seeking to one. On
@@ -234,12 +235,17 @@ that check data also call the feature's probe in `eval`, so the manifest records
 Plan gotchas:
 
 - A camera set by `camera` or `setCamera` stays for later steps and for the perf pass. `reset: true` does not
-  bring back the default RTS camera while the controls are already in RTS. Put default-view steps first, or
-  reach the default camera from a POV step.
+  bring back the default RTS camera while the controls are already in RTS. Put default-view steps first, reach
+  the default camera from a POV step, or call
+  `window.__dribble.stores.useInstance.getState().threeScene.controls.reset(true)` in the step's `eval`.
+- Settings persist for the run, not only for their step. `highlander.enabled` switches at once, but a demo loaded
+  with it off has no extras until a step with `reload: true`.
 - Actors move 2 to 5 frames after a seek. Evals that read scene nodes should `await window.__dribble.frames(5)`.
 - The first step can run before the player models load (`modelVisible: null` in `actors.registry`). Evals that
   check models should poll.
 - The extras load after the base demo. Start a plan with a `hl.waitReady()` step before reading HL probes.
+- To fake a window width in an eval, redefine `window.innerWidth`, dispatch `resize`, and put the original property
+  descriptor back afterwards. Deleting the property leaves it undefined, and the POV view goes black.
 - An eval can switch the POV or camera itself (`await window.__dribble.setControlsMode('pov', { player: 7 })`)
   right before the shot.
 
@@ -376,7 +382,7 @@ under the Vite dev server. Everything it returns is plain JSON.
 | `resolvePlayer(query)` | the player a selector resolves to |
 | `frames(n)` | resolves after n animation frames |
 | `goToTick(tick, { frames = 2 })` | seek to a playback tick |
-| `setPlaying(bool)`, `setSpeed(n)` | play or pause (without the toast), playback speed |
+| `setPlaying(bool)`, `setSpeed(n)` | play or pause (without the toast), playback speed (nothing without a demo) |
 | `focusPlayer(query)` | POV of a player |
 | `setControlsMode(mode, { player, reset })` | `rts`, `spectator` or `pov` |
 | `getCamera()`, `setCamera(pose)` | camera pose in the saved-setup format |
@@ -384,22 +390,25 @@ under the Vite dev server. Everything it returns is plain JSON.
 | `stores.useStore`, `stores.useInstance` | the Zustand stores, for ad-hoc reads |
 | `hl.status()` | `{ status, progress, error, meta }` of the Highlander extras (meta without convars) |
 | `hl.waitReady(ms = 90000)` | resolves with `'ready'`, `'error'` or `'disabled'`, or the current status at the timeout |
-| `hl.probes()` | names of the registered probes (65 with X2's `memory.*` probes) |
+| `hl.probes()` | names of the registered probes: 75, up to 82 with an asset pack |
 | `hl.probe(name, ...args)` | runs a probe |
 | `hl.at(tick?)` | the `players.at` probe |
 | `hl.findTicks(kind, { limit = 20, player, team })` | cache ticks where something happens |
 | `hl.cameraNear(entityId, tick?, distance = 350)` | an RTS pose behind and above a player, for `camera` |
 
 Probes return the values a feature draws at a tick, so plans can check data instead of pixels:
-`actors.registry`; `buildings.at`, `.draw`, `.of`, `.scene`, `.summary`, `.tracerMuzzle(row)`, `.track`;
+`actors.registry`; `assets.items`, `.mapProps`, `.status`, `.textures`, `.waitIdle`;
+`buildings.at`, `.draw`, `.of`, `.scene`, `.summary`, `.tracerMuzzle(row)`, `.track`;
 `combat.critGlow`, `.fx`; `extras.plan`, `.summary`, `.restart`, `.load`, `.call`; `eyeHeight.at`;
 `fx.actor(entityId)`, `.frameCache`, `.overlays`, `.plates`; `hud.layout`, `.rows`, `.scoreboard`,
 `.snapshotStats`; `killfeed.lines`; `map.meta`, `.nodes`, `.propInstances`, `.props`, `.status`;
-`mapdyn.kits`, `.markers`, `.movers`, `.moving(tick?, floors?)`, `.pickups`, `.slabs`, `.state`, `.summary`,
-`.surface`; `memory.base(tick?)`, `.digest(from?, to?)`, `.drawn`, `.projectiles`, `.release`, `.split`;
-`nameplates.cap(bool)`, `.declutter`; `objective.hud`; `objectives.scene`; `players.at`;
-`pov.hud`, `.state`, `.wallDistance`, `.wallScan`; `projectiles.at`, `.landed`, `.meshes`, `.source`,
-`.trails`; `scope.state`; `sniper.dots`; `stopwatch.games`; `timeline.markers`; `viewmodel.debug`, `.state`.
+`mapdyn.kits`, `.markers`, `.movers`, `.moving(tick?, floors?)`, `.pack`, `.pickups`, `.slabs`, `.state`,
+`.summary`, `.surface`; `memory.base(tick?)`, `.digest(from?, to?)`, `.drawn`, `.projectiles`, `.release`, `.split`;
+`nameplates.cap(bool)`, `.declutter`; `objective.hud`; `objectives.scene`; `players.at`, `.xray`;
+`pov.damageDirection`, `.damageNumbers`, `.hud`, `.screenFx`, `.state`, `.wallDistance`, `.wallScan`;
+`projectiles.at`, `.landed`, `.meshes`, `.source`, `.trails`; `scope.state`; `sniper.dots`; `stopwatch.games`;
+`timeline.markers`; `viewmodel.debug`, `.state`. Only with a ready pack: `assets.gpu`, `.models`, `.modelShow`,
+`.tpweapons`; `particles.state`; `players.anim`; `viewmodel.meshes`.
 `extras.restart`, `extras.load`, `extras.call`, `viewmodel.debug` and `memory.release` (it frees the base
 projectile cache for good) change state; `pov.wallScan`, `pov.wallDistance` and `memory.digest` are slow. The smoke
 sweep skips all of them. `hl.probes()` is the authoritative list.
@@ -470,7 +479,7 @@ in F4 and X1.
 Pixels that change between two runs of the same build:
 
 - heal beams, which animate from wall-clock time, and the ÜBER READY pulse;
-- the FPS counter in the bottom right corner.
+- the FPS counter in the bottom right corner (top right below 768 px).
 
 On the baseline plan, two runs of the same build differ by 0.001 to 0.64 % of pixels per shot, the most in
 the shots with heal beams (00, 01, 02, 14) and the beam line in 09. A beam that passes close to a POV camera
@@ -480,7 +489,8 @@ code, all of it beam and FPS counter.
 ## Perf window
 
 `--perf-play` seeks, waits for the settle, 2.3 s for the camera tip panel and `assets.waitIdle`, then plays for the given
-seconds. `perf.json` holds:
+seconds. One frame moves playback by at most 250 ms, so below 4 fps (SwiftShader) it runs slower than real time.
+`perf.json` holds:
 
 | field | content |
 |---|---|
@@ -620,7 +630,9 @@ a key to the number of distinct pathnames behind it, and the maps must be equal.
 `requests differ: <key> <count A> -> <count B>`; `--allow-request <pathname or key>` (repeatable) leaves that
 key out and lists it as an allowed difference among the warnings, as the N2 run (`--asset-pack missing`) does
 for `/tf2-assets/manifest.json`. A request log in only one run is a failure; none in either (two runs of the
-harness before the asset phase) is a warning. A different pack fingerprint, served flag or manifest hash is a
+harness before the asset phase) is a warning. Two checkouts with a different chunk layout differ here: the build now
+has `three`, `react` and `bvh` chunks and requests each kill icon as a file, so take a REF run of the change's own
+base commit, or allow those keys. A different pack fingerprint, served flag or manifest hash is a
 warning. `compare.json` holds the keys under `requests` and both `assetPack` records.
 
 A pixel counts as changed when one of its channels moves by more than the threshold (24 of 255). Read a result
@@ -683,4 +695,4 @@ For anyone moving from `$S/harness/shot.mjs`:
 - Asset phase (A0-harness): `--asset-pack`, `--no-vsync`, the manifest fields `assetPack`, `requests`,
   `requestSummary`, `browser.noVsync` and per step `assetsIdle`, and the request comparison and
   `--allow-request` of `compare-runs.mjs`. A run of the older harness has no request log, so compare runs made
-  by the same harness, as contract 5.1 asks (REF is this harness with `--root` at `a06e4c7`).
+  by the same harness, as contract 5.1 asks (REF is this harness with `--root` at the base commit).

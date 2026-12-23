@@ -35,10 +35,10 @@ export interface MatchUberEvent {
   medigun?: string
 }
 
-/** Highlander match-feed rows: captures, buildings, medic drops and spy moments (extras only). */
+/** Highlander match-feed rows: captures, round results, buildings, medic drops and spy moments (extras only). */
 export interface MatchNoteEvent {
   type: 'note'
-  category: 'caps' | 'buildings' | 'drops' | 'spy'
+  category: 'caps' | 'rounds' | 'buildings' | 'drops' | 'spy'
   tick: number
   text: string
   team: number
@@ -214,7 +214,7 @@ export function getUberPops(parser: AsyncParser, extras?: HighlanderExtras): Mat
 const NONE_U8 = 255
 const BUILDING_NAMES: Record<number, string> = { 0: 'Dispenser', 1: 'Teleporter', 2: 'Sentry', 3: 'Sapper' }
 
-/** Captures, building kills, medic drops and spy moments for the match feed chips (extras only). */
+/** Captures, round results, building kills, medic drops and spy moments for the match feed (extras only). */
 export function getMatchNotes(parser: AsyncParser, extras: HighlanderExtras): MatchNoteEvent[] {
   const notes: MatchNoteEvent[] = []
   const player = (p: number) => (p >= 0 && p !== NONE_U8 ? parser.entityPlayerMap.get(p)?.user : undefined)
@@ -230,6 +230,18 @@ export function getMatchNotes(parser: AsyncParser, extras: HighlanderExtras): Ma
       entityId: player(e.cappers[0] ?? -1)?.entityId ?? 0,
       names: cappers,
       text: `${teamNameAt(extras, e.team, e.tick)} captured ${prettyPointName(e.cpName, e.cp)}${cappers.length ? ` (${cappers.join(', ')})` : ''}`,
+    })
+  }
+  for (const e of eventsOf(extras, 'roundWin')) {
+    const won = e.team === 2 || e.team === 3
+    notes.push({
+      type: 'note',
+      category: 'rounds',
+      tick: e.tick,
+      team: won ? e.team : 0,
+      entityId: 0,
+      names: [],
+      text: won ? `${teamNameAt(extras, e.team, e.tick)} wins the round` : 'Stalemate',
     })
   }
   for (const e of eventsOf(extras, 'destroyed')) {

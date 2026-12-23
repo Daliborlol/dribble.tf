@@ -219,6 +219,22 @@ export function delayedStartOf(
   return { firstPacketTick, warmupEndTick, startDemoTick, delaySeconds }
 }
 
+/**
+ * The timeline ends at the last tick with a position. parser2 sizes it by the header, so its result goes on without
+ * players for as long as the pauses lasted, and for the missing part of a cut file. The arrays may stay longer than
+ * `ticks`. Keeps `ticks` when no slot has a position.
+ */
+const trimTimeline = (position: Uint32Array[], ticks: number) => {
+  let last = -1
+  for (const array of position) {
+    if (!array) continue
+    for (let tick = Math.min(ticks, Math.floor(array.length / 3)) - 1; tick > last; tick--) {
+      if ((array[tick * 3] | array[tick * 3 + 1] | array[tick * 3 + 2]) !== 0) last = tick
+    }
+  }
+  return last < 0 ? ticks : last + 1
+}
+
 const shiftVectorCache = (
   arrays: Uint32Array[],
   deltaXFixed: number,
@@ -361,7 +377,7 @@ onmessage = async (event: MessageEvent) => {
 
     const {
       header,
-      ticks,
+      ticks: parsedTicks,
       startTick = 0,
       startDemoTick = 0,
       tickBase = 0,
@@ -377,6 +393,7 @@ onmessage = async (event: MessageEvent) => {
       rounds,
       startedWithoutWorld = false,
     } = result as WasmResult
+    const ticks = trimTimeline(wasmPlayerCache.position, parsedTicks)
 
     // Hydrate player cache with WASM typed arrays
     const playerCache = new PlayerCache(ticks, world.boundaryMin)

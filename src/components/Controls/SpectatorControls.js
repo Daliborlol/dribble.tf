@@ -56,6 +56,7 @@ export class SpectatorControls {
     this._processMouseDownEvent = this._processMouseDownEvent.bind(this)
     this._processMouseUpEvent = this._processMouseUpEvent.bind(this)
     this._processPointerLockChangeEvent = this._processPointerLockChangeEvent.bind(this)
+    this._processPointerLockRefused = this._processPointerLockRefused.bind(this)
     this._processKeyEvent = this._processKeyEvent.bind(this)
     this.isEnabled = this.isEnabled.bind(this)
   }
@@ -67,10 +68,9 @@ export class SpectatorControls {
   }
   _processMouseMove(x = 0, y = 0) {
     // division by clientHeight makes sensitivity consistent between different window dimensions
-    this._mouseState = {
-      x: (2 * Math.PI * x) / this.domElement.clientHeight,
-      y: (2 * Math.PI * y) / this.domElement.clientHeight,
-    }
+    // added up, because a key event between two moves makes the browser send both within one frame
+    this._mouseState.x += (2 * Math.PI * x) / this.domElement.clientHeight
+    this._mouseState.y += (2 * Math.PI * y) / this.domElement.clientHeight
   }
   _processMouseDownEvent(event) {
     if (event.button === MOUSEMAPPING.LEFT) {
@@ -93,6 +93,10 @@ export class SpectatorControls {
       this.disable()
       this.lastEscFromPointerLock = performance.now()
     }
+  }
+  _processPointerLockRefused() {
+    // Without the lock the free cursor would steer the camera and a click could not take the lock, so go back to idle
+    if (this.isEnabled() && !document.pointerLockElement) this.disable()
   }
   _processMouseUpEvent(event) {
     // Can use this function if wanna enable/disable via hold instead of toggle
@@ -139,25 +143,34 @@ export class SpectatorControls {
     this.domElement.removeEventListener('mousedown', this._processMouseDownEvent)
     this.domElement.removeEventListener('mouseup', this._processMouseUpEvent)
     document.removeEventListener('pointerlockchange', this._processPointerLockChangeEvent)
+    document.removeEventListener('pointerlockerror', this._processPointerLockRefused)
   }
   enable() {
     if (!this.allowPointerLock) return null
     if (this.isEnabled()) return null
+    // iOS and iPadOS Safari have no Pointer Lock, and a throw here (inside a React effect) blanks the page
+    if (typeof this.domElement.requestPointerLock !== 'function') return null
     document.addEventListener('mousemove', this._processMouseMoveEvent)
     document.addEventListener('keydown', this._processKeyEvent)
     document.addEventListener('keyup', this._processKeyEvent)
     this.enabled = true
     this.camera.rotation.reorder('ZYX')
+    this._requestPointerLock()
+  }
+  _requestPointerLock() {
     // Raw mouse input where the platform has it; Linux Chromium rejects unadjustedMovement with NotSupportedError,
     // so retry with a plain lock there (contract F4). A plain lock can still be refused (no user gesture, document
-    // not focused); that is not an error worth reporting either.
+    // not focused, too soon after Esc); that is not an error worth reporting either.
     const lock = this.domElement.requestPointerLock({ unadjustedMovement: true })
-    if (lock && typeof lock.catch === 'function') {
-      lock.catch(() => {
-        const plain = this.domElement.requestPointerLock()
-        if (plain && typeof plain.catch === 'function') plain.catch(() => {})
-      })
+    if (!lock || typeof lock.catch !== 'function') {
+      // no promise (Firefox, older Safari): a refusal only shows as this event
+      document.addEventListener('pointerlockerror', this._processPointerLockRefused, { once: true })
+      return
     }
+    lock.catch(() => {
+      if (!this.isEnabled()) return
+      Promise.resolve(this.domElement.requestPointerLock()).catch(this._processPointerLockRefused)
+    })
   }
   disable() {
     if (!this.isEnabled()) return null
@@ -169,7 +182,7 @@ export class SpectatorControls {
     this._keyState.prevPress = 0
     this._mouseState = { x: 0, y: 0 }
     this.camera.rotation.reorder('XYZ')
-    document.exitPointerLock()
+    document.exitPointerLock?.()
   }
   isEnabled() {
     return this.enabled

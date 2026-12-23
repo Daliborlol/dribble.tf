@@ -1,9 +1,12 @@
 // Damage numbers of the POV subject, after TF2's hud_combattext (setting pov.damageNumbers).
 //
 // Each hit the subject dealt to another player shows "-N" in red above the victim's position at the hit tick, rises
-// and fades. Hits on one victim in one tick are one number (a shotgun's pellets). Like the game's, the numbers keep
-// their screen size and draw over walls and the viewmodel. Everything is a pure function of the extras, the base caches
-// and tickF (D12), so a seek shows the numbers of the hits before it.
+// and fades; crits and minicrits are larger. For a medic the hits of the player he heals show too, as in the game. Hits
+// of one player on one victim in one tick are one number (a shotgun's pellets), and with pov.damageBatchSeconds also
+// the hits that follow each other within that time (a minigun, afterburn). A newer number pushes the older ones of its
+// victim up, so fast hits stack instead of covering each other. Like the game's, the numbers keep their screen size and
+// draw over walls and the viewmodel. Everything is a pure function of the extras, the base caches and tickF (D12), so a
+// seek shows the numbers of the hits before it.
 //
 // One instanced quad per glyph from a canvas atlas: one draw call, nothing while no number shows.
 
@@ -15,8 +18,9 @@ import type { AsyncParser } from '@components/Analyse/Data/AsyncParser'
 import { useInstance } from '@zus/store'
 import { frameTime, readyExtras, type FrameTime } from '@highlander/combat/time'
 import { registerHlProbe } from '@highlander/debug'
-import { useExtras, useHlSetting } from '@highlander/extras/hooks'
-import { byPlayerRange } from '@highlander/extras/track'
+import { medigunAt } from '@highlander/extras/getters'
+import { getHlSetting, useExtras, useHlSetting } from '@highlander/extras/hooks'
+import { eventRange } from '@highlander/extras/track'
 import type { HighlanderExtras } from '@highlander/extras/types'
 import { getPovSubject } from '@highlander/pov/subject'
 import { VM_GLOW_ORDER } from '@highlander/scene/viewmodel/kit'
@@ -26,10 +30,17 @@ const LIFE_SECONDS = 1.5
 const ABOVE_FEET = 85
 const FADE_FROM = 0.6
 const MAX_NUMBERS = 16
-const MAX_GLYPHS = MAX_NUMBERS * 4
+const MAX_DAMAGE = 9999
+const MAX_GLYPHS = MAX_NUMBERS * 5
+/** With pov.damageBatchSeconds: a number whose hits run longer than this counts only the last part. */
+const LOOKBACK_SECONDS = 10
 /** On-screen sizes at a 1080 px tall canvas; they scale with its height. */
 const GLYPH_HEIGHT_PX = 30
 const RISE_PX = 70
+/** TF2's large combat text for crits and minicrits. */
+const CRIT_SCALE = 1.4
+/** Distance between two stacked numbers as a share of their height: the glyph cells have empty space around them. */
+const STACK_STEP = 0.8
 const REFERENCE_HEIGHT = 1080
 
 const GLYPHS = '-0123456789'
@@ -39,34 +50,67 @@ const ADVANCE = 0.56
 const MINUS_NUDGE = 0.25
 
 export interface DamageNumber {
+  /** The hit, or the last hit of a combined number. */
   tick: number
+  /** Its first hit. */
+  since: number
+  attacker: number
   victim: number
   damage: number
+  /** 2 when a crit is in it, 1 for a minicrit, else 0 */
+  crit: number
   x: number; y: number; z: number
   /** 0 at the hit, 1 at the end of its life */
   age: number
+  /** How far it has risen above its place, in px at the reference height */
+  rise: number
 }
 
-/** The numbers showing at tickF, oldest first; at most MAX_NUMBERS, the newest. */
-export function damageNumbersAt(x: HighlanderExtras, demo: AsyncParser, attacker: number, tickF: number): DamageNumber[] {
-  const hurts = x.hurts
+const scaleOf = (n: DamageNumber) => (n.crit > 0 ? CRIT_SCALE : 1)
+
+/** The numbers showing at tickF, oldest first; at most MAX_NUMBERS, the newest. `p` is the POV subject. */
+export function damageNumbersAt(x: HighlanderExtras, demo: AsyncParser, p: number, tickF: number, batchSeconds = 0): DamageNumber[] {
+  const { hurts } = x
   const life = LIFE_SECONDS / x.meta.intervalPerTick
+  const gap = Math.max(0, batchSeconds) / x.meta.intervalPerTick
+  const lookback = gap > 0 ? LOOKBACK_SECONDS / x.meta.intervalPerTick : 0
   const out: DamageNumber[] = []
-  for (const h of byPlayerRange(x.derived.hurtsByAttacker, hurts, attacker, Math.ceil(tickF - life), Math.floor(tickF) + 1)) {
+  const [from, to] = eventRange(hurts.tick, Math.ceil(tickF - life - lookback), Math.floor(tickF) + 1)
+  for (let h = to - 1; h >= from; h--) {
+    const attacker = hurts.attacker[h]
     const victim = hurts.victim[h]
     const damage = hurts.damage[h]
-    if (victim === attacker || damage <= 0) continue
+    if (attacker === 255 || victim === attacker || damage <= 0) continue
     const tick = hurts.tick[h]
-    const merged = out.find(n => n.tick === tick && n.victim === victim)
-    if (merged) {
-      merged.damage += damage
+    if (attacker !== p) {
+      const medigun = medigunAt(x, p, tick)
+      if (!medigun?.healing || medigun.target !== attacker) continue
+    }
+    // the oldest number so far of this pair: it takes the hit when that came within the gap before its first one
+    let i = out.length - 1
+    while (i >= 0 && (out[i].victim !== victim || out[i].attacker !== attacker)) i--
+    const open = out[i]
+    if (open && open.since - tick <= gap) {
+      open.damage += damage
+      open.crit = Math.max(open.crit, hurts.crit[h])
+      open.since = tick
       continue
     }
-    if (!demo.entityPlayerMap.has(victim)) continue
+    if (tickF - tick > life || out.length === MAX_NUMBERS || !demo.entityPlayerMap.has(victim)) continue
     const at = demo.playerCache.positionCache.getPosition(victim, Math.min(tick, demo.ticks - 1))
-    out.push({ tick, victim, damage, x: at.x, y: at.y, z: at.z + ABOVE_FEET, age: (tickF - tick) / life })
+    const age = (tickF - tick) / life
+    out.push({ tick, since: tick, attacker, victim, damage, crit: hurts.crit[h], x: at.x, y: at.y, z: at.z + ABOVE_FEET, age, rise: RISE_PX * age })
   }
-  return out.length > MAX_NUMBERS ? out.slice(out.length - MAX_NUMBERS) : out
+  // Newest first here: each number stays clear of the next newer one of its victim
+  for (let i = 1; i < out.length; i++) {
+    for (let k = i - 1; k >= 0; k--) {
+      if (out[k].victim !== out[i].victim) continue
+      const step = (STACK_STEP * GLYPH_HEIGHT_PX * (scaleOf(out[k]) + scaleOf(out[i]))) / 2
+      out[i].rise = Math.max(out[i].rise, out[k].rise + step)
+      break
+    }
+  }
+  return out.reverse()
 }
 
 function makeAtlas(): THREE.CanvasTexture {
@@ -87,6 +131,7 @@ function makeAtlas(): THREE.CanvasTexture {
     ctx.fillText(GLYPHS[i], cx, CELL_H / 2)
   }
   const texture = new THREE.CanvasTexture(canvas)
+  texture.colorSpace = THREE.SRGBColorSpace
   texture.generateMipmaps = true
   texture.minFilter = THREE.LinearMipmapLinearFilter
   texture.magFilter = THREE.LinearFilter
@@ -96,7 +141,7 @@ function makeAtlas(): THREE.CanvasTexture {
 const VERTEX = /* glsl */ `
   attribute vec3 iWorld;
   attribute vec2 iOffset;
-  attribute vec2 iGlyph;
+  attribute vec3 iGlyph; // atlas cell, opacity, scale
   uniform vec2 uViewport;
   uniform vec2 uCellPx;
   uniform float uGlyphs;
@@ -107,7 +152,7 @@ const VERTEX = /* glsl */ `
     if (clip.w <= 0.0) {
       gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
     } else {
-      vec2 px = position.xy * uCellPx + iOffset;
+      vec2 px = position.xy * uCellPx * iGlyph.z + iOffset;
       clip.xy += px * 2.0 / uViewport * clip.w;
       gl_Position = clip;
     }
@@ -123,6 +168,7 @@ const FRAGMENT = /* glsl */ `
   void main() {
     vec4 c = texture2D(uMap, vUv);
     gl_FragColor = vec4(c.rgb, c.a * vAlpha);
+    #include <colorspace_fragment>
   }
 `
 
@@ -139,7 +185,7 @@ function makeMesh(): THREE.Mesh<THREE.InstancedBufferGeometry, THREE.ShaderMater
   }
   dynamic('iWorld', 3)
   dynamic('iOffset', 2)
-  dynamic('iGlyph', 2)
+  dynamic('iGlyph', 3)
   geometry.instanceCount = 0
   const material = new THREE.ShaderMaterial({
     vertexShader: VERTEX,
@@ -186,7 +232,10 @@ export const DamageNumbersLayer = React.memo(() => {
     const x = readyExtras()
     frameTime(_time)
     const subject = getPovSubject(_time.tick)
-    const numbers = x && parsedDemo && subject && subject.p >= 0 ? damageNumbersAt(x, parsedDemo, subject.p, _time.tickF) : null
+    const numbers =
+      x && parsedDemo && subject && subject.p >= 0
+        ? damageNumbersAt(x, parsedDemo, subject.p, _time.tickF, getHlSetting<number>('pov.damageBatchSeconds'))
+        : null
     if (!numbers?.length) {
       mesh.visible = false
       return
@@ -194,7 +243,6 @@ export const DamageNumbersLayer = React.memo(() => {
     const scale = state.size.height / REFERENCE_HEIGHT
     const glyphH = GLYPH_HEIGHT_PX * scale
     const glyphW = (glyphH * CELL_W) / CELL_H
-    const step = glyphH * ADVANCE
     const { uViewport, uCellPx } = mesh.material.uniforms
     ;(uViewport.value as THREE.Vector2).set(state.size.width, state.size.height)
     ;(uCellPx.value as THREE.Vector2).set(glyphW, glyphH)
@@ -204,14 +252,14 @@ export const DamageNumbersLayer = React.memo(() => {
     const glyph = mesh.geometry.getAttribute('iGlyph') as THREE.InstancedBufferAttribute
     let count = 0
     for (const n of numbers) {
-      const text = `-${Math.min(n.damage, 999)}`
+      const text = `-${Math.min(n.damage, MAX_DAMAGE)}`
+      const step = glyphH * ADVANCE * scaleOf(n)
       const alpha = n.age < FADE_FROM ? 1 : 1 - (n.age - FADE_FROM) / (1 - FADE_FROM)
-      const rise = RISE_PX * scale * n.age
       for (let i = 0; i < text.length && count < MAX_GLYPHS; i++, count++) {
         world.setXYZ(count, n.x, n.y, n.z)
         // the minus is narrower than its cell
-        offset.setXY(count, (i - (text.length - 1) / 2 + (i === 0 ? MINUS_NUDGE : 0)) * step, rise)
-        glyph.setXY(count, GLYPHS.indexOf(text[i]), alpha)
+        offset.setXY(count, (i - (text.length - 1) / 2 + (i === 0 ? MINUS_NUDGE : 0)) * step, n.rise * scale)
+        glyph.setXYZ(count, GLYPHS.indexOf(text[i]), alpha, scaleOf(n))
       }
     }
     world.needsUpdate = offset.needsUpdate = glyph.needsUpdate = true
@@ -228,5 +276,5 @@ registerHlProbe('pov.damageNumbers', (tick?: number) => {
   const at = tick ?? frameTime().tick
   const subject = getPovSubject(at)
   if (!x || !parsedDemo || !subject || subject.p < 0) return { subject: null, numbers: [] }
-  return { subject: subject.entityId, numbers: damageNumbersAt(x, parsedDemo, subject.p, at) }
+  return { subject: subject.entityId, numbers: damageNumbersAt(x, parsedDemo, subject.p, at, getHlSetting<number>('pov.damageBatchSeconds')) }
 })

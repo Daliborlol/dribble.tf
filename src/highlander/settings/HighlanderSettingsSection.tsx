@@ -246,6 +246,18 @@ export const HighlanderSettingsSection = () => {
       {toggle('Scope overlay', 'pov.scopeOverlay')}
       {toggle('Weapon HUD', 'pov.weaponHud')}
       {toggle('Damage numbers', 'pov.damageNumbers')}
+      {hl.pov.damageNumbers && (
+        <div className="ml-3">
+          <SliderOption
+            label="- Combine hits within (s)"
+            min={0}
+            max={2}
+            step={0.05}
+            value={hl.pov.damageBatchSeconds}
+            onChange={value => update('pov.damageBatchSeconds', value)}
+          />
+        </div>
+      )}
       {toggle('Chase camera in POV', 'pov.chase', '4')}
 
       <SelectOption

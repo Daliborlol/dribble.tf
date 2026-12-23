@@ -14,7 +14,7 @@ import { focusMainCanvasIfIdle } from '@utils/misc'
 import { SavedBookmarks, changeSavedBookmarks, getDemoBookmarksKey } from '@utils/bookmarks'
 import { getMapFolder } from '@utils/mapAssets'
 import { isDemoFile, readDemoMap } from '@utils/demoFile'
-import { DemoSource, readRecentDemo, saveRecentDemo } from '@utils/recentDemos'
+import { DemoSource, leaveRecentDemo, readRecentDemo, saveRecentDemo } from '@utils/recentDemos'
 import { clearNotice, reportError } from '@utils/notice'
 import {
   buildSetupShareUrl,
@@ -273,6 +273,8 @@ export const loadSceneFromDemoAction = async (parsedDemo: AsyncParser, load?: Ab
         )
       : medianAlivePlayerPosition(parsedDemo, 0.1) // unsupported map: centre on the players
 
+    leaveRecentDemo()
+
     // Remember to update the non-redux instances!
     useInstance.getState().setParsedDemo(parsedDemo)
     cancelHighlanderExtras()
@@ -356,6 +358,7 @@ export const loadEmptySceneMapAction = async (mapName: string, { keepDemoLoad = 
     }
 
     if (!keepDemoLoad) cancelDemoLoad()
+    leaveRecentDemo()
 
     // Remember to update the non-redux instances!
     useInstance.getState().setParsedDemo(undefined)

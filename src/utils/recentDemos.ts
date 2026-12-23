@@ -25,6 +25,12 @@ const RESERVED_BYTES = 20 * 1024 * 1024
 
 const NOTE_INTERVAL_MS = 5000
 
+/** Before this the demo has only begun, and opens at its start again. */
+const START_SECONDS = 10
+
+/** How far a viewing gets, by playing or seeking, before its place replaces an older one elsewhere in the demo. */
+const HOLD_SECONDS = 60
+
 const LIST_KEY = 'recentDemos'
 
 export type RecentDemo = {
@@ -120,7 +126,7 @@ const store = async (demo: RecentDemo, file?: File) => {
     if (!list.some(kept => kept.key === key)) await files().removeItem(key)
   }
 
-  noteFrom(demo.key)
+  noteFrom(demo.key, list.find(({ key }) => key === demo.key)?.left)
 }
 
 /**
@@ -151,30 +157,47 @@ export const saveRecentDemo = async (demo: AsyncParser, source: DemoSource, buff
 // ─── WHERE PLAYBACK WAS LEFT ────────────────────────────────────────────────────
 //
 
-let notedKey: string | undefined
-let notedTick: number | undefined
+/** The demo on screen, from when it is in the list. `held`: where an older viewing left it, not replaced yet. */
+let watched:
+  | { key: string; openedTick: number; notedTick?: number; held?: RecentDemo['left'] }
+  | undefined
 let noteTimer: number | undefined
 
 const notePlayback = () => {
   const demo = useInstance.getState().parsedDemo
-  const { tick, maxTicks } = getState().playback
-  if (!demo || tick === notedTick || !isEnabled() || getDemoBookmarksKey(demo) !== notedKey) return
+  const { tick, maxTicks, intervalPerTick } = getState().playback
+  if (!demo || !watched || tick === watched.notedTick || !isEnabled()) return
+  const { key, openedTick, held } = watched
+  if (getDemoBookmarksKey(demo) !== key) return
 
-  notedTick = tick
-  const key = notedKey
-  // Watched to the end: it starts over
-  const left = tick < maxTicks ? { tick, demoTick: tick + demo.startDemoTick } : undefined
+  // A link or a file opens the demo elsewhere, mostly at its start. The older place goes once this viewing gets
+  // somewhere, not seconds after the load.
+  const isNear = (other: number) => Math.abs(tick - other) * intervalPerTick < HOLD_SECONDS
+  if (held && isNear(openedTick) && !isNear(held.demoTick - demo.startDemoTick)) return
+  watched.held = undefined
+  watched.notedTick = tick
+
+  // Just begun or watched to the end: it starts over
+  const isUnderway = tick * intervalPerTick >= START_SECONDS && tick < maxTicks
+  const left = isUnderway ? { tick, demoTick: tick + demo.startDemoTick } : undefined
   updateStored<RecentDemo[]>(LIST_KEY, saved =>
     (saved ?? []).map(recent => (recent.key === key ? { ...recent, left } : recent))
   ).catch(console.error)
 }
 
-const noteFrom = (key: string) => {
-  notedKey = key
-  notedTick = undefined
-  if (noteTimer !== undefined) return
+/** `held` is where the list says the demo was left. The seek of a link with a tick came before this. */
+const noteFrom = (key: string, held: RecentDemo['left']) => {
+  watched = { key, held, openedTick: getState().playback.tick }
+  window.clearInterval(noteTimer)
   noteTimer = window.setInterval(notePlayback, NOTE_INTERVAL_MS)
   document.addEventListener('visibilitychange', notePlayback)
+}
+
+/** Notes where the demo on screen is left. Call it before another demo or a map takes its place. */
+export const leaveRecentDemo = () => {
+  notePlayback()
+  watched = undefined
+  window.clearInterval(noteTimer)
 }
 
 //

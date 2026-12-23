@@ -291,7 +291,11 @@ export const changeControlsModeAction = async (
       // Player transitioned from RTS to POV
       // So we should go back to the POV of the last person they spectated
       if (focusedObject === undefined) {
-        const entityId = lastFocusedPOV?.userData?.entityId || actors[0]?.userData?.entityId
+        // unless he left the scene since (disconnected, or a seek to before he joined)
+        const lastId = lastFocusedPOV?.userData?.entityId
+        const entityId = actors.some(actor => actor.userData.entityId === lastId)
+          ? lastId
+          : actors[0]?.userData?.entityId
         jumpToPlayerPOVCamera(entityId, { resume: true })
         return
       }

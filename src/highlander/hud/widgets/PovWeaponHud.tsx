@@ -58,6 +58,10 @@ export interface WeaponHudModel {
 }
 
 const GUN_KINDS = new Set(['rocket_launcher', 'shotgun', 'scattergun', 'pistol', 'revolver', 'smg', 'sniper_rifle', 'bow', 'minigun', 'flamethrower', 'grenade_launcher', 'sticky_launcher', 'syringe_gun', 'crossbow', 'other'])
+/** They shoot the engineer's metal (mod_use_metal_ammo_type): Widowmaker, Short Circuit */
+const METAL_AMMO_DEFS = new Set([527, 528])
+/** They shoot no ammo at all (energy_weapon_no_ammo): Cow Mangler 5000, Righteous Bison, Pomson 6000, Manmelter */
+const NO_AMMO_DEFS = new Set([441, 442, 588, 595])
 const RESIST = ['Bullet', 'Blast', 'Fire']
 const TEAM_NAME: Record<number, string> = { 2: 'RED', 3: 'BLU' }
 const BANNER_DEFS = new Set([129, 226, 354, 1001])
@@ -154,8 +158,9 @@ export function weaponHudAt(x: HighlanderExtras, demo: AsyncParser, subject: Pov
   const misc = miscAt(x, p, tick)
   if (weapon) {
     const slot = itemSlot(weapon.def, classId)
-    const gun = GUN_KINDS.has(weapon.kind)
-    const reserve = gun && ammo ? (slot === 'primary' ? ammo.primary : slot === 'secondary' ? ammo.secondary : null) : null
+    const gun = GUN_KINDS.has(weapon.kind) && !NO_AMMO_DEFS.has(weapon.def)
+    const pool = METAL_AMMO_DEFS.has(weapon.def) ? 'metal' : slot === 'primary' || slot === 'secondary' ? slot : null
+    const reserve = gun && ammo && pool ? ammo[pool] : null
     const name = classId === 9 && weapon.cls === 'CTFWeaponBuilder' ? builderLabel(x, p, tick, !!misc?.carrying) : weapon.name
     model.weapon = { name, clip: ws && ws.clip >= 0 ? ws.clip : null, reserve }
     if (ws?.chargeTick != null && (weapon.kind === 'bow' || weapon.kind === 'sticky_launcher')) {

@@ -10,7 +10,7 @@ import { BrushMovers } from '@highlander/mapdyn/BrushMovers'
 import { DeathMarkers } from '@highlander/mapdyn/DeathMarkers'
 import { DoorSlabs } from '@highlander/mapdyn/DoorSlabs'
 import { Drops } from '@highlander/mapdyn/Drops'
-import { Pickups } from '@highlander/mapdyn/Pickups'
+import { PickupItems } from '@highlander/mapdyn/PickupItems'
 import { ResupplyLockers } from '@highlander/mapdyn/ResupplyLockers'
 import '@highlander/mapdyn/probes'
 
@@ -25,7 +25,7 @@ export const MapDynamicsLayer = React.memo(() => {
       <BrushMovers />
       <DoorSlabs />
       <ResupplyLockers />
-      <Pickups />
+      <PickupItems />
       <DeathMarkers />
       <Drops />
     </group>

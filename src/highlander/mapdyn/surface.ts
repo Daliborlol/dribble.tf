@@ -1,5 +1,5 @@
 // Analysis of the loaded map geometry around query spots (scene space), shared by the kit placeholders
-// (Pickups.tsx) and the death markers (DeathMarkers.tsx):
+// (PickupItems.tsx) and the death markers (DeathMarkers.tsx):
 // - floor: the highest visible map triangle under each spot within [z - below, z + above]. Map items sit
 //   about 11 units above the floor (the old textured koth_product GLB puts its floors 8 to 20 units below the
 //   same origins), so kits and respawn rings rest on the floor on every pipeline; the marker of a mid-air

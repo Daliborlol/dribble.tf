@@ -11,7 +11,8 @@
 //                 Position Within Sphere Random (distance, bias, speed, local speed), Position Within Box Random,
 //                 Position Modify Offset Random, Velocity Random, move particles between 2 control points
 //                 (control point 1 from EffectInstance.cp1), Position on Model Random (uniform in
-//                 EffectInstance.box, the stand-in for the model's hitboxes)
+//                 EffectInstance.box, the stand-in for the model's hitboxes), remap initial scalar (creation time to
+//                 life, radius or alpha), remap scalar to vector (creation time to position)
 //   operators     Movement Basic (gravity, drag per 1/30 s), Radius Scale, Color Fade, Alpha Fade and Decay,
 //                 Alpha Fade In Random, Alpha Fade Out Random, Rotation Spin Roll, Rotation Basic,
 //                 Movement Lock to Control Point (translation, followed until the middle of the fade window),
@@ -190,6 +191,8 @@ type Init =
   | { t: 'between'; smin: number; smax: number; spread: number; offset: number }
   | { t: 'model' }
   | { t: 'velocity'; smin: number; smax: number; lmin: number[]; lmax: number[] }
+  | { t: 'remap'; field: number; from: number; to: number; min: number; max: number; start: number; end: number }
+  | { t: 'remapPos'; from: number; to: number; min: number[]; max: number[]; local: boolean; start: number; end: number }
   | { t: 'skip' }
 
 interface Fade { s: number; e: number; ease: boolean }
@@ -241,6 +244,18 @@ export interface CompiledParticles {
   batches: BatchInfo[]
 }
 
+// particle attribute numbers of the remap initializers
+const FIELD_LIFE = 1
+const FIELD_RADIUS = 3
+const FIELD_ALPHA = 7
+const FIELD_CREATION_TIME = 8
+
+/** The remap initializers' window on the creation time: they skip particles born outside it (-1: no window). */
+const remapWindow = (o: PcfOperator) => {
+  const start = n(o, 'emitter lifetime start time (seconds)', -1), end = n(o, 'emitter lifetime end time (seconds)', -1)
+  return start === -1 || end === -1 ? { start: -Infinity, end: Infinity } : { start, end }
+}
+
 function lifeRange(sys: PcfSystem, material: PcfMaterial | null): [number, number] {
   let range: [number, number] = [1, 1]
   for (const o of sys.initializers) {
@@ -251,6 +266,11 @@ function lifeRange(sys: PcfSystem, material: PcfMaterial | null): [number, numbe
       const fps = n(o, 'Frames Per Second', 30) || 30
       const totals = (material?.sheet ?? []).filter(Boolean).map(s => s!.total / fps)
       if (totals.length) range = [Math.min(...totals), Math.max(...totals)]
+    }
+    const remap = o.fn === 'remap initial scalar' ? compileInit(o) : null
+    if (remap?.t === 'remap' && remap.field === FIELD_LIFE) {
+      const lo = Math.min(remap.min, remap.max), hi = Math.max(remap.min, remap.max)
+      range = remap.start === -Infinity ? [lo, hi] : [Math.min(range[0], lo), Math.max(range[1], hi)]
     }
   }
   return range
@@ -303,6 +323,15 @@ function compileInit(o: PcfOperator): Init {
       return { t: 'model' }
     case 'Velocity Random':
       return { t: 'velocity', smin: n(o, 'random_speed_min'), smax: n(o, 'random_speed_max'), lmin: v3(o, 'speed_in_local_coordinate_system_min'), lmax: v3(o, 'speed_in_local_coordinate_system_max') }
+    case 'remap initial scalar': {
+      const field = n(o, 'output field')
+      if (n(o, 'input field') !== FIELD_CREATION_TIME || b(o, 'output is scalar of initial random range')) return { t: 'skip' }
+      if (field !== FIELD_LIFE && field !== FIELD_RADIUS && field !== FIELD_ALPHA) return { t: 'skip' }
+      return { t: 'remap', field, from: n(o, 'input minimum'), to: n(o, 'input maximum', 1), min: n(o, 'output minimum'), max: n(o, 'output maximum', 1), ...remapWindow(o) }
+    }
+    case 'remap scalar to vector':
+      if (n(o, 'input field') !== FIELD_CREATION_TIME || n(o, 'output field') !== 0 || b(o, 'output is scalar of initial random range')) return { t: 'skip' }
+      return { t: 'remapPos', from: n(o, 'input minimum'), to: n(o, 'input maximum', 1), min: v3(o, 'output minimum'), max: v3(o, 'output maximum'), local: b(o, 'use local system', true), ...remapWindow(o) }
     default:
       return { t: 'skip' }
   }
@@ -458,6 +487,7 @@ const p: P = { life: 1, radius: 1, alpha: 1, r: 1, g: 1, b: 1, rot: 0, rotSpeed:
 
 const lerp = (a: number, c: number, t: number) => a + (c - a) * t
 const clamp01 = (v: number) => (v < 0 ? 0 : v > 1 ? 1 : v)
+const remapInput = (v: number, from: number, to: number) => (to > from ? clamp01((v - from) / (to - from)) : v < from ? 0 : 1)
 const spline = (t: number) => t * t * (3 - 2 * t)
 const biasFn = (x: number, amt: number) => (amt > 0 && amt !== 0.5 ? x / ((1 / amt - 2) * (1 - x) + 1) : x)
 
@@ -468,7 +498,8 @@ function localToWorld(cp: ControlPoint, lx: number, ly: number, lz: number, res:
 }
 const tmp = [0, 0, 0]
 
-function initParticle(sys: CompiledSystem, cp: ControlPoint, cp1: ControlPoint, box: [number, number, number] | undefined): void {
+/** `born`: the creation time, seconds after the system's start. */
+function initParticle(sys: CompiledSystem, cp: ControlPoint, cp1: ControlPoint, box: [number, number, number] | undefined, born: number): void {
   p.life = 1
   p.radius = sys.radius
   p.alpha = sys.color[3]
@@ -618,6 +649,24 @@ function initParticle(sys: CompiledSystem, cp: ControlPoint, cp1: ControlPoint, 
         p.vx += s * Math.cos(phi) * speed + tmp[0]
         p.vy += s * Math.sin(phi) * speed + tmp[1]
         p.vz += z * speed + tmp[2]
+        break
+      }
+      case 'remap': {
+        if (born < it.start || born >= it.end) break
+        const v = lerp(it.min, it.max, remapInput(born, it.from, it.to))
+        if (it.field === FIELD_LIFE) p.life = v
+        else if (it.field === FIELD_RADIUS) p.radius = v
+        else p.alpha = clamp01(v)
+        break
+      }
+      case 'remapPos': {
+        if (born < it.start || born >= it.end) break
+        const w = remapInput(born, it.from, it.to)
+        const x = lerp(it.min[0], it.max[0], w), y = lerp(it.min[1], it.max[1], w), z = lerp(it.min[2], it.max[2], w)
+        if (it.local) localToWorld(cp, x, y, z, tmp)
+        p.px = cp.pos.x + (it.local ? tmp[0] : x)
+        p.py = cp.pos.y + (it.local ? tmp[1] : y)
+        p.pz = cp.pos.z + (it.local ? tmp[2] : z)
         break
       }
       case 'skip':
@@ -779,8 +828,11 @@ function storeInit(d: Float64Array, o: number) {
   d[o + 23] = cpBirth.fwd.x; d[o + 24] = cpBirth.fwd.y; d[o + 25] = cpBirth.fwd.z
 }
 
-/** Writes one particle born at `birth` (absolute seconds) and drawn at `t`, if it is alive. Returns 1 if drawn. */
-function particleAt(sys: CompiledSystem, inst: EffectInstance, seed: number, k: number, birth: number, t: number, sink: ParticleSink, block: InitBlock | null): number {
+/**
+ * Writes one particle born at `birth` in a system started at `base` and drawn at `t` (absolute seconds), if it is
+ * alive. Returns 1 if drawn.
+ */
+function particleAt(sys: CompiledSystem, inst: EffectInstance, seed: number, k: number, base: number, birth: number, t: number, sink: ParticleSink, block: InitBlock | null): number {
   const a = t - birth
   if (a < 0) return 0
   const slot = block ? k & block.mask : 0
@@ -798,7 +850,7 @@ function particleAt(sys: CompiledSystem, inst: EffectInstance, seed: number, k: 
     if (!inst.cp(birth, cpBirth)) return 0
     if (inst.cp1 ? !inst.cp1(birth, cpBirth1) : !copyPoint(cpBirth, cpBirth1)) return 0
     rng.seed(hash32(seed, sys.index, k))
-    initParticle(sys, cpBirth, cpBirth1, inst.box)
+    initParticle(sys, cpBirth, cpBirth1, inst.box, birth - base)
     if (block) storeInit(block.data, slot * CACHED_FIELDS)
   }
   const life = p.life
@@ -914,7 +966,7 @@ function evaluateSystem(sys: CompiledSystem, inst: EffectInstance, base: number,
       const birth = base + e.at
       const count = Math.min(e.count, sys.max)
       if (t >= birth && t < birth + sys.maxLife) {
-        for (let i = 0; i < count && drawn < budget; i++) drawn += particleAt(sys, inst, seed, k + i, birth, t, sink, block)
+        for (let i = 0; i < count && drawn < budget; i++) drawn += particleAt(sys, inst, seed, k + i, base, birth, t, sink, block)
       }
       k += count
     }
@@ -934,7 +986,7 @@ function evaluateSystem(sys: CompiledSystem, inst: EffectInstance, base: number,
         for (let i = lo; i <= hi && drawn < budget; i++) {
           const birth = start + i / rate
           if (birth >= end || birth > t) break
-          drawn += particleAt(sys, inst, seed, k + i, birth, t, sink, block)
+          drawn += particleAt(sys, inst, seed, k + i, base, birth, t, sink, block)
         }
       }
       k += 1 << 20

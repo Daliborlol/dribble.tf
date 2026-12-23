@@ -426,7 +426,7 @@ const TabList = ({ current }: { current: SettingsTab }) => {
           aria-controls="settings-tab-body"
           tabIndex={id === current ? 0 : -1}
           className={cn(
-            'rounded-xl px-2 py-1 font-semibold transition-colors',
+            'rounded-xl px-2 py-1 font-semibold transition-colors max-md:py-2',
             id === current ? 'bg-white/20' : 'opacity-60 hover:opacity-100'
           )}
           onClick={() => setSettingsTabAction(id)}
@@ -482,7 +482,7 @@ export const SettingsPanel = () => {
           role="tabpanel"
           aria-labelledby={`settings-tab-${id}`}
           // the sheet of a phone is 85vh tall with a 26 px handle
-          className="max-h-[calc(90vh-5rem)] overflow-auto px-8 pb-8 pt-5 max-md:max-h-[calc(85vh-9rem)]"
+          className="max-h-[calc(90vh-5rem)] overflow-auto px-8 pb-8 pt-5 max-md:max-h-[calc(85vh-10rem)]"
         >
           <Body />
         </div>

@@ -64,8 +64,8 @@ export const SHORTCUTS: Record<ShortcutGroup, { title: string; items: Shortcut[]
   rts: {
     title: 'RTS camera',
     items: [
-      { keys: ['Left mouse'], label: 'Rotate the camera', basic: true },
-      { keys: ['Right mouse'], label: 'Pan the camera', basic: true },
+      { keys: ['Left mouse'], label: 'Rotate camera', basic: true },
+      { keys: ['Right mouse'], label: 'Pan camera', basic: true },
       { keys: ['W', 'A', 'S', 'D'], label: 'Move' },
       { keys: ['Scroll'], label: 'Zoom', basic: true },
     ],
@@ -108,7 +108,7 @@ export const SHORTCUTS: Record<ShortcutGroup, { title: string; items: Shortcut[]
 
 /** Shown on touch screens. */
 export const TOUCH_CONTROLS: Shortcut[] = [
-  { keys: ['Drag'], label: 'Rotate the camera' },
+  { keys: ['Drag'], label: 'Rotate camera' },
   { keys: ['Pinch'], label: 'Zoom and pan' },
   { keys: ['Double tap'], label: 'Jump back (left half) or forward (right half)' },
   { keys: ['Tap a player'], label: 'Watch their POV' },

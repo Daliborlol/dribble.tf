@@ -4,6 +4,7 @@
 
 import * as THREE from 'three'
 
+import { TELEPORT_PER_TICK } from '@highlander/constants'
 import { BUILDING_TYPE, ENEMY } from '@highlander/extras/enums'
 import { getHlSetting } from '@highlander/extras/hooks'
 import { trackIndexAt, xformAt } from '@highlander/extras/track'
@@ -95,9 +96,6 @@ export function basePosition(p: number, tick: number): { x: number; y: number; z
   return v.x === 0 && v.y === 0 && v.z === 0 ? null : v
 }
 
-/** Actors.tsx does not interpolate across a jump longer than this (a teleport or respawn). */
-const TELEPORT_LERP_DISTANCE = 4096
-
 /** Base position of player p at a fractional tick, interpolated like the actors are, null when unknown. */
 export function basePositionAt(p: number, tickF: number): { x: number; y: number; z: number } | null {
   const tick = Math.floor(tickF)
@@ -105,7 +103,7 @@ export function basePositionAt(p: number, tickF: number): { x: number; y: number
   const f = tickF - tick
   if (!a || f <= 0) return a
   const b = basePosition(p, tick + 1)
-  if (!b || Math.hypot(b.x - a.x, b.y - a.y, b.z - a.z) > TELEPORT_LERP_DISTANCE) return a
+  if (!b || Math.hypot(b.x - a.x, b.y - a.y, b.z - a.z) > TELEPORT_PER_TICK) return a
   return { x: a.x + (b.x - a.x) * f, y: a.y + (b.y - a.y) * f, z: a.z + (b.z - a.z) * f }
 }
 

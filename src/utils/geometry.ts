@@ -134,21 +134,6 @@ export function yawQuaternionFromDegrees(yawDeg: number): THREE.Quaternion {
 }
 
 /**
- * Frame-rate-independent exponential smoothing alpha.
- * Returns a blend factor for lerp/slerp that behaves consistently regardless of frame rate.
- *
- * @param deltaSeconds - Time elapsed since last frame (from useFrame callback)
- * @param tauSeconds - Time constant controlling smoothing speed (larger = slower)
- * @returns Blend factor in [0, 1]
- */
-export const smoothingAlpha = (deltaSeconds: number, tauSeconds: number): number => {
-  if (!Number.isFinite(deltaSeconds) || deltaSeconds <= 0) {
-    return 1
-  }
-  return 1 - Math.exp(-deltaSeconds / Math.max(0.0001, tauSeconds))
-}
-
-/**
  * State for detecting "stale frames" at tick boundaries where frameProgress
  * has been updated but React hasn't re-rendered with new tick data yet.
  */

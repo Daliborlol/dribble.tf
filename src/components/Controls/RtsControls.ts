@@ -32,10 +32,14 @@ type OrbitState = {
   phi: number
 }
 
+/** What a gesture holds under the pointer: the spot on the map, and where the pointer is. */
+type Hold = { x: number; y: number; point: THREE.Vector3 | null }
+
+/** A drag, or the two fingers of a pinch. `depth` is how far away the spot was when it was grabbed. */
+type Grab = Hold & { depth: number }
+
 /** A run of wheel events, or a pinch. */
-type ZoomGesture = {
-  /** What stays where it is on screen */
-  point: THREE.Vector3 | null
+type ZoomGesture = Hold & {
   /** The way on when the gesture began at the closest distance: how far, and in which direction */
   passage: { direction: THREE.Vector3; left: number } | null
 }
@@ -47,7 +51,7 @@ const WHEEL_ZOOM_PER_PIXEL = 0.002
 const PINCH_ZOOM_PER_PIXEL = 0.01
 /** Firefox reports a mouse wheel in lines, 3 a notch, where other browsers say 100 to 120 pixels. */
 const WHEEL_LINE_PIXELS = 40
-/** Keyboard pan per second, as a share of the camera's distance from its target. */
+/** Keyboard pan per second, as a share of `panDepth`. */
 const KEY_PAN_PER_SECOND = 0.6
 /** Keyboard turn per second, in radians. */
 const KEY_TURN_PER_SECOND = 1.6
@@ -56,6 +60,10 @@ const KEY_BOOST = 2.5
 const SMOOTHING_RATE = 12
 /** How long a wheel gesture keeps zooming toward the point it started on, in ms. */
 const WHEEL_PICK_MS = 300
+/** The least `panDepth`: next to a wall or roof the keys would only crawl. */
+const MIN_PAN_DEPTH = 300
+/** How many times faster than the ground at the grabbed distance a drag may slide the map. */
+const MAX_GRAB_SPEED = 3
 /** The free height behind a surface that makes it a roof to zoom through, not a floor. */
 const ROOM_HEIGHT = 72
 /** As close to straight above as a pose can be and still have a heading. */
@@ -109,19 +117,18 @@ export class RtsControls extends THREE.EventDispatcher<{ change: object }> {
   /** The bounds, widened to the pose set last: a saved view may look at a point outside them. */
   private limits: THREE.Box2 | null = null
 
-  private drag: {
-    mode: 'rotate' | 'pan'
-    pointerId: number
-    x: number
-    y: number
-    grab: THREE.Vector3 | null
-  } | null = null
+  private drag: (Grab & { mode: 'rotate' | 'pan'; pointerId: number }) | null = null
   private lastDownAt = -Infinity
   private touches = new Map<number, { x: number; y: number }>()
-  private pinch: (ZoomGesture & { distance: number; x: number; y: number }) | null = null
+  private pinch: (ZoomGesture & Grab & { distance: number }) | null = null
   private keys = new Set<string>()
+  private wheel: (ZoomGesture & { time: number }) | null = null
   private needsAnchor = false
-  private wheel: (ZoomGesture & { x: number; y: number; time: number }) | null = null
+  /**
+   * The distance that pan speeds go by: the radius of the last pose, as zoomed since. Not the radius now, which
+   * changes with every roof that anchoring puts the orbit point on.
+   */
+  private panDepth = 1000
 
   private raycaster = new THREE.Raycaster()
   private worldCache?: THREE.Object3D
@@ -191,6 +198,9 @@ export class RtsControls extends THREE.EventDispatcher<{ change: object }> {
       this.goal.theta +=
         2 * Math.PI * Math.round((this.current.theta - orbit.theta) / (2 * Math.PI))
     this.needsAnchor = false
+    this.panDepth = Math.max(this.goal.radius, MIN_PAN_DEPTH)
+    // What these hold is in the old view: the next move would go back there
+    this.drag = this.pinch = this.wheel = null
     this.apply()
   }
 
@@ -436,26 +446,55 @@ export class RtsControls extends THREE.EventDispatcher<{ change: object }> {
     this.goal.phi = clamp(this.goal.phi - dy * speed, this.minPolarAngle, this.maxPolarAngle)
   }
 
-  /** Slides the map so `grab` sits under the screen position; false when it can't. */
-  private panTo(grab: THREE.Vector3, clientX: number, clientY: number) {
-    const hit = this.planeAt(clientX, clientY, this.goal, grab.z)
-    if (!hit) return false
-    this.goal.target.x += grab.x - hit.x
-    this.goal.target.y += grab.y - hit.y
+  /** Slides the view across the map. What a gesture holds goes along, so that it is still what is under the pointer. */
+  private slide(x: number, y: number) {
+    const { target } = this.goal
+    const step = target.clone()
+    target.x += x
+    target.y += y
+    this.clampState(this.goal)
+    step.subVectors(target, step)
+    for (const hold of [this.drag, this.pinch, this.wheel]) hold?.point?.add(step)
     this.needsAnchor = true
-    return true
   }
 
-  /** Pans by screen pixels at the target's depth, for a drag that started on the sky. */
-  private panByPixels(dx: number, dy: number) {
+  /**
+   * Slides the map with the pointer, so that the ground it grabbed stays under it. Toward the horizon a pixel spans
+   * thousands of units; there the map falls behind, and the pointer holds the ground that is under it by then.
+   */
+  private panTo(grab: Grab, x: number, y: number) {
+    const [dx, dy] = [x - grab.x, y - grab.y]
+    Object.assign(grab, { x, y })
+
+    const { point } = grab
+    const hit = point && this.planeAt(x, y, this.goal, point.z)
+    if (point && hit) {
+      const depth = Math.max(grab.depth, this.panDepth)
+      const most = Math.hypot(dx, dy) * depth * this.unitsPerPixel() * MAX_GRAB_SPEED
+      const step = point.clone().sub(hit).clampLength(0, most)
+      this.slide(step.x, step.y)
+    } else {
+      const { theta } = this.goal
+      const scale = this.panDepth * this.unitsPerPixel()
+      // Drag right: the map follows, so the camera goes left. Drag down: the camera goes forward.
+      this.slide(
+        (Math.sin(theta) * dx - Math.cos(theta) * dy) * scale,
+        (-Math.cos(theta) * dx - Math.sin(theta) * dy) * scale
+      )
+    }
+    this.regrab(grab)
+  }
+
+  /** Holds the ground that is under the pointer now, at the height of what was held. */
+  private regrab(grab: Grab) {
+    const height = (grab.point ?? this.goal.target).z
+    grab.point = this.planeAt(grab.x, grab.y, this.goal, height) ?? grab.point
+  }
+
+  /** What a pixel spans across the view, per unit of distance. */
+  private unitsPerPixel() {
     const height = this.domElement.clientHeight || 1
-    const scale =
-      (2 * this.goal.radius * Math.tan(THREE.MathUtils.degToRad(this.object.fov / 2))) / height
-    const { theta } = this.goal
-    // Drag right: the map follows, so the camera goes left. Drag down: the camera goes forward.
-    this.goal.target.x += (Math.sin(theta) * dx - Math.cos(theta) * dy) * scale
-    this.goal.target.y += (-Math.cos(theta) * dx - Math.sin(theta) * dy) * scale
-    this.needsAnchor = true
+    return (2 * Math.tan(THREE.MathUtils.degToRad(this.object.fov / 2))) / height
   }
 
   /** Scales the distance by `factor`, keeping `point` (if any) where it is on screen. */
@@ -465,15 +504,18 @@ export class RtsControls extends THREE.EventDispatcher<{ change: object }> {
     if (scale === 1) return
     if (point) this.goal.target.sub(point).multiplyScalar(scale).add(point)
     this.goal.radius = radius
+    const depth = this.depthOf(point) || radius
+    this.panDepth = Math.max(
+      clamp(this.panDepth * scale, Math.min(depth, radius), Math.max(depth, radius)),
+      MIN_PAN_DEPTH
+    )
     this.needsAnchor = true
   }
 
-  private startZoom(clientX: number, clientY: number): ZoomGesture {
-    return {
-      point: this.pickGround(clientX, clientY, this.goal),
-      passage:
-        this.goal.radius < this.minDistance * 1.01 ? this.findPassage(clientX, clientY) : null,
-    }
+  private startZoom(x: number, y: number): ZoomGesture {
+    const point = this.pickGround(x, y, this.goal)
+    const closest = this.goal.radius < this.minDistance * 1.01
+    return { x, y, point, passage: closest ? this.findPassage(x, y) : null }
   }
 
   /**
@@ -519,17 +561,21 @@ export class RtsControls extends THREE.EventDispatcher<{ change: object }> {
     if (forward || right) {
       const { theta } = this.goal
       const step =
-        (KEY_PAN_PER_SECOND * this.goal.radius * this.keyPanSpeed * boost * dt) /
+        (KEY_PAN_PER_SECOND * this.panDepth * this.keyPanSpeed * boost * dt) /
         Math.hypot(forward, right)
       // Facing the target: forward is away from the camera, right is forward × up.
-      this.goal.target.x += (-Math.cos(theta) * forward - Math.sin(theta) * right) * step
-      this.goal.target.y += (-Math.sin(theta) * forward + Math.cos(theta) * right) * step
-      this.needsAnchor = true
+      this.slide(
+        (-Math.cos(theta) * forward - Math.sin(theta) * right) * step,
+        (-Math.sin(theta) * forward + Math.cos(theta) * right) * step
+      )
     }
 
     if (turn) {
       this.goal.theta += turn * KEY_TURN_PER_SECOND * this.rotateSpeed * boost * dt
       this.goal.phi = Math.max(this.goal.phi, this.minPolarAngle)
+      // Other ground is under the pointer now
+      this.wheel = null
+      if (this.drag?.mode === 'pan') this.regrab(this.drag)
     }
   }
 
@@ -563,13 +609,13 @@ export class RtsControls extends THREE.EventDispatcher<{ change: object }> {
     } catch {}
 
     if (mode === 'rotate') this.anchorNow()
-    this.drag = {
-      mode,
-      pointerId: event.pointerId,
-      x: event.clientX,
-      y: event.clientY,
-      grab: mode === 'pan' ? this.pickGround(event.clientX, event.clientY, this.goal) : null,
-    }
+    const { pointerId, clientX: x, clientY: y } = event
+    const point = mode === 'pan' ? this.pickGround(x, y, this.goal) : null
+    this.drag = { mode, pointerId, x, y, point, depth: this.depthOf(point) }
+  }
+
+  private depthOf(point: THREE.Vector3 | null) {
+    return point ? this.positionOf(this.goal).distanceTo(point) : 0
   }
 
   private onPointerMove = (event: PointerEvent) => {
@@ -585,26 +631,19 @@ export class RtsControls extends THREE.EventDispatcher<{ change: object }> {
       const { pinch } = this
       if (this.touches.size === 2 && pinch) {
         const { x, y, distance } = this.pinchPoints()
-        if (distance > 0) this.zoomBy(pinch, (pinch.distance / distance) ** this.zoomSpeed)
-        if (!(pinch.point && this.panTo(pinch.point, x, y))) {
-          this.panByPixels(x - pinch.x, y - pinch.y)
-        }
-        Object.assign(pinch, { x, y, distance })
+        this.zoomBy(pinch, (pinch.distance / distance) ** this.zoomSpeed)
+        pinch.distance = distance
+        this.panTo(pinch, x, y)
       }
       return
     }
 
     const { drag } = this
     if (!drag || drag.pointerId !== event.pointerId) return
-    if (drag.mode === 'rotate') this.rotateBy(event.clientX - drag.x, event.clientY - drag.y)
-    if (
-      drag.mode === 'pan' &&
-      !(drag.grab && this.panTo(drag.grab, event.clientX, event.clientY))
-    ) {
-      this.panByPixels(event.clientX - drag.x, event.clientY - drag.y)
-    }
-    drag.x = event.clientX
-    drag.y = event.clientY
+    const { clientX: x, clientY: y } = event
+    if (drag.mode === 'pan') return this.panTo(drag, x, y)
+    this.rotateBy(x - drag.x, y - drag.y)
+    Object.assign(drag, { x, y })
   }
 
   private onPointerUp = (event: PointerEvent) => {
@@ -634,8 +673,9 @@ export class RtsControls extends THREE.EventDispatcher<{ change: object }> {
   }
 
   private startPinch() {
-    const points = this.pinchPoints()
-    this.pinch = { ...points, ...this.startZoom(points.x, points.y) }
+    const { x, y, distance } = this.pinchPoints()
+    const zoom = this.startZoom(x, y)
+    this.pinch = { ...zoom, distance, depth: this.depthOf(zoom.point) }
   }
 
   private onWheel = (event: WheelEvent) => {
@@ -663,7 +703,7 @@ export class RtsControls extends THREE.EventDispatcher<{ change: object }> {
       Math.abs(wheel.y - event.clientY) > 3
     ) {
       const { clientX: x, clientY: y } = event
-      this.wheel = wheel = { x, y, time: now, ...this.startZoom(x, y) }
+      this.wheel = wheel = { time: now, ...this.startZoom(x, y) }
     }
     wheel.time = now
 
@@ -676,6 +716,7 @@ export class RtsControls extends THREE.EventDispatcher<{ change: object }> {
     const point = this.pickGround(event.clientX, event.clientY, this.goal)
     if (!point) return
     this.goal.target.copy(point)
+    this.wheel = null
     this.needsAnchor = true
   }
 

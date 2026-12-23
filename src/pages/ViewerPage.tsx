@@ -91,7 +91,10 @@ const ViewerPage = () => {
                     </div>
 
                     <div>
-                      {download.name} ... {download.progress.toFixed(1)}%
+                      {download.name} ...{' '}
+                      {download.received
+                        ? `${(download.received / (1024 * 1024)).toFixed(1)}MB`
+                        : `${download.progress.toFixed(1)}%`}
                     </div>
                   </div>
                 </div>

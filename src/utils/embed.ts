@@ -1,6 +1,6 @@
 import axios from 'axios'
 
-import { addDownloadAction, updateDownloadAction, parseDemoAction } from '@zus/actions'
+import { downloadFileAction, parseDemoAction } from '@zus/actions'
 
 //
 // ─── LOADING A DEMO FROM THE URL ────────────────────────────────────────────────
@@ -142,19 +142,11 @@ export const loadUrlDemoAction = async (
   request: UrlDemoRequest
 ): Promise<{ tick: number } | null> => {
   try {
-    await addDownloadAction({ type: 'demo', url: request.url, name: request.name })
-
-    const fileBuffer = await axios
-      .get(request.url, {
-        responseType: 'arraybuffer',
-        onDownloadProgress: event => {
-          updateDownloadAction(request.url, {
-            progress: event.progress ? event.progress * 100 : 0,
-            size: event.total,
-          })
-        },
-      })
-      .then(res => res.data)
+    const fileBuffer = await downloadFileAction({
+      type: 'demo',
+      url: request.url,
+      name: request.name,
+    })
 
     await parseDemoAction(fileBuffer)
 

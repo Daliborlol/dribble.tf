@@ -120,6 +120,8 @@ export type Download = {
   url: string
   progress: number
   size?: number
+  /** Bytes so far, only when the server does not say how large the file is */
+  received?: number
 }
 
 export type MapVisibilityMetadata = {

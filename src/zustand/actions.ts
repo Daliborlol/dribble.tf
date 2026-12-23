@@ -1,5 +1,6 @@
 import { get, merge, clamp, sortBy, round } from 'lodash'
 import localForage from 'localforage'
+import axios from 'axios'
 import * as THREE from 'three'
 
 import { AsyncParser } from '@components/Analyse/Data/AsyncParser'
@@ -1068,9 +1069,13 @@ export const addDownloadAction = async ({
 
 export const updateDownloadAction = async (
   url: string,
-  { progress, size }: Pick<Download, 'progress' | 'size'>
+  { progress, size, received }: Pick<Download, 'progress' | 'size' | 'received'>
 ) => {
   try {
+    if (received) {
+      dispatch({ type: 'UPDATE_DOWNLOAD', payload: { url, received } })
+    }
+
     if (size) {
       dispatch({ type: 'UPDATE_DOWNLOAD', payload: { url, size } })
     }
@@ -1084,6 +1089,44 @@ export const updateDownloadAction = async (
     }
   } catch (error) {
     console.error(error)
+  }
+}
+
+/**
+ * Ends a download. Call it on success and on failure: without a Content-Length the progress never reaches 100.
+ * An url without an entry is ignored.
+ */
+export const finishDownloadAction = (url: string, status: 'success' | 'error' = 'success') => {
+  dispatch({
+    type: 'UPDATE_DOWNLOAD',
+    payload: { url, status, ...(status === 'success' ? { progress: 100 } : {}) },
+  })
+}
+
+/** Downloads a file with its progress in the downloads overlay. Rejects with the axios error. */
+export const downloadFileAction = async (
+  download: Pick<Download, 'type' | 'name' | 'url'>
+): Promise<ArrayBuffer> => {
+  const { url } = download
+  await addDownloadAction(download)
+  try {
+    // XHR (axios) rather than fetch and a reader: joining the chunks would hold a large demo in memory twice
+    const { data } = await axios.get<ArrayBuffer>(url, {
+      responseType: 'arraybuffer',
+      withCredentials: false,
+      onDownloadProgress: event => {
+        updateDownloadAction(url, {
+          progress: event.progress ? event.progress * 100 : 0,
+          size: event.total,
+          received: event.total ? undefined : event.loaded,
+        })
+      },
+    })
+    finishDownloadAction(url)
+    return data
+  } catch (error) {
+    finishDownloadAction(url, 'error')
+    throw error
   }
 }
 

@@ -106,13 +106,24 @@ export function lastMovingSample(x: HighlanderExtras, j: number, tickF: number):
   return 0
 }
 
+/** Squared length of instance j's step from sample s - 1 to sample s. */
+function stepSq(x: HighlanderExtras, j: number, s: number): number {
+  const p = x.projectiles.pos
+  const i = (x.projectiles.posStart[j] + s) * 3
+  const dx = p[i] - p[i - 3], dy = p[i + 1] - p[i - 2], dz = p[i + 2] - p[i - 1]
+  return dx * dx + dy * dy + dz * dz
+}
+
 /**
  * Unit flight direction of instance j at tickF: the delta of the sample segment being flown, else of the last one
  * that moved (a projectile at rest keeps the direction it came in with), else the initial velocity, else +X.
+ * The step a wall cut short does not count for arrows and bolts: positions are whole units, so a step of one or two
+ * can point anywhere, and the arrow would stick out of the wall that way until it is deleted.
  */
 export function directionAt(x: HighlanderExtras, j: number, tickF: number, out: THREE.Vector3): THREE.Vector3 {
   const pj = x.projectiles
-  const k = lastMovingSample(x, j, tickF)
+  let k = lastMovingSample(x, j, tickF)
+  if (k > 1 && LANDING_KINDS.has(pj.kind[j]) && stepSq(x, j, k) * 4 < stepSq(x, j, k - 1)) k--
   if (k > 0) {
     const p = pj.pos
     const i = (pj.posStart[j] + k) * 3

@@ -10,7 +10,7 @@ import { SHORTCUTS } from '@constants/shortcuts'
 
 export const useShowTimeout = (
   controlsMode: ControlsMode,
-  { forceShow }: { forceShow?: boolean } = {}
+  { forceShow, duration = 2000 }: { forceShow?: boolean; duration?: number } = {}
 ) => {
   const activeControlsMode = useStore(state => state.scene.controls.mode)
   const [showing, setShowing] = useState(false)
@@ -19,7 +19,7 @@ export const useShowTimeout = (
     let timeout: NodeJS.Timeout
     if (activeControlsMode === controlsMode) {
       setShowing(true)
-      timeout = setTimeout(() => setShowing(false), 2000)
+      timeout = setTimeout(() => setShowing(false), duration)
     }
     return () => timeout && clearTimeout(timeout)
   }, [activeControlsMode, forceShow])
@@ -103,7 +103,7 @@ export const SpectatorCameraTipPanel = () => {
 }
 
 export const RtsCameraTipPanel = () => {
-  const { showing } = useShowTimeout('rts')
+  const { showing } = useShowTimeout('rts', { duration: 5000 })
 
   return (
     <motion.div

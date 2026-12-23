@@ -23,6 +23,7 @@ import { SHORTCUTS, TOUCH_CONTROLS } from '@constants/shortcuts'
 
 import { useStore } from '@zus/store'
 import {
+  resetRtsCameraAction,
   setHudHiddenAction,
   setSettingsTabAction,
   toggleUIPanelAction,
@@ -30,6 +31,7 @@ import {
 } from '@zus/actions'
 import { cn } from '@utils/styling'
 import { clearRecentDemos } from '@utils/recentDemos'
+import { RTS_SPEED_RANGE } from '@utils/rtsSettings'
 import { useIsMobile } from '@utils/hooks'
 import { isTouchScreen } from '@utils/misc'
 import {
@@ -274,28 +276,39 @@ const CameraTab = () => {
 
       <SectionTitle keyCode="3">RTS camera</SectionTitle>
       <SliderOption
-        label="Pan speed"
-        value={controls.panSpeed}
-        onChange={value => updateSettingsOption('controls.panSpeed', value)}
-      />
-
-      <SliderOption
         label="Rotate speed"
-        value={controls.rotateSpeed}
-        onChange={value => updateSettingsOption('controls.rotateSpeed', value)}
+        {...RTS_SPEED_RANGE}
+        value={controls.rts.rotateSpeed}
+        onChange={value => updateSettingsOption('controls.rts.rotateSpeed', value)}
       />
 
       <SliderOption
         label="Zoom speed"
-        value={controls.zoomSpeed}
-        onChange={value => updateSettingsOption('controls.zoomSpeed', value)}
+        {...RTS_SPEED_RANGE}
+        value={controls.rts.zoomSpeed}
+        onChange={value => updateSettingsOption('controls.rts.zoomSpeed', value)}
       />
 
+      {!isMobile && (
+        <SliderOption
+          label="Keyboard speed"
+          {...RTS_SPEED_RANGE}
+          value={controls.rts.keyPanSpeed}
+          onChange={value => updateSettingsOption('controls.rts.keyPanSpeed', value)}
+        />
+      )}
+
       <ToggleOption
-        label="Inertia enabled"
-        checked={controls.enableDamping}
-        onChange={checked => updateSettingsOption('controls.enableDamping', checked)}
+        label="Smooth movement"
+        checked={controls.rts.smoothing}
+        onChange={checked => updateSettingsOption('controls.rts.smoothing', checked)}
       />
+
+      <Option label="Map overview" keyCode="R">
+        <button className="rounded-xl border px-2 text-sm" onClick={resetRtsCameraAction}>
+          Reset view
+        </button>
+      </Option>
 
       <SectionTitle keyCode={isMobile ? undefined : '2'}>Spectator camera</SectionTitle>
       {isMobile ? (

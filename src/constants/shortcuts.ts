@@ -67,7 +67,12 @@ export const SHORTCUTS: Record<ShortcutGroup, { title: string; items: Shortcut[]
       { keys: ['Left mouse'], label: 'Rotate camera', basic: true },
       { keys: ['Right mouse'], label: 'Pan camera', basic: true },
       { keys: ['W', 'A', 'S', 'D'], label: 'Move camera', basic: true },
-      { keys: ['Scroll'], label: 'Zoom', basic: true },
+      { keys: ['Q', 'E'], label: 'Turn camera', basic: true },
+      { keys: ['Shift'], label: 'Boost', basic: true },
+      { keys: ['Scroll'], label: 'Zoom to the cursor', basic: true },
+      { keys: ['Scroll on'], label: 'Through a roof' },
+      { keys: ['Double click'], label: 'Center on spot', basic: true },
+      { keys: ['R'], label: 'Map overview', basic: true },
     ],
   },
   view: {

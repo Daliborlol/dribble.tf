@@ -82,6 +82,21 @@ export function parseMapBoundaries(boundaries: MapBoundaries) {
   }
 }
 
+/** Some hand-made boundaries (cp_granary, koth_clearcut, koth_product) end up to 2600 units short of the map. */
+const LIMITS_MARGIN = 3000
+
+/**
+ * The x/y area the RTS camera's orbit point stays in, in scene coordinates: the scene starts at the map's boundaryMin,
+ * while `min` and `max` are Source coordinates. Null when they cannot be the map's: a map script may write other numbers
+ * into the demo's world bounds, as tow_tetsudo's does.
+ */
+export function getOrbitLimits({ min, max }: { min: THREE.Vector3; max: THREE.Vector3 }): THREE.Box2 | null {
+  const [x, y] = [max.x - min.x, max.y - min.y]
+  if (!(Math.min(x, y) > 1000 && Math.max(x, y) < 65536)) return null
+
+  return new THREE.Box2(new THREE.Vector2(), new THREE.Vector2(x, y)).expandByScalar(LIMITS_MARGIN)
+}
+
 export function translatePointBetweenBoundaryMins(
   point: VectorLike,
   fromBoundaryMin?: VectorLike | null,

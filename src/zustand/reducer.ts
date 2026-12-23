@@ -490,6 +490,12 @@ const reducers = (state: StoreState, action: StoreAction) => {
         bookmarks: sortedUniq(sortBy([...state.bookmarks, action.payload])),
       }
 
+    case 'RESTORE_BOOKMARKS':
+      return {
+        ...state,
+        bookmarks: sortedUniq(sortBy([...state.bookmarks, ...action.payload])),
+      }
+
     case 'REMOVE_BOOKMARK':
       return {
         ...state,

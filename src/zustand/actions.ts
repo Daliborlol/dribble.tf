@@ -1,4 +1,4 @@
-import { cloneDeep, get, merge, clamp, set, sortBy, round } from 'lodash'
+import { cloneDeep, get, merge, clamp, set, sortBy, round, union, without } from 'lodash'
 import * as THREE from 'three'
 
 import { AsyncParser } from '@components/Analyse/Data/AsyncParser'
@@ -8,6 +8,7 @@ import { PLAYBACK_SPEED_OPTIONS } from '@components/UI/PlaybackPanel'
 
 import { getSceneActors, parseMapBoundaries, translatePointBetweenBoundaryMins } from '@utils/scene'
 import { fetchMapWorldBounds } from '@utils/game'
+import { SavedBookmarks, changeSavedBookmarks, getDemoBookmarksKey } from '@utils/bookmarks'
 import {
   buildSetupShareUrl,
   cloneSetupCamera,
@@ -188,6 +189,9 @@ export const loadSceneFromDemoAction = async (parsedDemo: AsyncParser) => {
         },
       },
     })
+
+    // Not awaited: the Highlander extras start once this action resolves
+    void restoreBookmarks(parsedDemo)
   } catch (error) {
     console.error(error)
   }
@@ -1062,16 +1066,47 @@ export const redoStickersAction = async () => {
 // ─── BOOKMARKS ──────────────────────────────────────────────────────────────────
 //
 
+// Kept per demo under the storage key 'bookmarks'. Without a demo they last as long as the scene.
+
+const restoreBookmarks = async (demo: AsyncParser) => {
+  try {
+    const saved = await readStored<SavedBookmarks>('bookmarks')
+    if (useInstance.getState().parsedDemo !== demo) return
+
+    const { maxTicks } = getState().playback
+    const ticks = (saved?.[getDemoBookmarksKey(demo)]?.demoTicks ?? [])
+      .map(demoTick => demoTick - demo.startDemoTick)
+      .filter(tick => tick >= 1 && tick <= maxTicks)
+    if (ticks.length > 0) dispatch({ type: 'RESTORE_BOOKMARKS', payload: ticks })
+  } catch (error) {
+    console.error(error)
+  }
+}
+
+const persistBookmarks = (
+  change: (demoTicks: number[], toDemoTick: (tick: number) => number) => number[]
+) => {
+  const demo = useInstance.getState().parsedDemo
+  if (!demo) return
+
+  const { startDemoTick } = demo
+  const saveAs = { key: getDemoBookmarksKey(demo), map: demo.header.map }
+  updateStored<SavedBookmarks>('bookmarks', saved =>
+    changeSavedBookmarks(saved, saveAs, demoTicks => change(demoTicks, tick => tick + startDemoTick))
+  ).catch(console.error)
+}
+
 export const toggleBookmarkAction = async (tick?: number) => {
   try {
     const currentTick = tick ?? getState().playback.tick
     const bookmarks = getState().bookmarks
 
     if (bookmarks.includes(currentTick)) {
-      dispatch({ type: 'REMOVE_BOOKMARK', payload: currentTick })
+      removeBookmarkAction(currentTick)
       addEventHistoryAction('removeBookmark', `Tick ${currentTick}`)
     } else {
       dispatch({ type: 'ADD_BOOKMARK', payload: currentTick })
+      persistBookmarks((demoTicks, toDemoTick) => union(demoTicks, [toDemoTick(currentTick)]))
       addEventHistoryAction('addBookmark', `Tick ${currentTick}`)
     }
   } catch (error) {
@@ -1082,6 +1117,7 @@ export const toggleBookmarkAction = async (tick?: number) => {
 export const removeBookmarkAction = async (tick: number) => {
   try {
     dispatch({ type: 'REMOVE_BOOKMARK', payload: tick })
+    persistBookmarks((demoTicks, toDemoTick) => without(demoTicks, toDemoTick(tick)))
   } catch (error) {
     console.error(error)
   }
@@ -1090,6 +1126,7 @@ export const removeBookmarkAction = async (tick: number) => {
 export const clearBookmarksAction = async () => {
   try {
     dispatch({ type: 'CLEAR_BOOKMARKS' })
+    persistBookmarks(() => [])
     addEventHistoryAction('clearBookmarks')
   } catch (error) {
     console.error(error)

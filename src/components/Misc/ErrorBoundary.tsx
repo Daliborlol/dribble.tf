@@ -43,7 +43,8 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, { error: Error 
 
     console.error(`${name} failed:`, caught)
     onError?.(caught)
-    if (notify) reportFault(this, { name, message: caught.message, retry: this.retry })
+    failed.add(this)
+    if (notify) reportFault(this, { name, message: caught.message })
 
     const delay = retryDelays?.[this.failures++]
     if (delay !== undefined) this.timer = setTimeout(this.retry, delay)
@@ -57,11 +58,13 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, { error: Error 
 
   componentWillUnmount() {
     clearTimeout(this.timer)
+    failed.delete(this)
     reportFault(this, null)
   }
 
   retry = () => {
     clearTimeout(this.timer)
+    failed.delete(this)
     reportFault(this, null)
     this.props.onRetry?.()
     this.setState({ error: null })
@@ -83,9 +86,10 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, { error: Error 
 interface Fault {
   name: string
   message: string
-  retry: () => void
 }
 
+/** Every boundary that shows its fallback, also the ones the notice does not list */
+const failed = new Set<ErrorBoundary>()
 const faults = new Map<ErrorBoundary, Fault>()
 const faultListeners = new Set<() => void>()
 let faultList: Fault[] = []
@@ -105,6 +109,9 @@ const dismissFaults = () => {
   faults.clear()
   publishFaults()
 }
+
+// Also the parts that failed without a notice: mostly it was the same lost connection
+const retryAll = () => [...failed].forEach(boundary => boundary.retry())
 
 const subscribeFaults = (listener: () => void) => {
   faultListeners.add(listener)
@@ -130,7 +137,7 @@ export const FaultNotice = () => {
         <div className="font-semibold">Not shown: {[...new Set(list.map(({ name }) => name))].join(', ')}</div>
         <div className="mt-1 max-h-24 overflow-y-auto text-xs opacity-60 [overflow-wrap:anywhere]">{list[0].message}</div>
         <div className="mt-3 flex gap-2">
-          <button type="button" className={buttonClass} onClick={() => list.forEach(({ retry }) => retry())}>
+          <button type="button" className={buttonClass} onClick={retryAll}>
             Try again
           </button>
           <button type="button" className={buttonClass} onClick={dismissFaults}>

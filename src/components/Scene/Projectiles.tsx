@@ -189,15 +189,22 @@ const ProjectileFallback = ({ color = TRAIL_FALLBACK_COLOR }: { color?: string }
   <mesh geometry={fallbackGeometry} material={fallbackMaterial(color)} />
 )
 
-// A failed model file leaves its projectiles as plain spheres. The failure stays in the loader's cache, so it is
-// dropped for the projectiles that come later, at most once in this time: each rocket would ask for the file again.
-const MODEL_RETRY_MS = 10000
-const modelClearedAt = new Map<string, number>()
+// A failed model file leaves its projectiles as plain spheres. The loader's cache keeps the failure for this time,
+// or each new rocket would ask for the file again. After it new projectiles ask, and those still there by themselves.
+const MODEL_RETRY_MS = 3000
+const MODEL_RETRY_DELAYS = [MODEL_RETRY_MS, 10000, 30000, 60000]
+const failedModels = new Map<string, ReturnType<typeof setTimeout>>()
+
+function keepFailedModel(url: string) {
+  if (failedModels.has(url)) return
+  failedModels.set(url, setTimeout(() => dropFailedModel(url), MODEL_RETRY_MS))
+}
 
 function dropFailedModel(url: string) {
-  const now = performance.now()
-  if (now - (modelClearedAt.get(url) ?? -Infinity) < MODEL_RETRY_MS) return
-  modelClearedAt.set(url, now)
+  // Another projectile may have asked again since: its request or its model stays
+  if (!failedModels.has(url)) return
+  clearTimeout(failedModels.get(url))
+  failedModels.delete(url)
   useGLTF.clear(url)
 }
 
@@ -208,7 +215,9 @@ const ProjectileBody = ({ color, ...model }: ProjectileModelProps & { color?: st
       key={url}
       name={`${model.type} model`}
       fallback={<ProjectileFallback color={color} />}
-      onError={() => dropFailedModel(url)}
+      retryDelays={MODEL_RETRY_DELAYS}
+      onError={() => keepFailedModel(url)}
+      onRetry={() => dropFailedModel(url)}
     >
       <Suspense fallback={<ProjectileFallback color={color} />}>
         <ProjectileModel {...model} />

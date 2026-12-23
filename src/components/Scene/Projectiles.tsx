@@ -25,7 +25,7 @@ import { getHlSetting, useExtras, useHlSetting } from '@highlander/extras/hooks'
 import type { HighlanderExtras } from '@highlander/extras/types'
 import { packParticlesDrawing } from '@highlander/combat/packParticles'
 import { CRIT_GLOW_RADIUS, CRIT_GLOW_SOFTNESS, critGlowOpacity, DEFLECT_RING_RADIUS } from '@highlander/combat/combatData'
-import { FxInstances, makeFxMaterial, pixelScaleOf, RibbonBatch } from '@highlander/combat/fx'
+import { cylinderX, FxInstances, makeFxMaterial, pixelScaleOf, RibbonBatch } from '@highlander/combat/fx'
 import { baseRecord, pointList, recordingEnabled, resetRecord } from '@highlander/combat/frameRecord'
 import { landedPoseAt } from '@highlander/combat/landing'
 import {
@@ -38,6 +38,7 @@ import {
   projectilesDrawnAt,
   projectilesDrawnIn,
   projectileTeamAt,
+  quatForwardX,
   quatLookBack,
 } from '@highlander/combat/projectileData'
 import { getProjectileSource } from '@highlander/combat/projectileSource'
@@ -1098,6 +1099,9 @@ const deflectRingGeometry = new THREE.TorusGeometry(DEFLECT_RING_RADIUS, 1, 8, 2
 // The healing bolt (extras-drawn and legacy), shared by every bolt: drei's <Sphere> with a JSX material would leave
 // both allocated after each unmount (r3f's idle-priority dispose never runs here).
 const healingBoltGeometry = new THREE.SphereGeometry(5)
+// Extras path only: along +X like the placeholders, thicker and longer than those so it reads from the RTS camera.
+// TF2 flies its syringe model at 3 times its size.
+const orientedBoltGeometry = cylinderX(1.8, 20, -10)
 const healingBoltMaterial = new THREE.MeshLambertMaterial({ color: 'yellow' })
 
 function critGlowMaterial(color: string): THREE.ShaderMaterial {
@@ -1224,7 +1228,8 @@ const ExtrasBaseProjectile = React.memo(({ x, demo, entityId, type, teamNumber }
     }
     group.visible = true
     group.position.copy(s.pos)
-    if (type !== 'healingBolt') group.quaternion.copy(quatLookBack(landed ? s.dir : directionAt(x, j, tickF, s.dir), s.quat))
+    const direction = landed ? s.dir : directionAt(x, j, tickF, s.dir)
+    group.quaternion.copy(type === 'healingBolt' ? quatForwardX(direction, s.quat) : quatLookBack(direction, s.quat))
     group.userData.hlInstance = j
     group.userData.hlLanded = landed
 
@@ -1249,7 +1254,7 @@ const ExtrasBaseProjectile = React.memo(({ x, demo, entityId, type, teamNumber }
   return (
     <group name={type} ref={ref} visible={false} userData={{ hlProjectile: 'base', entityId, hlInstance: -1, hlLanded: false }}>
       {type === 'healingBolt' ? (
-        <mesh geometry={healingBoltGeometry} material={healingBoltMaterial} />
+        <mesh geometry={orientedBoltGeometry} material={healingBoltMaterial} />
       ) : (
         <Suspense fallback={<ProjectileFallback color={type === 'rocket' ? TRAIL_FALLBACK_COLOR : teamColor} />}>
           {type === 'rocket' && <ProjectileModel type="rocket" team="shared" />}

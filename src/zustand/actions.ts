@@ -501,6 +501,8 @@ export const changePlaySpeedAction = async (speed: 'faster' | 'slower' | number)
   }
 }
 
+let forceShowPanelTimer: ReturnType<typeof setTimeout> | undefined
+
 export const forceShowPanelAction = async (forceShowPanel?: boolean) => {
   try {
     if (forceShowPanel === undefined) {
@@ -509,7 +511,9 @@ export const forceShowPanelAction = async (forceShowPanel?: boolean) => {
 
     dispatch({ type: 'FORCE_SHOW_PANEL', payload: forceShowPanel })
 
-    setTimeout(() => dispatch({ type: 'FORCE_SHOW_PANEL', payload: false }), 1500)
+    // One timer: an earlier tap's would hide the panel partway through the next showing
+    clearTimeout(forceShowPanelTimer)
+    forceShowPanelTimer = setTimeout(() => dispatch({ type: 'FORCE_SHOW_PANEL', payload: false }), 1500)
   } catch (error) {
     console.error(error)
   }

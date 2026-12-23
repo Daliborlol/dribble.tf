@@ -807,6 +807,9 @@ export const applySetupAction = async (
         dispatch({ type: 'CLEAR_PENDING_SHARED_SETUP' })
         return false
       }
+    } else if (!options.fromShared) {
+      cancelDemoLoad()
+      mapRequest++
     }
 
     dispatch({

@@ -2,6 +2,7 @@ import axios from 'axios'
 
 import { beginDemoLoad, downloadFileAction, openDemoFileAction } from '@zus/actions'
 import { clearNotice, reportError, showStatus } from '@utils/notice'
+import { getLeftTick, readRecentDemo } from '@utils/recentDemos'
 
 //
 // ─── LOADING A DEMO FROM THE URL ────────────────────────────────────────────────
@@ -13,6 +14,9 @@ import { clearNotice, reportError, showStatus } from '@utils/notice'
 //   …&map=koth_product_final            optional, with ?demoUrl=: the demo's map, so the scene
 //                                        loads it while the demo downloads
 //   …&tick=1000                         optional tick to seek to once loaded
+//
+// Without a tick a link starts the demo at its beginning. A reload of the page goes on where playback was left, when the
+// demo is one of the recent demos.
 //
 // This makes dribble.tf linkable from anywhere a demo is referenced — match pages,
 // forum posts, Discord — and is what an <iframe> embed needs to say which demo to show.
@@ -47,6 +51,12 @@ const getFileName = (url: string): string => {
   }
 }
 
+/** The same page again and not a link someone followed: a reload, back, or a tab the phone had closed for its memory. */
+const isPageRestored = (): boolean => {
+  const [navigation] = performance.getEntriesByType('navigation') as PerformanceNavigationTiming[]
+  return navigation?.type === 'reload' || navigation?.type === 'back_forward'
+}
+
 /** Why a request failed, in words someone can act on. */
 const describeRequestError = (error: unknown, url: string): string => {
   const host = new URL(url, window.location.origin).hostname
@@ -70,6 +80,8 @@ export interface UrlDemoRequest {
   map?: string
   tick: number
   demoId?: string
+  /** The sample is always one click away, so it takes no place in the recent demos. */
+  isSample?: boolean
 }
 
 const reportUrlDemoError = (message: string, demoId?: string) =>
@@ -156,8 +168,19 @@ export const loadUrlDemoAction = async (
   let fileBuffer: ArrayBuffer
   clearNotice()
 
+  // A demos.tf file never changes, unlike the one behind another link
+  const kept = request.demoId
+    ? await readRecentDemo({ demoId: request.demoId }).catch(error => {
+        console.error(error)
+        return undefined
+      })
+    : undefined
+  if (load.aborted) return null
+
   try {
-    fileBuffer = await downloadFileAction({ type: 'demo', url: request.url, name: request.name }, load)
+    fileBuffer =
+      kept?.buffer ??
+      (await downloadFileAction({ type: 'demo', url: request.url, name: request.name }, load))
   } catch (error) {
     if (load.aborted) return null
     console.error('[url-demo] failed to download demo', error)
@@ -165,6 +188,14 @@ export const loadUrlDemoAction = async (
     return null
   }
 
-  const demo = await openDemoFileAction(fileBuffer, load)
-  return demo ? { tick: request.tick } : null
+  const link = request.demoId ? { demoId: request.demoId } : { demoUrl: request.url }
+  const demo = await openDemoFileAction(
+    fileBuffer,
+    load,
+    request.isSample ? undefined : { name: request.name, ...link, file: kept?.file }
+  )
+  if (!demo) return null
+
+  const tick = request.tick || (isPageRestored() && (await getLeftTick(demo))) || 0
+  return load.aborted ? null : { tick }
 }

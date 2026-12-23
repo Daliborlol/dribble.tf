@@ -29,6 +29,7 @@ import {
   updateSettingsOptionAction,
 } from '@zus/actions'
 import { cn } from '@utils/styling'
+import { clearRecentDemos } from '@utils/recentDemos'
 import { useIsMobile } from '@utils/hooks'
 import { isTouchScreen } from '@utils/misc'
 import {
@@ -325,6 +326,7 @@ const GeneralTab = () => {
   const interpolateFrames = useStore(state => state.settings.scene.interpolateFrames)
   const antialias = useStore(state => state.settings.ui.antialias)
   const drawing = useStore(state => state.settings.drawing)
+  const recentDemos = useStore(state => state.settings.ui.recentDemos)
 
   return (
     <>
@@ -361,6 +363,16 @@ const GeneralTab = () => {
       />
 
       <AssetSettingsSection />
+
+      <SectionTitle>Storage</SectionTitle>
+      <ToggleOption
+        label="Keep recent demos in this browser (off deletes them)"
+        checked={recentDemos}
+        onChange={checked => {
+          updateSettingsOption('ui.recentDemos', checked)
+          if (!checked) clearRecentDemos()
+        }}
+      />
 
       <SectionTitle>Defaults</SectionTitle>
       <ResetSettings />

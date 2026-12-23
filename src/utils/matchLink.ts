@@ -55,6 +55,17 @@ export const parseMatchLink = (input: string): MatchLink => {
   return { param: 'demoUrl', value: url.href }
 }
 
+/** This page's URL with its demo replaced by a linked one, or taken out when the demo has no link. */
+export const getDemoPageUrl = ({ demoId, demoUrl }: { demoId?: string; demoUrl?: string }): string => {
+  const url = new URL(window.location.href)
+  // Everything about the demo goes; flags such as ?assets=off stay
+  for (const name of ['demo', 'demoUrl', 'map', 'tick']) url.searchParams.delete(name)
+  if (demoId) url.searchParams.set('demo', demoId)
+  else if (demoUrl) url.searchParams.set('demoUrl', demoUrl)
+  url.hash = ''
+  return url.href
+}
+
 const go = (link: DemoLink) => {
   if ('viewerUrl' in link) {
     // Going to the URL the page is at does nothing when it has a hash, as a setup link does
@@ -63,12 +74,8 @@ const go = (link: DemoLink) => {
     return
   }
 
-  const url = new URL(window.location.href)
-  // Everything about the demo goes; flags such as ?assets=off stay
-  for (const name of ['demo', 'demoUrl', 'map', 'tick']) url.searchParams.delete(name)
-  url.searchParams.set(link.param, link.value)
-  url.hash = ''
-  window.location.assign(url.href)
+  const { param, value } = link
+  window.location.assign(getDemoPageUrl(param === 'demo' ? { demoId: value } : { demoUrl: value }))
 }
 
 /** Opens a link from the link box. Returns an error to show, or null once it is on its way. */

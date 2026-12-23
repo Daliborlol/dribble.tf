@@ -14,6 +14,14 @@ import { focusMainCanvasIfIdle } from '@utils/misc'
 import { SavedBookmarks, changeSavedBookmarks, getDemoBookmarksKey } from '@utils/bookmarks'
 import { getMapFolder } from '@utils/mapAssets'
 import { DEMO_HEADER_LENGTH, isDemoFile, readDemoMap } from '@utils/demoFile'
+import {
+  DemoSource,
+  getHeldTick,
+  leaveRecentDemo,
+  readRecentDemo,
+  saveRecentDemo,
+} from '@utils/recentDemos'
+import { getDemoPageUrl } from '@utils/matchLink'
 import { clearNotice, reportError } from '@utils/notice'
 import {
   buildSetupShareUrl,
@@ -111,15 +119,63 @@ export const onUploadDemoAction = async (files: File[]) => {
     return
   }
 
-  await openDemoFileAction(fileBuffer, load)
+  await openDemoFileAction(fileBuffer, load, { name: demoFile.name, file: demoFile })
+}
+
+/** Opens a demo kept in this browser (@utils/recentDemos) where playback was left. */
+export const openRecentDemoAction = async (key: string) => {
+  const load = beginDemoLoad()
+  clearNotice()
+
+  // The one on screen is not loaded again, unless its extras failed: their notice asks for that
+  const { parsedDemo, extrasStatus } = useInstance.getState()
+  if (parsedDemo && getDemoBookmarksKey(parsedDemo) === key && extrasStatus !== 'error') {
+    toggleUIPanelAction('About', false)
+    const heldTick = getHeldTick(parsedDemo)
+    if (heldTick) goToTickAction(heldTick)
+    return
+  }
+
+  let kept: Awaited<ReturnType<typeof readRecentDemo>>
+  try {
+    kept = await readRecentDemo({ key })
+  } catch (error) {
+    if (load.aborted) return
+    console.error(error)
+    reportError(
+      "Couldn't load this demo",
+      "This browser's copy of the file could not be read. Try again, or reload the page first."
+    )
+    return
+  }
+  if (load.aborted) return
+  if (!kept) {
+    reportError(
+      "Couldn't load this demo",
+      'This browser no longer has its copy of the file. Open the file or its link again.'
+    )
+    return
+  }
+
+  const { recent, file, buffer } = kept
+  const demo = await openDemoFileAction(buffer, load, { name: recent.name, file })
+  if (!demo) return
+
+  // The address bar still has the link of the demo before it, which a reload would open and a copy would share
+  window.history.replaceState(window.history.state, '', getDemoPageUrl(recent))
+  if (recent.left) goToTickAction(recent.left.demoTick - demo.startDemoTick)
 }
 
 /**
  * Opens a demo file from any source: a drop, the file picker, the sample button or a link. `load` is the signal
  * beginDemoLoad gave this load. Resolves to undefined when the file cannot be loaded, and the load notice then says
- * why, or when another demo or map was picked meanwhile.
+ * why, or when another demo or map was picked meanwhile. With a `source` the demo is kept for the recents list.
  */
-export const openDemoFileAction = async (fileBuffer: ArrayBuffer, load: AbortSignal) => {
+export const openDemoFileAction = async (
+  fileBuffer: ArrayBuffer,
+  load: AbortSignal,
+  source?: DemoSource
+) => {
   if (load.aborted) return undefined
 
   if (!isDemoFile(fileBuffer)) {
@@ -135,7 +191,7 @@ export const openDemoFileAction = async (fileBuffer: ArrayBuffer, load: AbortSig
   }
 
   try {
-    return await parseDemoAction(fileBuffer, load)
+    return await parseDemoAction(fileBuffer, load, source)
   } catch (error) {
     if (!load.aborted) console.error(error) // parseDemoAction has set the notice
     return undefined
@@ -143,7 +199,11 @@ export const openDemoFileAction = async (fileBuffer: ArrayBuffer, load: AbortSig
 }
 
 /** Resolves with the loaded demo, or with undefined when a newer load replaced this one: do not seek then. */
-export const parseDemoAction = async (fileBuffer: ArrayBuffer, load: AbortSignal = beginDemoLoad()) => {
+export const parseDemoAction = async (
+  fileBuffer: ArrayBuffer,
+  load: AbortSignal = beginDemoLoad(),
+  source?: DemoSource
+) => {
   if (load.aborted) return undefined
 
   // D4: the previous demo's extras must not run beside this base parse
@@ -183,6 +243,7 @@ export const parseDemoAction = async (fileBuffer: ArrayBuffer, load: AbortSignal
     // The base worker hands the file buffer back (contract 3.2). Take it in every case so a disabled
     // Highlander setting does not keep a copy of the file alive on the parser.
     const returnedBuffer = parsedDemo.takeFileBuffer()
+    if (source) void saveRecentDemo(parsedDemo, source, returnedBuffer)
     const extrasBuffer = wantExtras ? returnedBuffer : undefined
     if (!wantExtras) useInstance.getState().setExtrasStatus('disabled')
     else if (!extrasBuffer) useInstance.getState().setExtrasStatus('error', 100, 'file buffer not returned by the parser')
@@ -250,6 +311,8 @@ export const loadSceneFromDemoAction = async (parsedDemo: AsyncParser, load?: Ab
           sceneBoundaries.boundaryMin
         )
       : medianAlivePlayerPosition(parsedDemo, 0.1) // unsupported map: centre on the players
+
+    leaveRecentDemo()
 
     // Remember to update the non-redux instances!
     useInstance.getState().setParsedDemo(parsedDemo)
@@ -342,6 +405,7 @@ export const loadEmptySceneMapAction = async (
     }
 
     if (!keepDemoLoad) cancelDemoLoad()
+    leaveRecentDemo()
 
     // Remember to update the non-redux instances!
     useInstance.getState().setParsedDemo(undefined)

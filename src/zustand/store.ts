@@ -267,6 +267,7 @@ export type StoreState = {
       showSkybox: boolean
       viewDistance: number
       killfeedSeekBuffer: number
+      recentDemos: boolean
     }
     highlander: HighlanderSettings
     assets: AssetSettings
@@ -365,6 +366,7 @@ export const initialState: StoreState = {
       showSkybox: true,
       viewDistance: 15000,
       killfeedSeekBuffer: 2,
+      recentDemos: true,
     },
     highlander: cloneDeep(DEFAULT_HIGHLANDER_SETTINGS),
     assets: cloneDeep(DEFAULT_ASSET_SETTINGS),

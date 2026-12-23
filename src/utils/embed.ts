@@ -9,7 +9,9 @@ import { clearNotice, reportError, showStatus } from '@utils/notice'
 // Lets a demo be opened by link instead of only by drag-and-drop:
 //
 //   /?demo=693769                       a demos.tf id, resolved via their public API
-//   /?demoUrl=https://…/foo.dem         a direct .dem URL
+//   /?demoUrl=https://…/foo.dem         a direct .dem URL, on any host that allows CORS
+//   …&map=koth_product_final            optional, with ?demoUrl=: the demo's map, so the scene
+//                                        loads it while the demo downloads
 //   …&tick=1000                         optional tick to seek to once loaded
 //
 // This makes dribble.tf linkable from anywhere a demo is referenced — match pages,
@@ -24,18 +26,13 @@ const DEMOS_TF_API = 'https://api.demos.tf/demos'
 // Only for the lookup, which the page waits for before it boots. A download may take as long as it needs.
 const LOOKUP_TIMEOUT_MS = 15000
 
-// ?demoUrl= is attacker-controllable, so the hosts it may point at are restricted. Nothing
-// here can reach a private network (it's a browser fetch, not server-side), but an
-// unrestricted version would turn any dribble.tf link into "fetch this arbitrary URL with
-// dribble.tf as the referrer". Extend this if you self-host demos elsewhere.
-const ALLOWED_DEMO_HOSTS = [/(^|\.)demos\.tf$/i]
-
-const isAllowedDemoUrl = (url: string): boolean => {
+// ?demoUrl= takes any http(s) link, there is no list of allowed hosts. The visitor's browser fetches it like any
+// other page would: without credentials and under CORS, so a host has to opt in before its files can be read. The
+// file is checked to be a SourceTV demo before it is parsed.
+const isFetchableUrl = (url: string): boolean => {
   try {
-    const parsed = new URL(url, window.location.origin)
-    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return false
-    if (parsed.origin === window.location.origin) return true
-    return ALLOWED_DEMO_HOSTS.some(pattern => pattern.test(parsed.hostname))
+    const { protocol, username, password } = new URL(url, window.location.origin)
+    return (protocol === 'https:' || protocol === 'http:') && !username && !password
   } catch {
     return false
   }
@@ -132,12 +129,13 @@ export const resolveUrlDemoAction = async (): Promise<UrlDemoRequest | null> => 
       return null
     }
   } else {
+    // A plain file has no record that names its map, so the linking page can (?map=)
     const url = explicitUrl as string
-    request = { url, name: getFileName(url), tick }
+    request = { url, name: getFileName(url), map: params.get('map')?.trim() || undefined, tick }
   }
 
-  if (!isAllowedDemoUrl(request.url)) {
-    reportUrlDemoError('That demo host is not allowed.', request.demoId)
+  if (!isFetchableUrl(request.url)) {
+    reportUrlDemoError('That is not a web link to a demo.', request.demoId)
     return null
   }
 

@@ -116,6 +116,7 @@ export const CanvasKeyHandler = () => {
 
           case 't':
             if (isMobile || event.repeat) break // Phones never show the chat
+            if (getState().ui.hudHidden) break
             toggleSetting('ui.showChat', 'Chat')
             break
 
@@ -165,6 +166,7 @@ export const CanvasKeyHandler = () => {
 
           case 'p':
             if (!highlanderOn() || event.repeat) break
+            if (getState().ui.hudHidden) break
             toggleSetting('highlander.view.playerColumns', 'Player columns')
             break
 

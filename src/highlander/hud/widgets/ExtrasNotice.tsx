@@ -68,7 +68,7 @@ export const ExtrasNotice = React.memo(() => {
   const text = loading ? `Highlander data ${progress} %` : message
 
   return (
-    <div className="ui-layer pointer-events-none items-end justify-start">
+    <div className="ui-layer hud-keep pointer-events-none items-end justify-start">
       {text && (
         <div
           className="pointer-events-none mb-[232px] ml-4 max-w-[28rem] select-none rounded bg-pp-panel/80 px-2 py-1 text-xs"

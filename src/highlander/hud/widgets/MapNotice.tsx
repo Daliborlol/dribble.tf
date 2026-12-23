@@ -63,7 +63,7 @@ export const MapNotice = React.memo(() => {
   if (!message) return null
 
   return (
-    <div className={cn('ui-layer pointer-events-none items-start', isMobile ? 'justify-center' : 'justify-start')}>
+    <div className={cn('ui-layer hud-keep pointer-events-none items-start', isMobile ? 'justify-center' : 'justify-start')}>
       <div
         className={cn(
           'flex select-none items-start gap-2 rounded bg-pp-panel/80 px-2 py-1',

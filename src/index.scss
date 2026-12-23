@@ -139,6 +139,14 @@ input[type='number'] {
   -moz-appearance: textfield;
 }
 
+// Key U (HudHidden): every layer but the notices, the crosshair, the drawing and the scoreboard, which carry hud-keep.
+// The brush toolbar sets its own visibility.
+[data-hud-hidden] .ui-layer:not(.hud-keep),
+[data-hud-hidden] .hud-part,
+[data-hud-hidden] [data-radix-popper-content-wrapper] {
+  visibility: hidden !important;
+}
+
 // as/tflook view.autoHideControls: ControlsAutoHide sets data-hl-idle on .ui-layers while playing and idle
 .hl-autohide {
   transition: opacity 0.4s ease;

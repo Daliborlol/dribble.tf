@@ -239,7 +239,11 @@ const reducers = (state: StoreState, action: StoreAction) => {
     case 'SET_UI_PANEL_ACTIVE':
       return {
         ...state,
-        ui: { ...state.ui, activePanels: uniq([...state.ui.activePanels, action.payload.name]) },
+        ui: {
+          ...state.ui,
+          activePanels: uniq([...state.ui.activePanels, action.payload.name]),
+          hudHidden: false, // it would open unseen
+        },
       }
 
     case 'SET_UI_PANEL_INACTIVE':
@@ -256,6 +260,9 @@ const reducers = (state: StoreState, action: StoreAction) => {
           activePanels: state.ui.activePanels.slice(0, state.ui.activePanels.length - 1),
         },
       }
+
+    case 'SET_HUD_HIDDEN':
+      return { ...state, ui: { ...state.ui, hudHidden: action.payload } }
 
     case 'SET_DRAWING_ACTIVE':
       return {

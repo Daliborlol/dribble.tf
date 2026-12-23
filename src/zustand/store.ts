@@ -273,6 +273,7 @@ export type StoreState = {
   bookmarks: number[]
   ui: {
     activePanels: UIPanelType[]
+    hudHidden: boolean // key U; not a setting, so a reload always brings the HUD back
   }
   eventHistory: {
     type: string
@@ -370,6 +371,7 @@ export const initialState: StoreState = {
 
   ui: {
     activePanels: [UIPanelType.ABOUT],
+    hudHidden: false,
   },
 
   eventHistory: [],

@@ -43,7 +43,7 @@ export const HighlanderHud = React.memo(() => {
               </div>
             </div>
           )}
-          <div className="ui-layer pointer-events-none items-center justify-center"><Scoreboard /></div>
+          <div className="ui-layer hud-keep pointer-events-none items-center justify-center"><Scoreboard /></div>
         </>
       )}
     </>

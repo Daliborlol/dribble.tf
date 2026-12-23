@@ -904,7 +904,7 @@ class DemoViewer extends Component<DemoViewerProps> {
 
         {settings.ui.showStats && <MemoFpsCounter />}
 
-        <div className="ui-layer pointer-events-none items-center justify-center">
+        <div className="ui-layer hud-keep pointer-events-none items-center justify-center">
           <Crosshair />
         </div>
 

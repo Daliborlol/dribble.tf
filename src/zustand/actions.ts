@@ -1029,6 +1029,16 @@ export const popUIPanelAction = async () => {
   }
 }
 
+export const setHudHiddenAction = async (hidden: boolean) => {
+  try {
+    // Tab still opens the scoreboard over a hidden HUD, so one that a click left open has to close
+    if (hidden) useInstance.getState().setScoreboardOpen(false)
+    dispatch({ type: 'SET_HUD_HIDDEN', payload: hidden })
+  } catch (error) {
+    console.error(error)
+  }
+}
+
 //
 // ─── DRAWING ────────────────────────────────────────────────────────────────────
 //

@@ -80,7 +80,7 @@ export const DemoDrawing = () => {
       >
         <motion.div
           className={cn(
-            'flex w-[min(420px,calc(100vw-2rem))] flex-col gap-4 rounded-2xl bg-[rgba(50,50,50,0.95)] px-6 pb-4 pt-5 text-white',
+            'hud-part flex w-[min(420px,calc(100vw-2rem))] flex-col gap-4 rounded-2xl bg-[rgba(50,50,50,0.95)] px-6 pb-4 pt-5 text-white',
             // closed it still reaches over the round buttons, invisible
             enabled ? 'pointer-events-auto' : 'pointer-events-none'
           )}

@@ -29,7 +29,7 @@ export function FpsCounter() {
     <div
       ref={textRef}
       // on phones the player strip and the playback panel fill the bottom edge
-      className="fixed bottom-0 right-0 max-md:bottom-auto max-md:top-0 bg-black/50 px-2 py-1 font-mono text-xs text-white"
+      className="hud-part fixed bottom-0 right-0 max-md:bottom-auto max-md:top-0 bg-black/50 px-2 py-1 font-mono text-xs text-white"
     >
       0 FPS
     </div>

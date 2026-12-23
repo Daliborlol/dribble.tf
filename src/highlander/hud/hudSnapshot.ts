@@ -16,12 +16,11 @@ import { getState, useInstance, type StoreState } from '@zus/store'
 import { renderTickOf, useStoreValue } from '@utils/tickData'
 import { buildingsOf } from '@highlander/buildings/model'
 import { HUD_TICK_STEP } from '@highlander/constants'
-import { HL, PROJ, ROUND_STATE } from '@highlander/extras/enums'
+import { COND, condSet, HL, PROJ, ROUND_STATE } from '@highlander/extras/enums'
 import {
   cloakMeterAt,
   disguiseAt,
   flagsAt,
-  flagSince,
   hasLocalTables,
   itemChargeAt,
   loadoutAt,
@@ -33,7 +32,7 @@ import {
   type MedigunType,
 } from '@highlander/extras/getters'
 import { useExtras } from '@highlander/extras/hooks'
-import { trackIndexAt } from '@highlander/extras/track'
+import { sinceTick, trackIndexAt } from '@highlander/extras/track'
 import type { HighlanderExtras } from '@highlander/extras/types'
 import { itemInfo, itemName } from '@highlander/items'
 import { useMapMeta, type MapMeta } from '@highlander/map/mapMeta'
@@ -340,7 +339,28 @@ export function hudRowTitleNow(row: HudRow): string {
 
 // ─── medic panel ───────────────────────────────────────────────────────────────
 
-function medicRowOf(x: HighlanderExtras | undefined, row: HudRow, baseCharge: number | null, tick: number): MedicRow {
+const RESIST_UBERS = [COND.MEDIGUN_UBER_BULLET_RESIST, COND.MEDIGUN_UBER_BLAST_RESIST, COND.MEDIGUN_UBER_FIRE_RESIST]
+
+/**
+ * Tick of the newest Vaccinator pop that still protects the medic. Pops overlap: another resist has its own cond, and
+ * the same resist again (for a new patient) renews his 3 s without a change in the conds, so the pops count as well.
+ */
+function vaccPopTick(demo: AsyncParser, x: HighlanderExtras, p: number, tick: number): number {
+  const c = x.players.cond
+  let start = -1
+  for (const cond of RESIST_UBERS) {
+    start = Math.max(start, sinceTick(c, p, tick, i => condSet(c.w0[i], c.w1[i], c.w2[i], c.w3[i], c.w4[i], cond), 1024) ?? -1)
+  }
+  const index = scoreIndex(demo, x)
+  if (index.sources.ubers !== 'cond') {
+    const pops = index.ubers[p] ?? []
+    const n = countAtOrBefore(pops, tick)
+    if (n > 0) start = Math.max(start, pops[n - 1])
+  }
+  return start < 0 ? tick : start
+}
+
+function medicRowOf(demo: AsyncParser, x: HighlanderExtras | undefined, row: HudRow, baseCharge: number | null, tick: number): MedicRow {
   const out: MedicRow = {
     entityId: row.entityId,
     name: row.name,
@@ -376,9 +396,8 @@ function medicRowOf(x: HighlanderExtras | undefined, row: HudRow, baseCharge: nu
     out.vacc = { charges: Math.floor(m.charge * 4 + 1e-6), resist: m.resist }
     const f = x!.meta.available.cond ? flagsAt(x!, row.p, tick) : 0
     if (f & HL.VACC_UBER) {
-      const onset = flagSince(x!, row.p, tick, HL.VACC_UBER) ?? tick
       out.state = 'ACTIVE'
-      out.secondsLeft = Math.max(0, VACC_RESIST_SECONDS - (tick - onset) * x!.meta.intervalPerTick)
+      out.secondsLeft = Math.max(0, VACC_RESIST_SECONDS - (tick - vaccPopTick(demo, x!, row.p, tick)) * x!.meta.intervalPerTick)
     } else out.state = out.vacc.charges > 0 ? 'READY' : 'BUILDING'
   } else if (m && m.releasing) {
     out.state = 'ACTIVE'
@@ -467,7 +486,7 @@ export function computeHudSnapshot(
       .filter(r => r.classId === 5)
       .sort((a, b) => Number(b.alive) - Number(a.alive))
       .slice(0, 2)
-      .map(r => medicRowOf(x, r, baseCharges.get(r.entityId) ?? null, tick))
+      .map(r => medicRowOf(demo, x, r, baseCharges.get(r.entityId) ?? null, tick))
   const medics = { blue: medicsOf(blue), red: medicsOf(red) }
   const keepMedics = (rows: MedicRow[], old: MedicRow[] | undefined): MedicRow[] =>
     old && old.length === rows.length && rows.every((r, i) => medicSig(r) === medicSig(old[i])) ? old : rows

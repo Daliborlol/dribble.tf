@@ -188,6 +188,7 @@ export const Skybox3D = ({ root, folder, props, mode }: Skybox3DProps) => {
             url={props.url}
             itemKey={props.key}
             mode={mode}
+            packTextures
             onPrepared={prepareSkyProps}
           />
         </group>

@@ -86,6 +86,8 @@ interface LoadedMap {
   folder: string
   conversion: MapConversion | null
   lightmap: THREE.Texture | null
+  /** assets.mapTextures when this load picked its files; the pack props follow it, not the live setting. */
+  mapTextures?: boolean
   /** A textured world from the asset pack (asset contract 12.5): its materials, made before it was shown. */
   pack?: { materials: BspMaterials; textureKeys: string[]; released: boolean }
 }
@@ -209,6 +211,7 @@ export const World = (props: WorldProps) => {
       // Textured world from the asset pack (contract 12.5); any failure falls back to the public files. A folder
       // whose public files are an older textured GLB (koth_product_final) loads a pack world as well when its
       // entry lists one: the pack world is a bsp-to-glb world from the same BSP (as/product).
+      const mapTextures = getAssetSetting('mapTextures')
       const packFiles = packWorldFiles(folder, conversion, mode)
       if (packFiles) {
         const packed = await loadPackWorld(packFiles, folder, conversion, {
@@ -246,7 +249,7 @@ export const World = (props: WorldProps) => {
         lightmap?.dispose()
         return
       }
-      setLoadedMap({ root: gltf.scene, pipeline, folder, conversion, lightmap })
+      setLoadedMap({ root: gltf.scene, pipeline, folder, conversion, lightmap, mapTextures })
     }
 
     load().catch(error => {
@@ -539,10 +542,12 @@ export const World = (props: WorldProps) => {
     loadedMap?.conversion ?? null
   )
 
-  // Textured PAK props of the pack (M3-props2) replace props.glb while assets.mapTextures is on. A pack world
+  // Textured PAK props of the pack (M3-props2) replace props.glb when assets.mapTextures was on at load. A pack world
   // over an older textured folder (no public props.glb) draws them too.
   const pakProps = usePackPakProps(
-    loadedMap?.pipeline === 'bsp-to-glb' && (propsUrl || loadedMap.pack) ? loadedMap.folder : undefined,
+    loadedMap?.pipeline === 'bsp-to-glb' && loadedMap.mapTextures && (propsUrl || loadedMap.pack)
+      ? loadedMap.folder
+      : undefined,
     loadedMap?.conversion ?? null
   )
   // A props-pak.glb that failed or was skipped falls back to public props.glb (per-item fallback, asset contract 3.6).
@@ -578,17 +583,19 @@ export const World = (props: WorldProps) => {
           url={pakPropsDrawn.url}
           itemKey={pakPropsDrawn.key}
           mode={mode ?? 'textured'}
+          packTextures
         />
       ) : propsUrl ? (
         <StaticProps url={propsUrl} mode={mode ?? 'textured'} />
       ) : null}
       {stockProps ? (
         <StaticProps
-          key={stockProps.key}
+          key={`${stockProps.key}:${!!loadedMap?.mapTextures}`}
           source="stock"
           url={stockProps.url}
           itemKey={stockProps.key}
           mode={mode ?? 'textured'}
+          packTextures={loadedMap?.mapTextures}
         />
       ) : null}
     </group>
@@ -928,6 +935,7 @@ async function loadPackWorld(
     folder,
     conversion,
     lightmap,
+    mapTextures: true,
     pack: { materials, textureKeys, released: false },
   }
 }

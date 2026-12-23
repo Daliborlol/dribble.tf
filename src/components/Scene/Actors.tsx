@@ -32,7 +32,7 @@ import { frameTime, type FrameTime } from '@highlander/combat/time'
 import { useFxSettings } from '@highlander/players/fxSettings'
 import { filterPlateTags } from '@highlander/view/plateTags'
 import { eyeHeightBetween, getEyeHeight } from '@highlander/scene/eyeHeight'
-import { TELEPORT_PER_TICK } from '@highlander/constants'
+import { jumpStart } from '@highlander/scene/playerJumps'
 import { getHlSetting, useExtras, useHlSetting } from '@highlander/extras/hooks'
 import type { HighlanderExtras } from '@highlander/extras/types'
 import { getPovSubject, povSubjectCached } from '@highlander/pov/subject'
@@ -561,13 +561,17 @@ export const Actor = React.memo(({ demo, entityId }: { demo: AsyncParser; entity
     }
 
     // The two ticks to draw him between: this one and the next, or the ends of a hold (a late command of his) while
-    // interpolating. Paused, or with interpolation off, tickF is the tick itself.
+    // interpolating. Paused, or with interpolation off, tickF is the tick itself. Across a respawn or teleport he stays
+    // where he was until the tick that has him at the new place.
     const { playback, settings } = getState()
+    const p = demo.playerIndexOfEntity(entityId)
+    const jumpFrom = jumpStart(demo, p, tick)
     let from = tick
     let to = tick + 1
-    if (playback.playing && settings.scene.interpolateFrames !== false) {
+    if (jumpFrom >= 0) from = jumpFrom
+    else if (playback.playing && settings.scene.interpolateFrames !== false) {
       if (span.current.demo !== demo || span.current.tick !== tick) {
-        span.current = { demo, tick, ticks: motionSpan(demo, demo.playerIndexOfEntity(entityId), tick) }
+        span.current = { demo, tick, ticks: motionSpan(demo, p, tick) }
       }
       ;[from, to] = span.current.ticks
     }
@@ -575,7 +579,6 @@ export const Actor = React.memo(({ demo, entityId }: { demo: AsyncParser; entity
       if (t === tick) return row
       if (t === tick + 1) return next ?? row
       const { positionCache, viewAnglesCache } = demo.playerCache
-      const p = demo.playerIndexOfEntity(entityId)
       return { position: positionCache.getPosition(p, t), viewAngles: viewAnglesCache.getAngles(p, t) }
     }
     const a = stateAt(from)
@@ -583,8 +586,7 @@ export const Actor = React.memo(({ demo, entityId }: { demo: AsyncParser; entity
 
     _position.set(a.position.x, a.position.y, a.position.z)
     _positionNext.set(b.position.x, b.position.y, b.position.z)
-    // Across a teleport or respawn he stays where he was until the tick that has him at the new place
-    const lerpProgress = _position.distanceTo(_positionNext) > TELEPORT_PER_TICK * (to - from) ? 0 : (tickF - from) / (to - from)
+    const lerpProgress = jumpFrom >= 0 ? 0 : (tickF - from) / (to - from)
 
     actorRef.current.position.copy(_position).lerp(_positionNext, lerpProgress)
     beamOrigin.copy(actorRef.current.position)

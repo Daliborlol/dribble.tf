@@ -4,7 +4,7 @@
 // shows even motion; drawn by server tick the model and the POV view judder. The spans below bridge such holds.
 
 import type { AsyncParser } from '@components/Analyse/Data/AsyncParser'
-import { TELEPORT_PER_TICK } from '@highlander/constants'
+import { jumpStart } from '@highlander/scene/playerJumps'
 
 /** From this many held ticks on he stands still. */
 const MAX_HOLD = 4
@@ -57,7 +57,7 @@ export function motionSpan(demo: AsyncParser, p: number, tick: number): [from: n
     from = previous.at < 0 ? previous.last : previous.at
   }
   if (to - from === 1) return [from, to]
-  // A teleport is not bridged
-  for (let t = from + 1; t <= to; t++) if (stepOf(demo, p, t) > TELEPORT_PER_TICK) return [tick, tick + 1]
+  // A respawn or teleport is not bridged
+  for (let t = from; t < to; t++) if (jumpStart(demo, p, t) >= 0) return [tick, tick + 1]
   return [from, to]
 }

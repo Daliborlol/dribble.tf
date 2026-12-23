@@ -4,12 +4,12 @@
 
 import * as THREE from 'three'
 
-import { TELEPORT_PER_TICK } from '@highlander/constants'
 import { BUILDING_TYPE, ENEMY } from '@highlander/extras/enums'
 import { getHlSetting } from '@highlander/extras/hooks'
 import { trackIndexAt, xformAt } from '@highlander/extras/track'
 import type { HighlanderExtras } from '@highlander/extras/types'
 import { povSubjectAt } from '@highlander/pov/subject'
+import { jumpStart } from '@highlander/scene/playerJumps'
 import { getState, useInstance } from '@zus/store'
 
 import { buildingTop } from './render'
@@ -101,9 +101,11 @@ export function basePositionAt(p: number, tickF: number): { x: number; y: number
   const tick = Math.floor(tickF)
   const a = basePosition(p, tick)
   const f = tickF - tick
-  if (!a || f <= 0) return a
-  const b = basePosition(p, tick + 1)
-  if (!b || Math.hypot(b.x - a.x, b.y - a.y, b.z - a.z) > TELEPORT_PER_TICK) return a
+  if (!a) return a
+  const jumpFrom = jumpStart(useInstance.getState().parsedDemo!, p, tick)
+  if (jumpFrom >= 0) return basePosition(p, jumpFrom)
+  const b = f > 0 ? basePosition(p, tick + 1) : null
+  if (!b) return a
   return { x: a.x + (b.x - a.x) * f, y: a.y + (b.y - a.y) * f, z: a.z + (b.z - a.z) * f }
 }
 

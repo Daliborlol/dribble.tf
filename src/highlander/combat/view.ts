@@ -9,9 +9,9 @@ import * as THREE from 'three'
 
 import type { AsyncParser } from '@components/Analyse/Data/AsyncParser'
 import { getState, useInstance } from '@zus/store'
-import { TELEPORT_PER_TICK } from '@highlander/constants'
 import { getActor } from '@highlander/scene/actorRegistry'
 import { eyeHeightBetween } from '@highlander/scene/eyeHeight'
+import { jumpStart } from '@highlander/scene/playerJumps'
 
 const DEG = Math.PI / 180
 
@@ -87,21 +87,23 @@ export function playerViewAt(demo: AsyncParser, p: number, tickF: number, out: P
   out.drawn = !!pc.connectedCache.get(p, t0) && (meta.teamId === 2 || meta.teamId === 3)
   out.fromActor = false
 
-  const a = pc.positionCache.getPosition(p, t0)
+  const jumpFrom = jumpStart(demo, p, t0)
+  const from = jumpFrom >= 0 ? jumpFrom : t0
+  const a = pc.positionCache.getPosition(p, from)
   const b = pc.positionCache.getPosition(p, t1)
   _a.set(a.x, a.y, a.z)
   _b.set(b.x, b.y, b.z)
-  const f = _a.distanceTo(_b) > TELEPORT_PER_TICK ? 0 : Math.min(Math.max(tickF - t0, 0), 1)
+  const f = jumpFrom >= 0 ? 0 : Math.min(Math.max(tickF - t0, 0), 1)
   out.pos.copy(_a).lerp(_b, f)
 
-  let ang0 = pc.viewAnglesCache.getAngles(p, t0)
+  let ang0 = pc.viewAnglesCache.getAngles(p, from)
   let ang1 = pc.viewAnglesCache.getAngles(p, t1)
   const zero = (v: { x: number; y: number; z: number }) => v.x === 0 && v.y === 0 && v.z === 0
   if (zero(ang0)) ang0 = ang1
   if (zero(ang1)) ang1 = ang0
   setViewVectors(out, lerpAngle(ang0.x, ang1.x, f), lerpAngle(ang0.y, ang1.y, f))
 
-  out.eye = eyeHeightBetween(out.entityId, out.classId, t0, t0 + 1, f)
+  out.eye = eyeHeightBetween(out.entityId, out.classId, from, t0 + 1, f)
   return true
 }
 

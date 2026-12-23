@@ -438,14 +438,17 @@ const TimelineSlider = React.memo(({ maxTicks, isMobile, onSeek }: { maxTicks: n
     observer.observe(element)
     return () => observer.disconnect()
   }, [])
+  // While playing the held value is half a tick off: Radix drops a click that lands on the value it was given, and the
+  // held value stays the same for seconds in slow motion. Clicks are whole ticks, so they always differ from it.
   const held = useRef(1)
   const value = useStore(state => {
     const { tick, playing } = state.playback
-    if (playing && width.current > 0 && maxTicks > 1) {
+    if (!playing) return (held.current = tick)
+    if (width.current > 0 && maxTicks > 1 && !Number.isInteger(held.current)) {
       const pixel = (t: number) => Math.round(((t - 1) / (maxTicks - 1)) * width.current)
       if (pixel(tick) === pixel(held.current)) return held.current
     }
-    return (held.current = tick)
+    return (held.current = tick + 0.5)
   })
   return (
     <Slider.Root

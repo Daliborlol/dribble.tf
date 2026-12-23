@@ -854,9 +854,8 @@ export const toggleUIDrawingAction = async (active?: boolean) => {
     const isActive = active !== undefined ? active : !getState().drawing.enabled
 
     if (isActive) {
-      if (document.pointerLockElement && getState().drawing.tool === DrawingTool.STICKERS) {
-        document.exitPointerLock()
-      }
+      // The brush needs the cursor the spectator camera holds
+      if (document.pointerLockElement) document.exitPointerLock()
 
       dispatch({ type: 'SET_DRAWING_ACTIVE' })
     } else {

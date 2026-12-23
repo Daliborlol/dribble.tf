@@ -1,9 +1,17 @@
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useRef } from 'react'
 import { useDropzone } from 'react-dropzone'
 
 import { useEventListener } from '@utils/hooks'
 import { onUploadDemoAction } from '@zus/actions'
+import { reportError } from '@utils/notice'
 import { cn } from '@utils/styling'
+
+// Only files from outside the page. Dragged text and links carry no 'Files', a dragged image of the page does, next to
+// its HTML.
+const isFileDrag = (e: DragEvent) => {
+  const types = Array.from(e.dataTransfer?.types ?? [])
+  return types.includes('Files') && !types.includes('text/html')
+}
 
 export const DemoDropzone = () => {
   const [dropzoneActive, setDropzoneActive] = useState(false)
@@ -13,6 +21,11 @@ export const DemoDropzone = () => {
     noKeyboard: true,
     maxFiles: 1,
     multiple: false,
+    onDropRejected: rejections => {
+      const demos = rejections.map(({ file }) => file).filter(({ name }) => /\.dem$/i.test(name))
+      if (demos.length === 1) onUploadDemoAction(demos)
+      else reportError("Couldn't load this demo", 'Drop one .dem file at a time.')
+    },
   })
 
   //
@@ -34,21 +47,23 @@ export const DemoDropzone = () => {
   // These additional drag handlers are necessary to allow for fullscreen
   // dropzone handling, because disabling point-events also disables drop listeners
 
-  let lastTarget: any = null
+  const lastTarget = useRef<EventTarget | null>(null)
 
   const handleDragEnter = (e: DragEvent) => {
-    lastTarget = e.target
+    if (!isFileDrag(e)) return
+    lastTarget.current = e.target
     setDropzoneActive(true)
   }
 
   const handleDragLeave = (e: DragEvent) => {
-    if (lastTarget === e.target) {
+    if (lastTarget.current === e.target) {
       setDropzoneActive(false)
     }
   }
 
   useEventListener('dragenter', handleDragEnter, window)
   useEventListener('dragleave', handleDragLeave, window)
+  useEventListener('drop', () => setDropzoneActive(false), window)
 
   //
   // ─── RENDER ─────────────────────────────────────────────────────────────────────

@@ -73,7 +73,7 @@ export const SHORTCUTS: Record<ShortcutGroup, { title: string; items: Shortcut[]
   view: {
     title: 'View',
     items: [
-      { keys: ['U'], label: 'Hide the whole HUD', basic: true },
+      { keys: ['U'], label: 'Hide the HUD and all labels', basic: true },
       { keys: ['H'], label: 'View style: TF2 look / Analysis', highlander: true },
       { keys: ['Tab'], label: 'Scoreboard, while held', highlander: true },
       { keys: ['P'], label: 'Player columns', highlander: true },

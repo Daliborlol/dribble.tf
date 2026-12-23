@@ -9,6 +9,7 @@ import * as THREE from 'three'
 import { useFrame } from '@react-three/fiber'
 import { Billboard } from '@react-three/drei'
 
+import { getState } from '@zus/store'
 import { BUILDING_TYPE } from '@highlander/extras/enums'
 import { frameTime, type FrameTime } from '@highlander/combat/time'
 import { useExtras, useHlSetting } from '@highlander/extras/hooks'
@@ -513,14 +514,16 @@ export const BuildingObject = React.memo(({ instance }: BuildingObjectProps) => 
       upgrade.current.visible = d.upgradeRing >= 0
       if (d.upgradeRing >= 0) upgrade.current.position.set(0, 0, (labelZ - LABEL_GAP) * d.upgradeRing)
     }
-    if (range.current) range.current.visible = d.rangeRing
+    const { hudHidden } = getState().ui
+    if (range.current) range.current.visible = d.rangeRing && !hudHidden
     if (labelCanvas && label.current.group) {
       const builder = x.buildings.builder[instance]
       // as/tflook view.buildingLabels 'focus': the followed engineer's buildings and the one under the pointer
       const allowed =
-        labelsView !== 'focus' ||
-        isFollowedPlayer(x, builder, tick) ||
-        pointerOverBox(camera, size.width, size.height, g.position, LABEL_HOVER_HALF_WIDTH, labelZ + LABEL_HOVER_LIFT)
+        !hudHidden &&
+        (labelsView !== 'focus' ||
+          isFollowedPlayer(x, builder, tick) ||
+          pointerOverBox(camera, size.width, size.height, g.position, LABEL_HOVER_HALF_WIDTH, labelZ + LABEL_HOVER_LIFT))
       updateLabel(label.current, labelCanvas, d, builder, frames, camera, size.height, labelZ, povLabelContext(x, tick), allowed)
     }
   })

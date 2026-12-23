@@ -9,8 +9,10 @@ const HINT_MS = 5000
 
 /**
  * Hides the HUD (key U): index.scss hides every .ui-layer that is not marked hud-keep, and .hud-part inside those that
- * are. Hidden, not unmounted, so nothing loses its state. The hint says how to bring it back; it returns with the
- * drawing tool, whose toolbar is hidden too, and with a tap on the scene.
+ * are and on the nameplates. Hidden, not unmounted, so nothing loses its state. What the canvas draws and TF2's world
+ * does not have (building labels, damage numbers, objective lines, rings, death markers) reads ui.hudHidden itself.
+ * The hint says how to bring the HUD back; it returns with the drawing tool, whose toolbar is hidden too, and with a
+ * tap on the scene.
  */
 export const HudHidden = () => {
   const hidden = useStore(state => state.ui.hudHidden)

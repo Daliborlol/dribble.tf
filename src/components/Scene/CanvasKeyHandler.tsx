@@ -35,6 +35,17 @@ const DISGUISE_VIEW_LABELS: Record<DisguiseView, string> = {
 
 const highlanderOn = () => getState().settings.highlander?.enabled === true
 
+/**
+ * With the HUD hidden (U) these keys would save a changed setting that nothing on screen shows: the HUD's own, and the
+ * POV's from another camera.
+ */
+const actsUnseen = (key: string) => {
+  const { ui, scene } = getState()
+  if (!ui.hudHidden) return false
+  if (scene.controls.mode !== 'pov' && ['v', '4'].includes(key)) return true
+  return ['h', 'i', 'n', 'p', 't'].includes(key)
+}
+
 /** Toggle a boolean setting and show the new state in the playback panel. */
 const toggleSetting = (path: string, label: string) => {
   const enabled = !get(getState().settings, path)
@@ -67,7 +78,10 @@ export const CanvasKeyHandler = () => {
         // GlobalKeyHandler opens the keys. On a German or French keyboard this is also the key code of [ or the comma.
         if (event.key === '?') return
 
-        switch (keycode(event)) {
+        const key = keycode(event)
+        if (actsUnseen(key)) return
+
+        switch (key) {
           case 'space':
             event.preventDefault() // Space and the arrows would also scroll the page
             if (event.repeat) break
@@ -119,7 +133,6 @@ export const CanvasKeyHandler = () => {
 
           case 't':
             if (isMobile || event.repeat) break // Phones never show the chat
-            if (getState().ui.hudHidden) break
             toggleSetting('ui.showChat', 'Chat')
             break
 
@@ -169,7 +182,6 @@ export const CanvasKeyHandler = () => {
 
           case 'p':
             if (!highlanderOn() || event.repeat) break
-            if (getState().ui.hudHidden) break
             toggleSetting('highlander.view.playerColumns', 'Player columns')
             break
 

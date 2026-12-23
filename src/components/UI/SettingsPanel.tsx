@@ -61,7 +61,7 @@ const HudTab = () => {
   return (
     <>
       <HlViewStyleSettings />
-      <Option label="Hide the whole HUD" keyCode="U">
+      <Option label="Hide the HUD and all labels" keyCode="U">
         <button className="rounded-xl border px-2 text-sm" onClick={() => setHudHiddenAction(true)}>
           Hide
         </button>

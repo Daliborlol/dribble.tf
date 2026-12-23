@@ -23,7 +23,7 @@ import React, { useEffect, useMemo, useRef } from 'react'
 import * as THREE from 'three'
 import { useFrame } from '@react-three/fiber'
 
-import { getState, useInstance } from '@zus/store'
+import { getState, useInstance, useStore } from '@zus/store'
 import { DARK_METAL, METAL, NEUTRAL, TEAM_DARK, TEAM_FX, TEAM_TRAIL } from '@highlander/constants'
 import { frameTime, type FrameTime } from '@highlander/combat/time'
 import { registerHlProbe } from '@highlander/debug'
@@ -108,6 +108,7 @@ export const ObjectivesLayer = React.memo(() => {
   const on = useHlSetting<boolean>('hud.objective')
   const meta = useDemoMapMeta()
   const demo = useInstance(s => s.parsedDemo)
+  const hudHidden = useStore(s => s.ui.hudHidden)
   if (!x || !on || !demo) return null
   const mode = objectiveModeOf(x, meta)
   const origin = demo.world.boundaryMin
@@ -115,7 +116,9 @@ export const ObjectivesLayer = React.memo(() => {
     <group name="hl-objectives">
       {x.meta.available.carts && (mode === 'payload' || mode === 'tow') && <CartObject mode={mode} meta={meta} />}
       {meta && (mode === 'payload' || mode === 'tow') && meta.payload.length > 0 && (
-        <PayloadTrack meta={meta} mode={mode} origin={origin} />
+        <group visible={!hudHidden}>
+          <PayloadTrack meta={meta} mode={mode} origin={origin} />
+        </group>
       )}
       {(mode === 'koth' || mode === 'cp') && x.meta.available.objectiveResource && (
         <ControlPoints x={x} meta={meta} origin={origin} />
@@ -204,7 +207,7 @@ const CartObject = ({ mode, meta }: { mode: ObjectiveMode; meta: MapMeta | null 
     const { tickF } = frameTime(_time)
     const pose = cartPoseAt(x, tickF, _pos, _quat)
     g.visible = pose.found
-    if (ring.current) ring.current.visible = pose.found
+    if (ring.current) ring.current.visible = pose.found && !getState().ui.hudHidden
     if (!pose.found) return
     g.position.copy(pose.pos)
     g.quaternion.copy(pose.quat)
@@ -520,12 +523,14 @@ const ControlPointDisc = ({ index, pos }: { index: number; pos: THREE.Vector3 })
     const capping = e >= 0 ? st.capping[e] : 0
     const flags = e >= 0 ? st.flags[e] : 0
     materials.disc.color.set((flags & CPF.LOCKED) !== 0 ? '#3a3a3a' : owner > 1 ? darkColor(owner) : NEUTRAL)
-    if (dashed.current) dashed.current.visible = e >= 0 && pointLockedAt(x, flags, owner, index, tick)
+    // With the HUD hidden the disc stays: it stands in for the point's base, which the map does not have
+    const { hudHidden } = getState().ui
+    if (dashed.current) dashed.current.visible = !hudHidden && e >= 0 && pointLockedAt(x, flags, owner, index, tick)
     const progress = capping > 1 ? capProgressAt(x, index, tickF) : 0
     const segments = Math.round(progress * ARC_SEGMENTS)
     arcGeometry.setDrawRange(0, segments * 6)
     materials.arc.color.set(fxColor(capping))
-    if (arc.current) arc.current.visible = segments > 0
+    if (arc.current) arc.current.visible = !hudHidden && segments > 0
   })
 
   return (

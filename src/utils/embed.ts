@@ -2,7 +2,7 @@ import axios from 'axios'
 
 import { beginDemoLoad, downloadFileAction, openDemoFileAction } from '@zus/actions'
 import { clearNotice, reportError, showStatus } from '@utils/notice'
-import { readRecentDemo } from '@utils/recentDemos'
+import { getLeftTick, readRecentDemo } from '@utils/recentDemos'
 
 //
 // ─── LOADING A DEMO FROM THE URL ────────────────────────────────────────────────
@@ -14,6 +14,9 @@ import { readRecentDemo } from '@utils/recentDemos'
 //   …&map=koth_product_final            optional, with ?demoUrl=: the demo's map, so the scene
 //                                        loads it while the demo downloads
 //   …&tick=1000                         optional tick to seek to once loaded
+//
+// Without a tick a link starts the demo at its beginning. A reload of the page goes on where playback was left, when the
+// demo is one of the recent demos.
 //
 // This makes dribble.tf linkable from anywhere a demo is referenced — match pages,
 // forum posts, Discord — and is what an <iframe> embed needs to say which demo to show.
@@ -46,6 +49,12 @@ const getFileName = (url: string): string => {
   } catch {
     return name
   }
+}
+
+/** The same page again and not a link someone followed: a reload, back, or a tab the phone had closed for its memory. */
+const isPageRestored = (): boolean => {
+  const [navigation] = performance.getEntriesByType('navigation') as PerformanceNavigationTiming[]
+  return navigation?.type === 'reload' || navigation?.type === 'back_forward'
 }
 
 /** Why a request failed, in words someone can act on. */
@@ -184,5 +193,8 @@ export const loadUrlDemoAction = async (
     load,
     request.isSample ? undefined : { name: request.name, demoId: request.demoId, file: kept?.file }
   )
-  return demo ? { tick: request.tick } : null
+  if (!demo) return null
+
+  const tick = request.tick || (isPageRestored() && (await getLeftTick(demo))) || 0
+  return load.aborted ? null : { tick }
 }

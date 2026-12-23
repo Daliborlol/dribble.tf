@@ -200,6 +200,13 @@ export const leaveRecentDemo = () => {
   window.clearInterval(noteTimer)
 }
 
+/** The tick a demo that has just loaded was left at. */
+export const getLeftTick = async (demo: AsyncParser) => {
+  const key = getDemoBookmarksKey(demo)
+  const left = (await listRecentDemos()).find(recent => recent.key === key)?.left
+  return left && left.demoTick - demo.startDemoTick
+}
+
 //
 // ─── READING ────────────────────────────────────────────────────────────────────
 //

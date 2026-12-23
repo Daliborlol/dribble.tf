@@ -169,9 +169,11 @@ async function exportTextures(ctx, { folder, textureList, pakDir, options, writt
     const itemKey = keyFor(options)
     const existing = ctx.manifest.items[key]
     const files = existing ? [existing.file, existing.webp].filter(Boolean) : []
-    // An item an earlier build made from the same VTF under the other caps (world 2048 / props 512) stays, so a
-    // build of some maps never re-exports a texture other maps' entries share (incremental `--maps <one>`).
-    const otherKey = otherOptions && existing?.kind === 'texture' && !written.has(key) ? keyFor(otherOptions) : null
+    // Props keep an item an earlier build made from the same VTF for a world (2048 against their 512), so a build of
+    // some maps never downgrades a texture other maps' entries share (incremental `--maps <one>`). Never the other
+    // way round: a world texture that only props have used so far is exported once more, with the world's caps.
+    const otherFits = otherOptions && otherOptions.textureMax >= options.textureMax && otherOptions.webpMax >= options.webpMax
+    const otherKey = otherFits && existing?.kind === 'texture' && !written.has(key) ? keyFor(otherOptions) : null
     if (otherKey && existing.inputKey === otherKey && files.every(f => ctx.hasPackFile(f))) {
       textures.push(key)
       gpuBytes += textureGpuBytes(existing)

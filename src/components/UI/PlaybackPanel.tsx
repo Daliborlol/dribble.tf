@@ -51,6 +51,8 @@ interface PlaybackActionProps {
   content: React.ReactNode | ((close: () => void) => React.ReactNode)
   icon: React.ReactNode
   onClick?: () => void
+  /** Greyed out: before a demo is loaded there is nothing to play */
+  disabled?: boolean
   /**
    * Radix doesn't display tooltips on mobile, so we need a way to force show it
    * https://github.com/radix-ui/primitives/issues/1573
@@ -107,9 +109,11 @@ const PlaybackAction = (props: PlaybackActionProps) => {
             ref={triggerRef}
             className={cn(
               'cursor-pointer opacity-80',
-              'transform transition-all hover:scale-125 hover:opacity-100 active:scale-110 active:opacity-100'
+              'transform transition-all hover:scale-125 hover:opacity-100 active:scale-110 active:opacity-100',
+              props.disabled && 'pointer-events-none opacity-30'
             )}
-            onClick={props.onClick}
+            aria-disabled={props.disabled || undefined}
+            onClick={props.disabled ? undefined : props.onClick}
           >
             {props.icon}
           </div>
@@ -170,6 +174,7 @@ const TickText = ({ faded }: { faded: boolean }) => {
 
 interface PlaybackButtonsProps {
   isMobile: boolean
+  hasDemo: boolean
   playing: boolean
   speed: number
   maxTicks: number
@@ -180,7 +185,7 @@ interface PlaybackButtonsProps {
 }
 
 const PlaybackButtons = React.memo((props: PlaybackButtonsProps) => {
-  const { isMobile, playing, speed, maxTicks, faded, stickersOpen, stickerDragActive, isBookmarked } = props
+  const { isMobile, hasDemo, playing, speed, maxTicks, faded, stickersOpen, stickerDragActive, isBookmarked } = props
 
   const togglePlayback = () => {
     togglePlaybackAction()
@@ -214,6 +219,7 @@ const PlaybackButtons = React.memo((props: PlaybackButtonsProps) => {
 
       {!isMobile && (
         <PlaybackAction
+          disabled={!hasDemo}
           mobileTooltipBypass
           icon={
             <div className="-mr-1 flex min-w-11 select-none flex-col items-center text-center">
@@ -263,6 +269,7 @@ const PlaybackButtons = React.memo((props: PlaybackButtonsProps) => {
       {/* Jump to start action */}
 
       <PlaybackAction
+        disabled={!hasDemo}
         icon={<AiFillFastForwardIcon width="1.75rem" height="1.75rem" className="rotate-180" />}
         content={<div>Jump to start</div>}
         onClick={goToTick.bind(null, 1)}
@@ -271,6 +278,7 @@ const PlaybackButtons = React.memo((props: PlaybackButtonsProps) => {
       {/* Seek back action */}
 
       <PlaybackAction
+        disabled={!hasDemo}
         icon={<AiFillStepForwardIcon width="1.75rem" height="1.75rem" className="rotate-180" />}
         content={
           <div className="grid grid-cols-[auto,auto] gap-x-4 gap-y-1">
@@ -287,6 +295,7 @@ const PlaybackButtons = React.memo((props: PlaybackButtonsProps) => {
       {/* Toggle play / pause action */}
 
       <PlaybackAction
+        disabled={!hasDemo}
         icon={
           playing ? (
             <IoMdPauseIcon width="1.75rem" height="1.75rem" />
@@ -305,6 +314,7 @@ const PlaybackButtons = React.memo((props: PlaybackButtonsProps) => {
       {/* Seek forward action */}
 
       <PlaybackAction
+        disabled={!hasDemo}
         icon={<AiFillStepForwardIcon width="1.75rem" height="1.75rem" />}
         content={
           <div className="grid grid-cols-[auto,auto] gap-x-4 gap-y-1">
@@ -321,6 +331,7 @@ const PlaybackButtons = React.memo((props: PlaybackButtonsProps) => {
       {/* Jump to end action */}
 
       <PlaybackAction
+        disabled={!hasDemo}
         icon={<AiFillFastForwardIcon width="1.75rem" height="1.75rem" />}
         content={<div>Jump to end</div>}
         onClick={goToTick.bind(null, maxTicks)}
@@ -330,6 +341,7 @@ const PlaybackButtons = React.memo((props: PlaybackButtonsProps) => {
 
       {!isMobile && (
         <PlaybackAction
+          disabled={!hasDemo}
           mobileTooltipBypass
           icon={
             <div className="select-none rounded-3xl bg-white/90 px-2 text-sm text-black">
@@ -378,6 +390,7 @@ const PlaybackButtons = React.memo((props: PlaybackButtonsProps) => {
       {/* Toggle bookmark action */}
 
       <PlaybackAction
+        disabled={!hasDemo}
         icon={
           isBookmarked ? (
             <BsBookmarkFillIcon width="1.25rem" height="1.25rem" className="text-amber-400" />
@@ -542,6 +555,7 @@ export const PlaybackPanel = () => {
   const stickersOpen = useStore(state => state.drawing.stickersPanelOpen)
   const isMobile = useIsMobile()
 
+  const hasDemo = !!parsedDemo
   // Touch has no hover to bring the faded buttons back with, and a tap would press them blind: there they stay
   const touch = window.matchMedia('(hover: none), (pointer: coarse)').matches
   const faded = playing && !forceShowPanel && !stickersOpen && !touch
@@ -601,6 +615,7 @@ export const PlaybackPanel = () => {
 
         <PlaybackButtons
           isMobile={isMobile}
+          hasDemo={hasDemo}
           playing={playing}
           speed={speed}
           maxTicks={maxTicks}
@@ -611,7 +626,7 @@ export const PlaybackPanel = () => {
         />
       </div>
 
-      <div className="-ml-[5%] mt-3 w-[110%]">
+      <div className={cn('-ml-[5%] mt-3 w-[110%]', !hasDemo && 'pointer-events-none opacity-40')}>
         {/* Timeline slider */}
 
         <div className="relative">
@@ -631,21 +646,25 @@ export const PlaybackPanel = () => {
           ))}
         </div>
 
-        <div className="mt-2 flex items-center justify-between">
-          {/* Rounds (Jump to round) */}
+        {hasDemo ? (
+          <div className="mt-2 flex items-center justify-between">
+            {/* Rounds (Jump to round) */}
 
-          <div className="flex items-center text-sm">
-            <div className="text-outline mr-2">Round</div>
+            <div className="flex items-center text-sm">
+              <div className="text-outline mr-2">Round</div>
 
-            <RoundButtons rounds={rounds} isMobile={isMobile} onClickRound={onClickRound} />
+              <RoundButtons rounds={rounds} isMobile={isMobile} onClickRound={onClickRound} />
+            </div>
+
+            {/* Duration (Current Time / Total Time) */}
+
+            <div className="text-outline text-sm">
+              <DurationText maxTicks={maxTicks} />
+            </div>
           </div>
-
-          {/* Duration (Current Time / Total Time) */}
-
-          <div className="text-outline text-sm">
-            <DurationText maxTicks={maxTicks} />
-          </div>
-        </div>
+        ) : (
+          <div className="text-outline mt-2 text-center text-sm">No demo loaded</div>
+        )}
       </div>
     </div>
   )

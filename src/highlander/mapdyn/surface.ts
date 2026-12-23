@@ -10,7 +10,8 @@
 //
 // Only static map geometry counts. Brush-entity nodes (`useInstance().mapNodes`: doors, trains, func_brush
 // toggles, visualizers) move or toggle with the demo, so they are skipped: the result must not depend on the
-// tick at which the analysis ran. Instanced meshes (the PAK props of props.glb) count per instance.
+// tick at which the analysis ran. Those that never change count (`movingMapNodes`). The 3D skybox of a pack world
+// is skipped as well: it follows the camera. Instanced meshes (the PAK props of props.glb) count per instance.
 //
 // SurfaceJob walks the triangles in slices (`step(budget)`), so neither a map load nor a props.glb arrival
 // pays the whole pass in one frame. Every test is a maximum over triangles, so the result does not depend on

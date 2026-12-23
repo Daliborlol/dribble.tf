@@ -12,8 +12,6 @@ import type { HighlanderExtras } from '@highlander/extras/types'
 
 export const NONE_U32 = 0xffffffff
 const EPS_SQ = 1e-4
-/** Look back this many samples for a non-zero delta before falling back to the initial velocity. */
-const DIRECTION_LOOKBACK = 16
 
 /** First tick the instance is no longer drawn: hidden, or the end of the demo when it never hid. */
 export function drawEnd(x: HighlanderExtras, j: number): number {
@@ -72,25 +70,53 @@ export function samplePosition(x: HighlanderExtras, k: number, out: THREE.Vector
   return out.set(p[k * 3], p[k * 3 + 1], p[k * 3 + 2])
 }
 
+/** Per instance, the still run found last: samples from + 1 .. to do not move, sample `from` does (0: none before). */
+const stillRuns = new WeakMap<HighlanderExtras, Map<number, { from: number; to: number }>>()
+
 /**
- * Unit flight direction of instance j at tickF: the delta of the sample segment being flown (or the last two
- * samples), else the last non-zero delta within 16 samples, else the initial velocity, else +X.
+ * The last sample (1 based from the instance's first) that ends a moving segment, up to the segment tickF lies in;
+ * 0 when the instance has not moved yet. A sticky can rest for minutes and be knocked loose later, so the answer
+ * belongs to the tick; the still run it walked over is kept, so a resting projectile costs one step per tick.
+ */
+export function lastMovingSample(x: HighlanderExtras, j: number, tickF: number): number {
+  const pj = x.projectiles
+  const n = pj.posCount[j]
+  if (n < 2) return 0
+  const p = pj.pos
+  const start = pj.posStart[j]
+  // the segment s -> s + 1 (the one tickF interpolates along), then backwards
+  const first = Math.min(Math.max(Math.floor(tickF) - pj.created[j], 0) + 1, n - 1)
+  let runs: Map<number, { from: number; to: number }> | undefined
+  for (let k = first; k >= 1; k--) {
+    const i = (start + k) * 3
+    const dx = p[i] - p[i - 3], dy = p[i + 1] - p[i - 2], dz = p[i + 2] - p[i - 1]
+    const lenSq = dx * dx + dy * dy + dz * dz
+    const moved = lenSq > EPS_SQ && Number.isFinite(lenSq)
+    if (moved && k === first) return k
+    if (!runs && !(runs = stillRuns.get(x))) stillRuns.set(x, (runs = new Map()))
+    const run = runs.get(j)
+    const from = moved ? k : run && k > run.from && k <= run.to ? run.from : k === 1 ? 0 : -1
+    if (from < 0) continue
+    if (run) {
+      run.from = from
+      run.to = first
+    } else runs.set(j, { from, to: first })
+    return from
+  }
+  return 0
+}
+
+/**
+ * Unit flight direction of instance j at tickF: the delta of the sample segment being flown, else of the last one
+ * that moved (a projectile at rest keeps the direction it came in with), else the initial velocity, else +X.
  */
 export function directionAt(x: HighlanderExtras, j: number, tickF: number, out: THREE.Vector3): THREE.Vector3 {
   const pj = x.projectiles
-  const n = pj.posCount[j]
-  const p = pj.pos
-  if (n > 1) {
-    const s = Math.min(Math.max(Math.floor(tickF) - pj.created[j], 0), n - 1)
-    const start = pj.posStart[j]
-    // the segment s -> s + 1 (the one tickF interpolates along), then backwards
-    const first = Math.min(s + 1, n - 1)
-    for (let k = first, steps = 0; k >= 1 && steps <= DIRECTION_LOOKBACK; k--, steps++) {
-      const i = (start + k) * 3
-      const dx = p[i] - p[i - 3], dy = p[i + 1] - p[i - 2], dz = p[i + 2] - p[i - 1]
-      const lenSq = dx * dx + dy * dy + dz * dz
-      if (lenSq > EPS_SQ && Number.isFinite(lenSq)) return out.set(dx, dy, dz).multiplyScalar(1 / Math.sqrt(lenSq))
-    }
+  const k = lastMovingSample(x, j, tickF)
+  if (k > 0) {
+    const p = pj.pos
+    const i = (pj.posStart[j] + k) * 3
+    return out.set(p[i] - p[i - 3], p[i + 1] - p[i - 2], p[i + 2] - p[i - 1]).normalize()
   }
   const vx = pj.vx[j], vy = pj.vy[j], vz = pj.vz[j]
   const vSq = vx * vx + vy * vy + vz * vz

@@ -170,12 +170,13 @@ function updateLabel(
   frames: { sapped: THREE.MeshBasicMaterial; wrangled: THREE.MeshBasicMaterial },
   camera: THREE.Camera,
   viewportHeight: number,
+  labelZ: number,
   pov: PovLabelContext | null,
   allowed = true
 ) {
   const group = refs.group
   if (!group) return
-  group.position.set(0, 0, d.labelZ)
+  group.position.set(0, 0, labelZ)
   let opacity = 1
   let hidden: LabelHidden = null
   if (!allowed) {
@@ -506,9 +507,11 @@ export const BuildingObject = React.memo(({ instance }: BuildingObjectProps) => 
       shield.current.visible = d.shield
       shield.current.position.set(0, 0, d.pivot)
     }
+    // the pack models are taller than the placeholders, whose constants d.labelZ comes from
+    const labelZ = packOn ? Math.max(d.labelZ, pf.top + LABEL_GAP) : d.labelZ
     if (upgrade.current) {
       upgrade.current.visible = d.upgradeRing >= 0
-      if (d.upgradeRing >= 0) upgrade.current.position.set(0, 0, (d.labelZ - LABEL_GAP) * d.upgradeRing)
+      if (d.upgradeRing >= 0) upgrade.current.position.set(0, 0, (labelZ - LABEL_GAP) * d.upgradeRing)
     }
     if (range.current) range.current.visible = d.rangeRing
     if (labelCanvas && label.current.group) {
@@ -517,8 +520,8 @@ export const BuildingObject = React.memo(({ instance }: BuildingObjectProps) => 
       const allowed =
         labelsView !== 'focus' ||
         isFollowedPlayer(x, builder, tick) ||
-        pointerOverBox(camera, size.width, size.height, g.position, LABEL_HOVER_HALF_WIDTH, d.labelZ + LABEL_HOVER_LIFT)
-      updateLabel(label.current, labelCanvas, d, builder, frames, camera, size.height, povLabelContext(x, tick), allowed)
+        pointerOverBox(camera, size.width, size.height, g.position, LABEL_HOVER_HALF_WIDTH, labelZ + LABEL_HOVER_LIFT)
+      updateLabel(label.current, labelCanvas, d, builder, frames, camera, size.height, labelZ, povLabelContext(x, tick), allowed)
     }
   })
 

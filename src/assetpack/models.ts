@@ -33,6 +33,13 @@ export interface PackModelAttachment {
   quat: [number, number, number, number]
 }
 
+/** From `cycle` (0..1) of its sequence on, bodygroup `group` draws its model `model` (buildings; cycle order). */
+export interface PackBodygroupEvent {
+  cycle: number
+  group: string
+  model: number
+}
+
 export interface PackModelItem {
   kind: 'model'
   file: string
@@ -46,7 +53,7 @@ export interface PackModelItem {
   teamSkins?: [number, number]
   variants?: Record<string, { skins?: number[] }>
   attachments: Record<string, PackModelAttachment>
-  sequences: { name: string; frames: number; fps: number; clip: string | null }[]
+  sequences: { name: string; frames: number; fps: number; clip: string | null; bodygroups?: PackBodygroupEvent[] }[]
   poseParams: Record<string, { min: number; max: number }>
   bodygroups?: { name: string; models: number }[]
   bounds: [[number, number, number], [number, number, number]]
@@ -151,6 +158,21 @@ function skinTemplate(model: PackModel): Object3D {
   return template
 }
 
+/**
+ * The bodygroups the buildings layer switches: a mini sentry's light and the parts that appear while a sequence plays
+ * (any building's, because sentry1_heavy builds with the sequence of its include model).
+ */
+function switchedBodygroups(info: PackModelItem): Set<number> {
+  const names = new Set(info.variants?.mini ? ['mini_sentry_light'] : [])
+  if (info.role === 'building') {
+    for (const item of Object.values(getAssetPackState().manifest?.items ?? {}) as unknown as PackModelItem[]) {
+      if (item?.role !== 'building') continue
+      for (const sequence of item.sequences ?? []) for (const event of sequence.bodygroups ?? []) names.add(event.group)
+    }
+  }
+  return new Set((info.bodygroups ?? []).flatMap((group, part) => (names.has(group.name) ? [part] : [])))
+}
+
 function prepareSource(model: PackModel) {
   model.gltf.scene.traverse(node => {
     if (node.userData?.defaultBodygroup === false) node.visible = false
@@ -207,7 +229,7 @@ function keepIdle(key: string, entry: Entry): boolean {
 async function build(key: string, entry: Entry, renderer: WebGLRenderer, scene: Scene, camera: Camera) {
   const info = modelItem(key)
   if (!info) return null
-  const model = await loadPackItem(key, url => loadPackModel(url))
+  const model = await loadPackItem(key, url => loadPackModel(url, switchedBodygroups(info)))
   if (!model) return null
   if (entry.disposed || entry.refs <= 0) {
     model.dispose()

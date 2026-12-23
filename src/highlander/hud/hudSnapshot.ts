@@ -29,7 +29,6 @@ import {
   miscAt,
   respawnSecondsAt,
   rulesAt,
-  scoringAt,
   sniperChargeAt,
   type MedigunType,
 } from '@highlander/extras/getters'
@@ -43,7 +42,7 @@ import { countAtOrBefore } from '@highlander/objectives/deaths'
 import { formatK } from '@highlander/objectives/format'
 import { stopwatchIndex } from '@highlander/objectives/stopwatch'
 import { objectiveModeOf, objectiveViewAt, type ObjectiveView } from '@highlander/objectives/objectiveModel'
-import { kadAt, scoreboardAt, scoreIndex, type ScoreboardView } from '@highlander/objectives/scoreboardModel'
+import { damageAndHealsAt, kadAt, scoreboardAt, scoreIndex, type ScoreboardView } from '@highlander/objectives/scoreboardModel'
 
 // ─── types ─────────────────────────────────────────────────────────────────────
 
@@ -252,17 +251,8 @@ function titleOf(demo: AsyncParser, x: HighlanderExtras | undefined, p: number, 
     if (names.length) lines.push(names.join(', '))
   }
   const kad = kadAt(demo, x, p, tick)
-  let damage: number | null = null
-  if (x) {
-    const scoring = x.meta.available.scoring && hasLocalTables(x, p) ? scoringAt(x, p, tick) : null
-    if (scoring) damage = scoring.damage
-    else if (x.meta.available.resource) {
-      const t = x.players.resource
-      const i = trackIndexAt(t, p, tick)
-      if (i >= 0) damage = t.damage[i]
-    }
-  }
-  lines.push(`K ${kad.kills} A ${kad.assists} D ${kad.deaths}${damage !== null ? `, ${formatK(damage)} damage` : ''}`)
+  const totals = x ? damageAndHealsAt(demo, x, p, tick) : null
+  lines.push(`K ${kad.kills} A ${kad.assists} D ${kad.deaths}${totals ? `, ${formatK(totals.damage)} damage` : ''}`)
   return lines.join('\n')
 }
 

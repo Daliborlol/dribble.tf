@@ -5,6 +5,9 @@
 // opacity 0.5 and an inner core of size 6 * s, s = clamp(charge / 150, 0.1, 1). Both ignore depth, so dots read
 // through walls. A thin beam joins the owner's eye to the dot (opacity 0.3, 0.5 for the wrangler). The beam is a
 // fixed-pixel-width line, so it stays readable from an RTS camera far away without getting fat up close.
+//
+// The dot of the player whose eyes the scene renders from is the exception: like TF2 it sits on his view line, under
+// the reticle, not at the networked point, which lies about 13 px beside it when scoped (1080p).
 
 import React, { useEffect, useMemo, useRef } from 'react'
 import * as THREE from 'three'
@@ -30,6 +33,8 @@ const MAX_DOTS = 12
 const DOT_SIZE = 6
 /** TF2 draws a sniper's own dot at size 2 in his first person view. */
 const OWN_DOT_SIZE = 2
+/** ... and at most this far in front of him (CSniperDot::GetRenderingPositions). */
+const OWN_DOT_DISTANCE = 384
 const BEAM_OPACITY = 0.3
 const LASER_BEAM_OPACITY = 0.5
 const BEAM_WIDTH_PX = 2.5
@@ -178,14 +183,18 @@ export const SniperLayer = React.memo(() => {
       const s = dotScale(x, dot, tickF)
       // TF2 size up close, at least MIN_DOT_PX on screen further away
       _eye.set(dot.x, dot.y, dot.z)
-      const dist = camera.getWorldPosition(_cam).distanceTo(_eye)
+      let dist = camera.getWorldPosition(_cam).distanceTo(_eye)
+      if (own) {
+        dist = Math.min(dist, OWN_DOT_DISTANCE)
+        camera.getWorldDirection(_eye).multiplyScalar(dist).add(_cam)
+      }
       const perspective = camera as THREE.PerspectiveCamera
       const pxWorld = perspective.isPerspectiveCamera ? (2 * dist * Math.tan((perspective.fov * Math.PI) / 360)) / Math.max(1, size.height) : 0
       const base = Math.max(own ? OWN_DOT_SIZE : DOT_SIZE, MIN_DOT_PX * pxWorld)
       slot.outer.material = spriteMaterial(color, 0.5, true)
       slot.inner.material = spriteMaterial(color, 1, false)
-      slot.outer.position.set(dot.x, dot.y, dot.z)
-      slot.inner.position.set(dot.x, dot.y, dot.z)
+      slot.outer.position.copy(_eye)
+      slot.inner.position.copy(_eye)
       slot.outer.scale.setScalar(base)
       slot.inner.scale.setScalar(Math.min(base, Math.max(base * s, MIN_CORE_PX * pxWorld)))
       slot.outer.visible = slot.inner.visible = true

@@ -6,6 +6,7 @@ import React from 'react'
 import { useHlSetting } from '@highlander/extras/hooks'
 import { BuildingsLayer } from '@highlander/scene/layers/BuildingsLayer'
 import { CombatFxLayer } from '@highlander/scene/layers/CombatFxLayer'
+import { DamageDirectionLayer } from '@highlander/scene/layers/DamageDirectionLayer'
 import { DamageNumbersLayer } from '@highlander/scene/layers/DamageNumbersLayer'
 import { MapDynamicsLayer } from '@highlander/scene/layers/MapDynamicsLayer'
 import { ObjectivesLayer } from '@highlander/scene/layers/ObjectivesLayer'
@@ -30,6 +31,7 @@ export const HighlanderScene = React.memo(() => {
       <PovLayer />
       <ViewmodelLayer />
       <DamageNumbersLayer />
+      <DamageDirectionLayer />
     </group>
   )
 })

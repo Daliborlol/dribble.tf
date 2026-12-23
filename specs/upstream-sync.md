@@ -32,7 +32,7 @@ Only the 13 map GLBs are upstream's own files. Everything else is upstream's beh
 | `62064a2`, `3be8eb5` | link box and paste-to-open; closable load notices instead of `alert()`; `?demoUrl=` from any http(s) host, checked for the demo header | `utils/matchLink.ts`, `utils/notice.ts`, `utils/embed.ts`, `utils/demoFile.ts` |
 | `997010f` | `?map=` hint for `?demoUrl=` | `utils/embed.ts` |
 | `abf1f46` | every download ends its overlay | `downloadFileAction` in `zustand/actions.ts` |
-| `94c77a4`, `f539469` | recent demos, reopened where playback was left; five demos as Blobs in IndexedDB instead of Cache Storage | `utils/recentDemos.ts` |
+| `94c77a4`, `f539469` | recent demos, reopened where playback was left; five demos as Files in IndexedDB instead of Cache Storage | `utils/recentDemos.ts` |
 | `572416c` | the timeline ends at the last tick with positions; demos with an unfinished header load (parser2 stays) | `Analyse/Data/ParseWorker.ts` |
 | `a85489a` | 1v1 team check, worker transfer time | `Analyse/Data/AsyncParser.ts` |
 | `2e31307`, `0067a2f` | actors, POV aim and the heal beam's start at the exact interpolated tick; one frame moves playback on by 250 ms at most | `Scene/Actors.tsx`, `components/DemoViewer.tsx` (`MAX_FRAME_MS`) |

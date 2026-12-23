@@ -87,9 +87,11 @@ finished with the page alive; a failed step is recorded in the manifest and in `
 run. Exit 1 means a setup or load failure or a crashed page, 2 a usage error, 75 a closed memory gate, 124 the hard
 timeout, 130 an interrupt.
 
-A page has crashed when its 3D canvas (`#main-canvas canvas`) is gone, which is what React leaves behind after an
-error nothing catches: a black page whose store and debug bridge still answer. During the load that ends the run at
-once with `FAILED: page crashed: <the error>`. In a step it becomes the step's `error` and a warning. The steps go
+A page has crashed when its 3D canvas (`#main-canvas canvas`) is gone while the store and the debug bridge still
+answer. The viewer's error boundaries then show a panel in its place ("The 3D view stopped working"); a checkout from
+before them (`src/components/Misc/ErrorBoundary.tsx`) is a black page. A smaller part that fails behind its own
+boundary is no crash: the run goes on, the console has `<part> failed: ...` and the shot a "Not shown: <part>" notice.
+During the load a crash ends the run at once with `FAILED: page crashed: <the error>`. In a step it becomes the step's `error` and a warning. The steps go
 on, since a later one may bring the page back with `reload`, and every step on the dead page gets the same error;
 the run then ends with exit 1 after writing the manifest. A crash during `--perf-play` writes no `perf.json`. A
 `pageerror` alone fails nothing, so read the error count too.
@@ -158,7 +160,7 @@ shared the scratchpad's `heavy.lock` this way and also ran Node demo parses, `ts
 The build cache holds one entry per checkout path: the first 12 hex digits of the SHA-1 of the checkout's real
 path, plus `-nominify` for `--no-minify` builds. An entry is fresh while a fingerprint over `src/**` (path,
 size, mtime) and the root config files matches, so editing any source file triggers a rebuild (about 13 s,
-8.5 MB per entry). `public/` is served from the checkout and never copied. The build forces
+9 MB per entry). `public/` is served from the checkout and never copied. The build forces
 `VITE_APP_ASSET_URL` to empty so every asset loads from the local server. In a worktree, `node_modules` is a
 link to the main checkout's, so the default cache sits in the main checkout's
 `node_modules/.cache/dribble-harness`; delete entries there to reclaim space.
@@ -245,7 +247,7 @@ Plan gotchas:
   check models should poll.
 - The extras load after the base demo. Start a plan with a `hl.waitReady()` step before reading HL probes.
 - To fake a window width in an eval, redefine `window.innerWidth`, dispatch `resize`, and put the original property
-  descriptor back afterwards. Deleting the property leaves it undefined, and the POV view goes black.
+  descriptor back afterwards. Deleting the property leaves it undefined, and the width rules then read a wide window.
 - An eval can switch the POV or camera itself (`await window.__dribble.setControlsMode('pov', { player: 7 })`)
   right before the shot.
 
@@ -409,9 +411,9 @@ Probes return the values a feature draws at a tick, so plans can check data inst
 `projectiles.at`, `.landed`, `.meshes`, `.source`, `.trails`; `scope.state`; `sniper.dots`; `stopwatch.games`;
 `timeline.markers`; `viewmodel.debug`, `.state`. Only with a ready pack: `assets.gpu`, `.models`, `.modelShow`,
 `.tpweapons`; `particles.state`; `players.anim`; `viewmodel.meshes`.
-`extras.restart`, `extras.load`, `extras.call`, `viewmodel.debug` and `memory.release` (it frees the base
-projectile cache for good) change state; `pov.wallScan`, `pov.wallDistance` and `memory.digest` are slow. The smoke
-sweep skips all of them. `hl.probes()` is the authoritative list.
+`extras.restart`, `viewmodel.debug`, `assets.modelShow` and `memory.release` (it frees the base projectile cache for
+good) change state; `pov.wallScan`, `pov.wallDistance` and `memory.digest` are slow. The smoke sweep skips all of them,
+and `extras.load` and `extras.call`. `hl.probes()` is the authoritative list.
 
 `hl.findTicks` kinds: `cloak`, `decloak`, `disguise`, `disguising`, `feign`, `backstab`, `headshot`, `uber`,
 `kritz`, `quickfix`, `vacc`, `crit`, `minicrit`, `burning`, `jarate`, `milk`, `marked`, `bonk`, `overheal`,
@@ -428,7 +430,7 @@ the extras memory plan skip or exclude groups), `hlProjectileRelease=manual` (th
 until the `memory.release` probe frees it, so one page can measure both sides). Without it the release lands
 about 2 s after the extras are ready: a plan that reads `memory.projectiles` right after `hl.waitReady()` sees
 `pending`. `recents=on` turns on the recent demos (`src/utils/recentDemos.ts`), which keep and read nothing under the
-debug bridge otherwise.
+debug bridge otherwise. `assetsTex=webp` makes a pack's textures load from their WebP copies instead of DDS.
 
 ## GPU backends
 

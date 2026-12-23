@@ -4,6 +4,7 @@ import { getMapBoundaries } from '../MapBoundaries'
 import { PlayerCache, CachedPlayer } from './PlayerCache'
 import { BuildingCache, CachedBuilding } from './BuildingCache'
 import { ProjectileCache, CachedProjectile, ProjectileReader } from './ProjectileCache'
+import { PauseStep } from './Pauses'
 import { ChatEntry, Header, PlayerRef, Round, Vector, World } from './Types'
 import { POSITION_FIXED_SCALE } from './PositionEncoding'
 
@@ -144,7 +145,8 @@ export interface CachedDemo {
   ticks: number
   startTick: number // server tick of cache tick 0
   startDemoTick: number
-  tickBase: number // server tick = demo tick + tickBase
+  tickBase: number // server tick = demo tick + tickBase, until the first pause
+  pauses: PauseStep[] // deaths, rounds and chat are already moved by them
   positionScale: number
   chat: ChatEntry[]
   deaths: { [tick: string]: CachedDeath[] }
@@ -172,6 +174,7 @@ export class AsyncParser {
   startTick = 0
   startDemoTick = 0
   tickBase = 0
+  pauses: PauseStep[] = []
   positionScale = POSITION_FIXED_SCALE
   chat: ChatEntry[] = []
   deaths: { [tick: string]: CachedDeath[] } = {}
@@ -211,6 +214,7 @@ export class AsyncParser {
       this.startTick = cachedData.startTick ?? 0
       this.startDemoTick = cachedData.startDemoTick ?? 0
       this.tickBase = cachedData.tickBase ?? 0
+      this.pauses = cachedData.pauses ?? []
       this.positionScale = cachedData.positionScale ?? POSITION_FIXED_SCALE
       this.fileBuffer = cachedData.fileBuffer
       cachedData.fileBuffer = undefined

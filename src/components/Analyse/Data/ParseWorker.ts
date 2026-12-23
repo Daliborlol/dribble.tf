@@ -12,6 +12,7 @@ import { PlayerCache } from './PlayerCache'
 import { BuildingCache } from './BuildingCache'
 import { ProjectileCache } from './ProjectileCache'
 import { getMapBoundaries } from '../MapBoundaries'
+import { PauseStep, tickWithoutPauses } from './Pauses'
 import { ChatEntry, PlayerRef } from './Types'
 import { POSITION_FIXED_SCALE } from './PositionEncoding'
 
@@ -190,6 +191,42 @@ export function repairHeaderTicks(bytes: Uint8Array): number | null {
   if (last === 0) return null
   view.setInt32(DEMO_HEADER_TICKS_AT, last, true)
   return last
+}
+
+/**
+ * A shorter pause is ignored: on some demos the two ticks drift against each other all the time, because several
+ * packets share a demo tick (by up to 4 ticks on the local demos).
+ */
+const PAUSE_MIN_TICKS = 16
+
+/**
+ * The pauses of a demo (see PauseStep): where the demo tick of the Message frames jumps ahead of the server tick. The
+ * server tick comes from the frames that start with a net_Tick message (type 3 in 6 bits, then the tick), about 4 of
+ * 5. Reads only the frame headers and those 5 bytes.
+ */
+export function pausesOf(bytes: Uint8Array, { startTick, tickBase }: { startTick: number; tickBase: number }): PauseStep[] {
+  const view = demoView(bytes)
+  const pauses: PauseStep[] = []
+  if (!view) return pauses
+  let late = 0
+  let offset = DEMO_HEADER_BYTES
+  for (let end = frameEnd(view, offset); end !== null; end = frameEnd(view, offset)) {
+    const data = offset + 5 + MESSAGE_META_BYTES + 4
+    if (view.getUint8(offset) === 2 && data + 5 <= end) {
+      const bits = view.getUint32(data, true)
+      if ((bits & 63) === 3) {
+        const serverTick = (bits >>> 6) | (view.getUint8(data + 4) << 26)
+        const eventTick = view.getInt32(offset + 1, true) + tickBase - startTick
+        const tick = serverTick - startTick
+        if (Math.abs(eventTick - tick - late) >= PAUSE_MIN_TICKS) {
+          late = eventTick - tick
+          pauses.push({ eventTick, tick })
+        }
+      }
+    }
+    offset = end
+  }
+  return pauses
 }
 
 export interface DelayedStart {
@@ -389,11 +426,23 @@ onmessage = async (event: MessageEvent) => {
       playerCache: wasmPlayerCache,
       projectileCache: wasmProjectileCache,
       chat = [],
-      deaths,
+      deaths: parsedDeaths,
       rounds,
       startedWithoutWorld = false,
     } = result as WasmResult
     const ticks = trimTimeline(wasmPlayerCache.position, parsedTicks)
+
+    let deaths = parsedDeaths
+    const pauses = pausesOf(new Uint8Array(buffer), { startTick, tickBase })
+    if (pauses.length > 0) {
+      deaths = {}
+      for (const death of Object.values(parsedDeaths).flat()) {
+        death.tick = tickWithoutPauses(pauses, death.tick)
+        ;(deaths[death.tick] ??= []).push(death)
+      }
+      for (const round of rounds) round.endTick = tickWithoutPauses(pauses, round.endTick)
+      for (const entry of chat) entry.tick = tickWithoutPauses(pauses, entry.tick)
+    }
 
     // Hydrate player cache with WASM typed arrays
     const playerCache = new PlayerCache(ticks, world.boundaryMin)
@@ -521,6 +570,7 @@ onmessage = async (event: MessageEvent) => {
       startTick,
       startDemoTick,
       tickBase,
+      pauses,
       positionScale: playerCache.positionCache.scale,
       header,
       playerCache,

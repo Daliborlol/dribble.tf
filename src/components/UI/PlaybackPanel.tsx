@@ -173,14 +173,14 @@ interface PlaybackButtonsProps {
   playing: boolean
   speed: number
   maxTicks: number
-  forceShowPanel: boolean
+  faded: boolean
   stickersOpen: boolean
   stickerDragActive: boolean
   isBookmarked: boolean
 }
 
 const PlaybackButtons = React.memo((props: PlaybackButtonsProps) => {
-  const { isMobile, playing, speed, maxTicks, forceShowPanel, stickersOpen, stickerDragActive, isBookmarked } = props
+  const { isMobile, playing, speed, maxTicks, faded, stickersOpen, stickerDragActive, isBookmarked } = props
 
   const togglePlayback = () => {
     togglePlaybackAction()
@@ -206,9 +206,7 @@ const PlaybackButtons = React.memo((props: PlaybackButtonsProps) => {
       className={cn(
         'z-20 flex items-center justify-center rounded-full px-5 py-3 transition-all duration-500',
         isMobile ? 'gap-3' : 'gap-6',
-        playing && !forceShowPanel && !stickersOpen
-          ? 'scale-90 opacity-0 delay-700'
-          : 'bg-black/70 delay-0',
+        faded ? 'scale-90 opacity-0 delay-700' : 'bg-black/70 delay-0',
         'group-hover:scale-100 group-hover:bg-black/70 group-hover:opacity-100 group-hover:delay-0'
       )}
     >
@@ -221,7 +219,7 @@ const PlaybackButtons = React.memo((props: PlaybackButtonsProps) => {
             <div className="-mr-1 flex min-w-11 select-none flex-col items-center text-center">
               <div className="text-xs leading-none">TICK</div>
               <div className="font-bold leading-none">
-                <TickText faded={playing && !forceShowPanel && !stickersOpen} />
+                <TickText faded={faded} />
               </div>
             </div>
           }
@@ -452,7 +450,12 @@ const TimelineSlider = React.memo(({ maxTicks, isMobile, onSeek }: { maxTicks: n
   return (
     <Slider.Root
       ref={root}
-      className="relative flex w-full cursor-pointer select-none items-center"
+      className={cn(
+        'relative flex w-full cursor-pointer touch-none select-none items-center',
+        // The bar is thin: an invisible, taller hit area around it, which moves nothing
+        'before:absolute before:inset-x-0 before:content-[""]',
+        isMobile ? 'before:-bottom-[6px] before:-top-[12px]' : 'before:-inset-y-1'
+      )}
       min={1}
       max={maxTicks}
       value={[value]}
@@ -536,6 +539,10 @@ export const PlaybackPanel = () => {
   const stickersOpen = useStore(state => state.drawing.stickersPanelOpen)
   const isMobile = useIsMobile()
 
+  // Touch has no hover to bring the faded buttons back with, and a tap would press them blind: there they stay
+  const touch = window.matchMedia('(hover: none), (pointer: coarse)').matches
+  const faded = playing && !forceShowPanel && !stickersOpen && !touch
+
   const rounds = useMemo(() => {
     const result = [
       {
@@ -560,7 +567,7 @@ export const PlaybackPanel = () => {
   return (
     <div className={cn('group relative m-4 max-w-full rounded-2xl px-6 py-2')}>
       {lastEventHistory && (
-        <div className={cn('transition-all', playing ? '-mb-16 delay-700 group-hover:mb-0' : '')}>
+        <div className={cn('transition-all', playing && !touch ? '-mb-16 delay-700 group-hover:mb-0' : '')}>
           <motion.div
             className="pointer-events-none inline-block rounded-3xl bg-black/70 p-2"
             initial={{ opacity: 1, y: 4 }}
@@ -594,7 +601,7 @@ export const PlaybackPanel = () => {
           playing={playing}
           speed={speed}
           maxTicks={maxTicks}
-          forceShowPanel={!!forceShowPanel}
+          faded={faded}
           stickersOpen={stickersOpen}
           stickerDragActive={stickerDragActive}
           isBookmarked={isBookmarked}

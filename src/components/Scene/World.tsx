@@ -393,12 +393,17 @@ export const World = (props: WorldProps) => {
     }
   }, [mapOverlay, mode])
 
+  // bsp-to-glb nodes start with their converter visibility: the 3D skybox is hidden, brush entities that
+  // start hidden (initiallyVisible false) wait for runtime code. A layout effect, because Skybox3D mounts in
+  // the same commit and shows its node in a passive effect, which runs before this component's.
+  useLayoutEffect(() => {
+    if (loadedMap?.pipeline === 'bsp-to-glb') applyBspInitialVisibility(loadedMap.root)
+  }, [loadedMap])
+
   // Freeze the static map, then publish the brush-entity nodes (F6 moves and toggles them) and the
-  // ready status. bsp-to-glb nodes start with their converter visibility first: the 3D skybox is
-  // hidden, brush entities that start hidden (initiallyVisible false) wait for runtime code.
+  // ready status.
   useEffect(() => {
     if (loadedMap) {
-      if (loadedMap.pipeline === 'bsp-to-glb') applyBspInitialVisibility(loadedMap.root)
       freezeStaticMapSubtree(loadedMap.root)
       if (loadedMap.pack) {
         loadedMap.root.traverse(node => {

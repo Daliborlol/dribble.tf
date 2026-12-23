@@ -386,9 +386,22 @@ export class PropLodController {
         d.n = n
         d.indices = indices
       }
-      mesh.onAfterRender = () => {
-        if (d.n) ext.multiDrawElementsWEBGL(gl.TRIANGLES, d.counts, 0, d.type, d.offsets, 0, d.n)
-        renderer.info.update(d.indices, gl.TRIANGLES, 1)
+      let wireBytes = 0
+      mesh.onAfterRender = (_r, _s, _c, _g, material) => {
+        if ((material as THREE.MeshBasicMaterial).wireframe) {
+          // three has bound its own line index: ab bc ca per triangle, 16 bits wide while every index fits
+          wireBytes ||= mesh.geometry.index!.array.some(i => i >= 65535) ? 4 : 2
+          for (let k = 0; k < d.n; k++) {
+            d.counts[k] *= 2
+            d.offsets[k] = (d.offsets[k] / d.bytes) * 2 * wireBytes
+          }
+          const type = wireBytes === 4 ? gl.UNSIGNED_INT : gl.UNSIGNED_SHORT
+          if (d.n) ext.multiDrawElementsWEBGL(gl.LINES, d.counts, 0, type, d.offsets, 0, d.n)
+          renderer.info.update(d.indices * 2, gl.LINES, 1)
+        } else {
+          if (d.n) ext.multiDrawElementsWEBGL(gl.TRIANGLES, d.counts, 0, d.type, d.offsets, 0, d.n)
+          renderer.info.update(d.indices, gl.TRIANGLES, 1)
+        }
         renderer.info.render.calls--
       }
       this.restores.push(() => {

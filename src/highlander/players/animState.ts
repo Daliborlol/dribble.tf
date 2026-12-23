@@ -6,9 +6,9 @@
 //   to the eye yaw (Source's yaw is counter-clockwise, so move_y = -sin) scaled by speed / the run's ground speed.
 // - Run cycle: the horizontal distance travelled since the first tick divided by the run clip's stride, so the feet
 //   stay planted at any speed. Distances are summed per block of 64 ticks and cached per demo and player.
-// - Crouch: the base duck bit, faded over the 0.2 s TF2 fades a sequence change; air: the height's second difference
-//   over 6 ticks either side below half of sv_gravity (800) or a vertical speed above 300 units/s, faded the same way.
-//   Players have no networked ground flag, so the start and end of a jump lag by about 6 ticks.
+// - Crouch: the base duck bit, averaged over the last 0.2 s, the time TF2 fades a sequence change; air: the height's
+//   second difference over 6 ticks either side below half of sv_gravity (800) or a vertical speed above 300 units/s,
+//   averaged the same way. Players have no networked ground flag, so the start and end of a jump lag by about 6 ticks.
 // - Slot: the anim slot of the held item (the disguise weapon while drawn as the disguise); deployed: TF_COND_AIMING
 //   (heavy's revved minigun, the sniper's zoom).
 // - Pitch: body_pitch = -eye pitch; attack gestures restart at each ATTACK_PRIMARY animation event.
@@ -23,17 +23,24 @@ import { playerSlot } from '@pack/playerAnim'
 const BLOCK = 64
 const FADE_TICKS = 13 // 0.2 s at 66 tick
 const AIR_HALF = 6
+/** units: no player moves further in one tick (the fall speed limit is about 52), so a longer step is a teleport or respawn */
+const MAX_STEP = 60
 const ATTACK_PRIMARY = 0
 /** gestures look back at most this many ticks (the longest attack gesture lasts under 3 s) */
 const GESTURE_WINDOW = 200
 
-interface DistanceCache {
+const AIR_RING = 32
+
+interface PlayerMemo {
   /** cumulative distance at the start of each block, NaN while not computed */
   prefix: Float64Array
   filled: number
+  /** airborne() of the last AIR_RING ticks asked for, by tick modulo AIR_RING: a frame shares most of its 14 with the last */
+  airTick: Int32Array
+  air: Uint8Array
 }
 
-const distances = new WeakMap<object, Map<number, DistanceCache>>()
+const memos = new WeakMap<object, Map<number, PlayerMemo>>()
 
 type Demo = Pick<AsyncParser, 'playerCache' | 'ticks' | 'intervalPerTick'>
 
@@ -47,21 +54,35 @@ const clampTick = (demo: Demo, t: number) => Math.min(Math.max(t, 0), Math.max(0
 /** Horizontal step between ticks t and t + 1, 0 across teleports and respawns. */
 function step(demo: Demo, p: number, t: number): number {
   const d = Math.hypot(px(demo, p, t + 1, 0) - px(demo, p, t, 0), px(demo, p, t + 1, 1) - px(demo, p, t, 1))
-  return d > 60 ? 0 : d
+  return d > MAX_STEP ? 0 : d
+}
+
+/** A teleport or respawn between ticks t and t + 1. */
+function jumped(demo: Demo, p: number, t: number): boolean {
+  const n = clampTick(demo, t + 1)
+  return Math.hypot(px(demo, p, n, 0) - px(demo, p, t, 0), px(demo, p, n, 1) - px(demo, p, t, 1), px(demo, p, n, 2) - px(demo, p, t, 2)) > MAX_STEP
+}
+
+function memoOf(demo: Demo, p: number): PlayerMemo {
+  let perDemo = memos.get(demo.playerCache)
+  if (!perDemo) {
+    perDemo = new Map()
+    memos.set(demo.playerCache, perDemo)
+  }
+  let memo = perDemo.get(p)
+  if (!memo) {
+    memo = {
+      prefix: new Float64Array(Math.ceil(demo.ticks / BLOCK) + 1), filled: 0,
+      airTick: new Int32Array(AIR_RING).fill(-1), air: new Uint8Array(AIR_RING),
+    }
+    perDemo.set(p, memo)
+  }
+  return memo
 }
 
 /** Horizontal distance from tick 0 to tickF. */
 function distanceAt(demo: Demo, p: number, tickF: number): number {
-  let perDemo = distances.get(demo.playerCache)
-  if (!perDemo) {
-    perDemo = new Map()
-    distances.set(demo.playerCache, perDemo)
-  }
-  let cache = perDemo.get(p)
-  if (!cache) {
-    cache = { prefix: new Float64Array(Math.ceil(demo.ticks / BLOCK) + 1), filled: 0 }
-    perDemo.set(p, cache)
-  }
+  const cache = memoOf(demo, p)
   const t = Math.min(Math.max(Math.floor(tickF), 0), Math.max(0, demo.ticks - 2))
   const block = Math.floor(t / BLOCK)
   while (cache.filled < block) {
@@ -76,27 +97,40 @@ function distanceAt(demo: Demo, p: number, tickF: number): number {
   return d + step(demo, p, t) * (tickF - Math.floor(tickF))
 }
 
-function airborne(demo: Demo, p: number, t: number, interval: number): boolean {
+function airborneAt(demo: Demo, p: number, t: number, interval: number): boolean {
   const z0 = px(demo, p, clampTick(demo, t - AIR_HALF), 2)
   const z1 = px(demo, p, clampTick(demo, t), 2)
   const z2 = px(demo, p, clampTick(demo, t + AIR_HALF), 2)
   const dt = AIR_HALF * interval
-  if (z0 - 2 * z1 + z2 < -0.5 * 800 * dt * dt) return true
-  const vz = (px(demo, p, clampTick(demo, t + 2), 2) - px(demo, p, clampTick(demo, t - 2), 2)) / (4 * interval)
-  return Math.abs(vz) > 300
+  if (z0 - 2 * z1 + z2 >= -0.5 * 800 * dt * dt) {
+    const vz = (px(demo, p, clampTick(demo, t + 2), 2) - px(demo, p, clampTick(demo, t - 2), 2)) / (4 * interval)
+    if (Math.abs(vz) <= 300) return false
+  }
+  const end = clampTick(demo, t + AIR_HALF)
+  for (let k = clampTick(demo, t - AIR_HALF); k < end; k++) if (jumped(demo, p, k)) return false
+  return true
 }
 
-/** Weight of a binary state at tickF with a fade of FADE_TICKS after each change (pure: scans back). */
+function airborne(memo: PlayerMemo, demo: Demo, p: number, t: number, interval: number): boolean {
+  const i = t % AIR_RING
+  if (memo.airTick[i] !== t) {
+    memo.airTick[i] = t
+    memo.air[i] = airborneAt(demo, p, t, interval) ? 1 : 0
+  }
+  return memo.air[i] === 1
+}
+
+/**
+ * Weight of a binary state at tickF: its average over the last FADE_TICKS ticks. One change ramps over FADE_TICKS, and
+ * a state that flips back sooner turns the ramp around where it is.
+ */
 function faded(now: (t: number) => boolean, tickF: number): number {
   const t = Math.floor(tickF)
-  const cur = now(t)
-  for (let k = 1; k <= FADE_TICKS; k++) {
-    if (now(t - k) !== cur) {
-      const f = Math.min(1, (k - 1 + (tickF - t)) / FADE_TICKS)
-      return cur ? f : 1 - f
-    }
-  }
-  return cur ? 1 : 0
+  const f = tickF - t
+  let sum = now(t) ? f : 0
+  for (let k = 1; k < FADE_TICKS; k++) if (now(t - k)) sum++
+  if (now(t - FADE_TICKS)) sum += 1 - f
+  return sum / FADE_TICKS
 }
 
 export interface AnimStateOptions {
@@ -141,7 +175,8 @@ export function playerAnimInput(o: AnimStateOptions, out: PlayerAnimInput): Play
   out.distance = distanceAt(demo, p, tickF)
   out.time = tickF * interval
   out.crouch = faded(k => (demo.playerCache.getDuck(p, clampTick(demo, k)) & 1) !== 0, tickF)
-  out.air = faded(k => airborne(demo, p, clampTick(demo, k), interval), tickF)
+  const memo = memoOf(demo, p)
+  out.air = faded(k => airborne(memo, demo, p, clampTick(demo, k), interval), tickF)
 
   out.gesture = null
   if (extras && extras.meta.available.anim) {

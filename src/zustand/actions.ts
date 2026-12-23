@@ -11,7 +11,7 @@ import { PLAYBACK_SPEED_OPTIONS } from '@components/UI/PlaybackPanel'
 import { getSceneActors, parseMapBoundaries, translatePointBetweenBoundaryMins } from '@utils/scene'
 import { fetchMapWorldBounds } from '@utils/game'
 import { getMapFolder } from '@utils/mapAssets'
-import { isDemoFile } from '@utils/demoFile'
+import { isDemoFile, readDemoMap } from '@utils/demoFile'
 import { clearNotice, reportError } from '@utils/notice'
 import {
   buildSetupShareUrl,
@@ -70,6 +70,13 @@ export const openDemoFileAction = async (fileBuffer: ArrayBuffer) => {
   if (!isDemoFile(fileBuffer)) {
     reportError("Couldn't load this demo", 'The file is not a SourceTV demo (.dem).')
     return undefined
+  }
+
+  // Load the demo's map during the parse instead of after it, as a ?demo= link does. A demo that is already open
+  // stays on screen until the new one has parsed. This map change belongs to the demo load and must not cancel it.
+  const map = readDemoMap(fileBuffer)
+  if (map && map !== getState().scene.map && !useInstance.getState().parsedDemo) {
+    await loadEmptySceneMapAction(map)
   }
 
   try {

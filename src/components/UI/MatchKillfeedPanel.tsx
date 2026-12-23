@@ -1,4 +1,4 @@
-import React, { useCallback, useMemo, useState } from 'react'
+import React, { useCallback, useEffect, useMemo, useState } from 'react'
 
 import { TogglePanel, TogglePanelButton } from '@components/UI/Shared/TogglePanel'
 import { HiListBulletIcon } from '@components/Misc/Icons'
@@ -41,7 +41,8 @@ const teamIdToName = (teamId: number): string => {
 
 // ─── STREAK HELPERS ──────────────────────────────────────────────────────────────
 
-type PanelEvent = AnnotatedMatchKillEvent | MatchUberEvent | MatchNoteEvent
+/** `id`: position in the demo's full list, so a row keeps its key when the filter changes */
+type PanelEvent = (AnnotatedMatchKillEvent | MatchUberEvent | MatchNoteEvent) & { id: number }
 
 const getStreakBorderColor = (streakCount: number): string => {
   if (streakCount >= 4) return '#ef4444'
@@ -79,7 +80,7 @@ function panelEvents(parser: AsyncParser, x: HighlanderExtras | undefined, tickR
   const kills = annotateKillstreaks(getAllKills(parser, x), tickRate)
   const ubers: MatchUberEvent[] = getUberPops(parser, x)
   const notes: MatchNoteEvent[] = x ? getMatchNotes(parser, x) : []
-  const events = [...kills, ...ubers, ...notes].sort((a, b) => a.tick - b.tick)
+  const events = [...kills, ...ubers, ...notes].sort((a, b) => a.tick - b.tick).map((event, id) => ({ ...event, id }))
   eventCache.set(parser, { x, events })
   return events
 }
@@ -93,6 +94,8 @@ export const MatchKillfeedPanel = React.memo(() => {
 
   const [filterText, setFilterText] = useState('')
   const [chips, setChips] = useState<Record<Chip, boolean>>(DEFAULT_CHIPS)
+  // The panel stays mounted when another demo loads, where the player may not exist
+  useEffect(() => setFilterText(''), [parser])
 
   const tickRate = parser?.intervalPerTick ? 1 / parser.intervalPerTick : 66.67
 
@@ -217,15 +220,20 @@ const EventList = React.memo(({ parser, x, tickRate, filterText, chips, onSeek, 
 
   return (
     <div className="max-h-[60vh] overflow-y-auto">
-      {filteredEvents.map((event, index) => (
+      {filteredEvents.map(event => (
         <MatchEventRow
-          key={`${event.type}-${event.tick}-${index}`}
+          key={event.id}
           event={event}
           tickRate={tickRate}
           onSeek={onSeek}
           onFilter={onFilter}
         />
       ))}
+      {filteredEvents.length === 0 && (
+        <div className="px-2 py-1 text-xs text-white/50">
+          {events.length ? 'No events match this filter' : 'No events'}
+        </div>
+      )}
     </div>
   )
 })

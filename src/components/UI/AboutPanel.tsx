@@ -83,7 +83,7 @@ export const AboutPanel = () => {
 
   return (
     <div className="flex items-start">
-      <TogglePanelButton onClick={toggleUIPanel}>
+      <TogglePanelButton label="About" active={isOpen} onClick={toggleUIPanel}>
         <TiInfoLargeIcon />
       </TogglePanelButton>
 

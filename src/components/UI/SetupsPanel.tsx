@@ -108,7 +108,7 @@ export const SetupsPanel = () => {
 
   return (
     <div className="flex items-start">
-      <TogglePanelButton onClick={toggleUIPanel}>
+      <TogglePanelButton label="Setups" active={isOpen} onClick={toggleUIPanel}>
         <SetupsIcon />
       </TogglePanelButton>
 

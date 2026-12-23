@@ -40,7 +40,7 @@ export const SettingsPanel = () => {
 
   return (
     <div className="flex items-start">
-      <TogglePanelButton onClick={toggleUIPanel}>
+      <TogglePanelButton label="Settings" active={isOpen} onClick={toggleUIPanel}>
         <IoMdSettingsIcon />
       </TogglePanelButton>
 

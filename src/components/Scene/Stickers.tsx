@@ -72,8 +72,7 @@ export const Stickers = () => {
     [classIconsAtlas.image]
   )
   const ringTexture = useMemo(() => createStickerRingTexture(), [])
-  // The canvas textures are this component's own: freed when replaced and on unmount. Before the isMobile return,
-  // so these hooks run on every render.
+  // The canvas textures are this component's own: freed when replaced and on unmount.
   useEffect(() => () => Object.values(stickerTextures).forEach(texture => texture.dispose()), [stickerTextures])
   useEffect(() => () => ringTexture.dispose(), [ringTexture])
   const dragCursorRef = useRef<{ screenX: number; screenY: number } | null>(null)
@@ -85,12 +84,9 @@ export const Stickers = () => {
   const dragPlaneAnchorRef = useRef(new THREE.Vector3())
   const dragPlaneIntersectionRef = useRef(new THREE.Vector3())
 
-  if (isMobile) {
-    return null
-  }
-
+  // Phones show the stickers of a saved or shared setup, but cannot place or move any
   const interactionEnabled =
-    controlsMode === ControlsMode.RTS || controlsMode === ControlsMode.SPECTATOR
+    !isMobile && (controlsMode === ControlsMode.RTS || controlsMode === ControlsMode.SPECTATOR)
 
   useEffect(() => {
     if (!interactionEnabled || stickerDrag.active) return

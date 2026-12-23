@@ -66,7 +66,7 @@ export const SHORTCUTS: Record<ShortcutGroup, { title: string; items: Shortcut[]
     items: [
       { keys: ['Left mouse'], label: 'Rotate camera', basic: true },
       { keys: ['Right mouse'], label: 'Pan camera', basic: true },
-      { keys: ['W', 'A', 'S', 'D'], label: 'Move' },
+      { keys: ['W', 'A', 'S', 'D'], label: 'Move camera', basic: true },
       { keys: ['Scroll'], label: 'Zoom', basic: true },
     ],
   },

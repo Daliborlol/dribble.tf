@@ -9,9 +9,9 @@ import { ActorDimensions } from '@components/Scene/Actors'
 
 import mapChunkingConfig from '@constants/mapChunking.json'
 import { MapVisibilityMetadata } from '@constants/types'
-import { addDownloadAction, updateDownloadAction } from '@zus/actions'
-import { getState, useInstance, useStore } from '@zus/store'
+import { useInstance, useStore } from '@zus/store'
 import { getMapVisibilityUrl } from '@utils/game'
+import { dropOtherMapModels, loadMapModel } from '@utils/mapDownload'
 import {
   MapConversion,
   fetchMapConversion,
@@ -45,10 +45,14 @@ const INVISIBLE_TOOL_MATERIALS = new Set([
   'toolsnodraw',
   'toolsclip',
   'toolsplayerclip',
-  'toolsinvisible',
-  'toolsinvisibleladder',
+  'toolsnpcclip',
   'toolstrigger',
+  'toolscapture',
+  'toolsnobuild',
+  'toolsregenerate',
+  'toolsrespawn',
   'toolsareaportal',
+  'toolsoccluder',
   'toolsblockbullets',
   'toolshint',
   'toolsskip',
@@ -64,17 +68,30 @@ const INVISIBLE_NODE_PREFIXES = ['team_control_point']
 function isInvisibleToolMaterial(materialName: string): boolean {
   const name = materialName.toLowerCase()
   const baseName = name.includes('/') ? name.split('/').pop()! : name
-  return INVISIBLE_TOOL_MATERIALS.has(baseName)
+  // toolsinvisible, toolsinvisibleladder, toolsinvisibledisplacement (villa, process), ...2 (sultry)
+  return baseName.startsWith('toolsinvisible') || INVISIBLE_TOOL_MATERIALS.has(baseName)
 }
+
+// Opaque materials of the older textured maps that TF2 draws from both sides ($nocull in their VMT): open sheets
+// and shells without modelled backs. The GLBs mark every material double-sided, so they cannot tell.
+const TWO_SIDED_MATERIALS =
+  /\/(props_2fort\/(blue_window|chimney|corrugated_metal|lantern|roof_metal|sniper_fence)|props_decker\/tf2_crane|props_farm\/(drain_pipe|lamp|silo)|props_forest\/wall019|props_manor\/(cardboard_box_sheet|portrait|table_01b)|props_mining\/factory_pipe|props_skybox\/(horizon_facade|windmill)|props_spytech\/time_card_machine|props_trainyard\/train_loader|water\/waterfall|crasher\/tarp)/
 
 function isInvisibleEntityNode(nodeName: string): boolean {
   const name = nodeName.toLowerCase()
   return INVISIBLE_NODE_PREFIXES.some(prefix => name.startsWith(prefix))
 }
 
-const MAP_UNTEXTURED_MATERIAL = new THREE.MeshStandardMaterial({
-  color: 'white',
+// three looks a material's program up again every time it moves between a plain, an instanced and a skinned mesh, so
+// the older textured maps, which mix hundreds of each, get one copy per kind.
+const materialPerMeshKind = (material: THREE.Material) => ({
+  plain: material,
+  instanced: material.clone(),
+  skinned: material.clone(),
 })
+
+const MAP_UNTEXTURED_MATERIALS = materialPerMeshKind(new THREE.MeshStandardMaterial({ color: 'white' }))
+const MAP_WIREFRAME_MATERIALS = materialPerMeshKind(MAP_WIREFRAME_MATERIAL)
 
 const MAP_CHUNKING_ENABLED = mapChunkingConfig.enabled
 
@@ -90,6 +107,8 @@ interface LoadedMap {
   mapTextures?: boolean
   /** A textured world from the asset pack (asset contract 12.5): its materials, made before it was shown. */
   pack?: { materials: BspMaterials; textureKeys: string[]; released: boolean }
+  /** Older textured maps: the GLB's own material of every mesh, which the other render modes replace. */
+  ownMaterials?: Map<THREE.Mesh, THREE.Material | THREE.Material[]>
 }
 
 export interface WorldProps {
@@ -182,14 +201,15 @@ export const World = (props: WorldProps) => {
     }
   }, [map])
 
-  // Load the map model. bsp-to-glb maps (conversion.json pipeline) load files.model with the meshopt
-  // decoder plus the lightmap atlas; older maps load textured_compressed.glb. Failures end in
+  // Load the map model. bsp-to-glb maps (conversion.json pipeline) load files.model plus the lightmap
+  // atlas; older maps load textured_compressed.glb. Failures end in
   // mapStatus 'missing' or 'error', which MapNotice shows (no blocking alerts).
   useEffect(() => {
     const requestId = ++mapLoadRequestIdRef.current
     const isStale = () => requestId !== mapLoadRequestIdRef.current
     const { setMapStatus } = useInstance.getState()
     const folder = getMapFolder(map)
+    dropOtherMapModels(folder)
 
     if (!folder) {
       setMapStatus({ state: 'missing', message: `No converted geometry for ${map}` })
@@ -236,11 +256,11 @@ export const World = (props: WorldProps) => {
       const lightmapFile = pipeline === 'bsp-to-glb' ? conversion?.lightmap?.file : undefined
       const lightmapUrl = lightmapFile ? getMapFileUrl(map, lightmapFile) : undefined
       const [gltf, lightmap] = await Promise.all([
-        loadGLTF(
+        loadMapModel(
+          folder,
           modelUrl,
-          `${map} (${pipeline === 'bsp-to-glb' ? 'geometry' : 'textured'})`,
-          pipeline === 'bsp-to-glb'
-        ),
+          `${map} (${pipeline === 'bsp-to-glb' ? 'geometry' : 'textured'})`
+        ).then(bytes => (isStale() ? null : parseMapModel(bytes, modelUrl))),
         lightmapUrl
           ? loadLightmap(lightmapUrl, conversion?.lightmap?.uvChannel ?? 0)
           : Promise.resolve(null),
@@ -249,7 +269,16 @@ export const World = (props: WorldProps) => {
         lightmap?.dispose()
         return
       }
-      setLoadedMap({ root: gltf.scene, pipeline, folder, conversion, lightmap, mapTextures })
+      const ownMaterials = pipeline === 'textured' ? prepareTexturedMap(gltf.scene) : undefined
+      setLoadedMap({
+        root: gltf.scene,
+        pipeline,
+        folder,
+        conversion,
+        lightmap,
+        mapTextures,
+        ownMaterials,
+      })
     }
 
     load().catch(error => {
@@ -396,12 +425,17 @@ export const World = (props: WorldProps) => {
     }
   }, [mapOverlay, mode])
 
+  // bsp-to-glb nodes start with their converter visibility: the 3D skybox is hidden, brush entities that
+  // start hidden (initiallyVisible false) wait for runtime code. A layout effect, because Skybox3D mounts in
+  // the same commit and shows its node in a passive effect, which runs before this component's.
+  useLayoutEffect(() => {
+    if (loadedMap?.pipeline === 'bsp-to-glb') applyBspInitialVisibility(loadedMap.root)
+  }, [loadedMap])
+
   // Freeze the static map, then publish the brush-entity nodes (F6 moves and toggles them) and the
-  // ready status. bsp-to-glb nodes start with their converter visibility first: the 3D skybox is
-  // hidden, brush entities that start hidden (initiallyVisible false) wait for runtime code.
+  // ready status.
   useEffect(() => {
     if (loadedMap) {
-      if (loadedMap.pipeline === 'bsp-to-glb') applyBspInitialVisibility(loadedMap.root)
       freezeStaticMapSubtree(loadedMap.root)
       if (loadedMap.pack) {
         loadedMap.root.traverse(node => {
@@ -452,34 +486,17 @@ export const World = (props: WorldProps) => {
       }
     }
 
-    mapModel.traverse((child: THREE.Object3D) => {
-      // Hide invisible game-logic entity nodes (e.g. team_control_point brushes)
-      if (isInvisibleEntityNode(child.name)) {
-        child.visible = false
-        return
-      }
-
-      traverseMaterials(child, (material: any, node: any) => {
-        // Hide invisible tool materials (nodraw, clip, trigger, etc.)
-        if (isInvisibleToolMaterial(material.name)) {
-          node.visible = false
-          return
-        }
-
-        // if (material.map) material.map.encoding = THREE.sRGBEncoding
-        // if (material.emissiveMap) material.emissiveMap.encoding = THREE.sRGBEncoding
-        material.depthWrite = true
-        material.vertexColors = false
-        material.needsUpdate = true
-
-        if (mode === 'untextured') {
-          node.material = MAP_UNTEXTURED_MATERIAL
-        }
-
-        if (mode === 'wireframe') {
-          node.material = MAP_WIREFRAME_MATERIAL
-        }
-      })
+    const replacement =
+      mode === 'untextured'
+        ? MAP_UNTEXTURED_MATERIALS
+        : mode === 'wireframe'
+          ? MAP_WIREFRAME_MATERIALS
+          : null
+    loadedMap.ownMaterials?.forEach((material, mesh) => {
+      if (!replacement) mesh.material = material
+      else if ((mesh as THREE.SkinnedMesh).isSkinnedMesh) mesh.material = replacement.skinned
+      else if ((mesh as THREE.InstancedMesh).isInstancedMesh) mesh.material = replacement.instanced
+      else mesh.material = replacement.plain
     })
   }, [loadedMap, mode])
 
@@ -687,7 +704,94 @@ function freezeStaticMapSubtree(root: THREE.Object3D) {
   root.updateMatrixWorld(true)
 }
 
-const SHARED_MATERIALS = new Set<THREE.Material>([MAP_UNTEXTURED_MATERIAL])
+const WHITE = new THREE.Color(1, 1, 1)
+
+/**
+ * Nearly every material of these GLBs has KHR_materials_specular, for a single factor, which makes GLTFLoader build a
+ * physical material. A standard one with that factor (three's lights_physical_fragment, ior 1.5) draws the same
+ * picture and takes about a fifth less script time per draw.
+ */
+function standardMapMaterial(material: THREE.Material, side: THREE.Side): THREE.Material {
+  const physical = material as THREE.MeshPhysicalMaterial
+  const plain =
+    physical.isMeshPhysicalMaterial &&
+    !physical.specularIntensityMap &&
+    !physical.specularColorMap &&
+    physical.specularColor.equals(WHITE)
+  if (!plain) {
+    const copy = material.clone()
+    copy.side = side
+    return copy
+  }
+  const standard = new THREE.MeshStandardMaterial().copy(physical)
+  standard.side = side
+  standard.onBeforeCompile = shader => {
+    shader.uniforms.mapSpecular = { value: physical.specularIntensity }
+    shader.fragmentShader = `uniform float mapSpecular;\n${shader.fragmentShader.replace(
+      '#include <lights_physical_fragment>',
+      `#include <lights_physical_fragment>
+      material.specularColor = mix( vec3( 0.04 * mapSpecular ), diffuseColor.rgb, metalnessFactor );
+      material.specularF90 = mix( mapSpecular, 1.0, metalnessFactor );`
+    )}`
+  }
+  standard.customProgramCacheKey = () => 'map-specular'
+  return standard
+}
+
+/**
+ * Once per loaded textured GLB, before it is shown: hides what the game never draws, and draws opaque surfaces from
+ * the front only, as TF2 does. Returns each mesh's own material.
+ */
+function prepareTexturedMap(root: THREE.Object3D) {
+  const ownMaterials = new Map<THREE.Mesh, THREE.Material | THREE.Material[]>()
+  const prepared = new Map<THREE.Material, THREE.Material | THREE.Material[]>()
+
+  const prepare = (material: THREE.Material, skinned: boolean) => {
+    material.vertexColors = false
+    // Skinned props keep the loader's choice: two of them blend (sawblade blur, oil spill)
+    if (!skinned) material.depthWrite = true
+    // three draws a blended two-sided material twice, back faces first, and looks its program up each time. The same
+    // two passes as two materials need no lookup.
+    if (material.transparent && material.side === THREE.DoubleSide) {
+      return [
+        standardMapMaterial(material, THREE.BackSide),
+        standardMapMaterial(material, THREE.FrontSide),
+      ]
+    }
+    const keepSide =
+      material.transparent ||
+      material.alphaTest > 0 ||
+      TWO_SIDED_MATERIALS.test(material.name.toLowerCase())
+    return standardMapMaterial(material, keepSide ? material.side : THREE.FrontSide)
+  }
+
+  root.traverse(node => {
+    // Hide invisible game-logic entity nodes (e.g. team_control_point brushes)
+    if (isInvisibleEntityNode(node.name)) node.visible = false
+
+    const mesh = node as THREE.Mesh
+    if (!mesh.isMesh) return
+    const material = mesh.material as THREE.Material // a GLB primitive has one
+    // Hide invisible tool materials (nodraw, clip, trigger, etc.)
+    if (isInvisibleToolMaterial(material.name)) mesh.visible = false
+
+    let own = prepared.get(material)
+    if (!own) {
+      own = prepare(material, (mesh as THREE.SkinnedMesh).isSkinnedMesh === true)
+      prepared.set(material, own)
+    }
+    if (Array.isArray(own)) {
+      const { geometry } = mesh
+      const count = geometry.index?.count ?? geometry.attributes.position.count
+      geometry.clearGroups()
+      geometry.addGroup(0, count, 0)
+      geometry.addGroup(0, count, 1)
+    }
+    mesh.material = own
+    ownMaterials.set(mesh, own)
+  })
+  return ownMaterials
+}
 
 function disposeLoadedMap(loaded: LoadedMap) {
   if (loaded.pack && !loaded.pack.released) {
@@ -700,9 +804,12 @@ function disposeLoadedMap(loaded: LoadedMap) {
     const mesh = node as THREE.Mesh
     if (!mesh.isMesh) return
     mesh.geometry?.dispose()
-    const materials = Array.isArray(mesh.material) ? mesh.material : [mesh.material]
+    if ((mesh as THREE.InstancedMesh).isInstancedMesh) (mesh as THREE.InstancedMesh).dispose()
+    if ((mesh as THREE.SkinnedMesh).isSkinnedMesh) (mesh as THREE.SkinnedMesh).skeleton.dispose()
+    const own = loaded.ownMaterials?.get(mesh) ?? mesh.material
+    const materials = Array.isArray(own) ? own : [own]
     materials.forEach(material => {
-      if (!material || SHARED_MATERIALS.has(material) || isSharedMapMaterial(material)) return
+      if (!material || isSharedMapMaterial(material)) return
       Object.values(material).forEach(value => {
         // Pack textures are shared and released above, never disposed here.
         if (value instanceof THREE.Texture && !value.userData.dribblePack) textures.add(value)
@@ -784,41 +891,12 @@ function getClusterIndexForWorldPoint(
 
 // Useful resource: https://github.com/donmccurdy/three-gltf-viewer/blob/master/src/viewer.js
 
-function loadGLTF(url: string, name?: string, meshopt = false) {
-  return new Promise<GLTF>((resolve, reject) => {
-    try {
-      const gltfLoader = new GLTFLoader().setCrossOrigin('anonymous')
-      // bsp-to-glb maps are EXT_meshopt_compression + KHR_mesh_quantization
-      if (meshopt) gltfLoader.setMeshoptDecoder(MeshoptDecoder)
-
-      const onLoad = (gltf: GLTF) => {
-        resolve(gltf)
-      }
-
-      const onProgress = (xhr: ProgressEvent) => {
-        // TODO: The lengthComputable seems to be false after being deployed to
-        // Netlify. This may be due to some content headers needing to be set:
-        // https://community.netlify.com/t/progressevent-total-is-0-for-asset-on-deployed-site-but-works-in-local-environment/3747
-
-        const fileDownload = getState().downloads.get(url)
-        if (!fileDownload) addDownloadAction({ type: 'map', name: name ?? url, url: url })
-
-        if (xhr.lengthComputable) {
-          const percentComplete = (xhr.loaded / xhr.total) * 100
-          updateDownloadAction(url, { progress: percentComplete, size: xhr.total })
-        }
-      }
-
-      const onError = (error: unknown) => {
-        reject(error)
-      }
-
-      gltfLoader.load(url, onLoad, onProgress, onError)
-    } catch (error) {
-      console.error(error)
-      reject(error)
-    }
-  })
+// Every map GLB, old and new, is EXT_meshopt_compression + KHR_mesh_quantization.
+function parseMapModel(bytes: ArrayBuffer, url: string): Promise<GLTF> {
+  return new GLTFLoader()
+    .setCrossOrigin('anonymous')
+    .setMeshoptDecoder(MeshoptDecoder)
+    .parseAsync(bytes, THREE.LoaderUtils.extractUrlBase(url))
 }
 
 const canonicalJson = (value: unknown): string => {

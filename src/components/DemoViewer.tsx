@@ -803,7 +803,7 @@ class DemoViewer extends Component<DemoViewerProps> {
 
           {/* Skybox */}
 
-          {settings.ui.showSkybox && <MemoSkybox map={map} />}
+          <MemoSkybox map={map} showBackground={settings.ui.showSkybox} />
 
           {/* Actors */}
 

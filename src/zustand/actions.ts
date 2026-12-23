@@ -1269,7 +1269,7 @@ export const clearBookmarksAction = async () => {
   try {
     dispatch({ type: 'CLEAR_BOOKMARKS' })
     persistBookmarks(() => [])
-    addEventHistoryAction('clearBookmarks')
+    addEventHistoryAction('clearBookmarks', 'Bookmarks cleared')
   } catch (error) {
     console.error(error)
   }

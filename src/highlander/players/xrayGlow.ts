@@ -233,7 +233,7 @@ export function useXrayGlow(root: RefObject<THREE.Object3D>, active: boolean, te
     if (!s) return
     s.material.uniforms.glowColor.value.set(team === 'blue' || team === 'blu' ? TEAM_FX.blue : TEAM_FX.red)
     s.material.uniforms.glowOpacity.value = Math.max(0, Math.min(1, opacity))
-  }, [active, team, opacity])
+  }, [active, team, opacity, rootKey])
 
   // models and weapons that load later (pack copies, third-person weapons) get theirs within RESCAN_FRAMES
   useFrame(({ gl, scene }) => {

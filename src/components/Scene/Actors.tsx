@@ -420,7 +420,6 @@ export const Actor = React.memo(({ demo, entityId }: { demo: AsyncParser; entity
   const lastGoodViewAngles = useRef<Vector>({ x: 0, y: 0, z: 0 })
   const beamOrigin = useMemo(() => new THREE.Vector3(), [])
   const appliedEmissive = useRef(0)
-  const [changing, setChanging] = useState<boolean>(false)
 
   const plateEnabled = useSyncExternalStore(subscribeSettings, selectPlateEnabled)
   const plateName = useSyncExternalStore(subscribeSettings, selectPlateName)
@@ -613,24 +612,15 @@ export const Actor = React.memo(({ demo, entityId }: { demo: AsyncParser; entity
       )
   }, MOVE_PRIORITY)
 
-  // Kinda hacky solution to fix player models not updating when they change class,
-  // which is due to how PlayerModel handles caching of loaded GLTF models. So this
-  // solution relies of quickly remounting the PlayerModel with the updated team/classId
-  // values. It doesn't appear to trigger any network refetches, so this should be ok
-  useEffect(() => {
-    setChanging(true)
-    const timer = setTimeout(() => setChanging(false), 10)
-    return () => clearTimeout(timer)
-  }, [modelTeam, modelClassId])
-
   return (
     <group name="actor" ref={actorRef} userData={user}>
       {/* Player model */}
 
       <group name="playerBody" ref={bodyRef} scale={[1, 1, fx.scaleZ]}>
         <Suspense fallback={null}>
-          {modelTeam && modelClassId && !changing ? (
+          {modelTeam && modelClassId ? (
             <PlayerModel
+              key={`${modelTeam}-${modelClassId}`}
               visible={alive && !isFocusedPOV && !fx.hidden}
               team={modelTeam}
               classId={modelClassId}

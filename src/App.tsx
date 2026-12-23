@@ -4,6 +4,7 @@ import { ViewerPage } from '@pages/ViewerPage'
 import { LoadNotice } from '@components/Misc/LoadNotice'
 import {
   bootstrapSharedSetupFromHashAction,
+  cancelDemoLoad,
   goToTickAction,
   loadEmptySceneMapAction,
   loadSetupsAction,
@@ -19,6 +20,12 @@ const blockContextMenu = (event: MouseEvent) => {
   const target = event.target as HTMLElement | null
   if (target?.closest?.('input, textarea, [contenteditable="true"]')) return
   event.preventDefault()
+}
+
+// Opening a setup link in a tab that already shows the viewer only changes the hash. The setup was picked last, so a
+// demo that is still loading must not replace it.
+const openSetupFromHash = async () => {
+  if (await bootstrapSharedSetupFromHashAction()) cancelDemoLoad()
 }
 
 class App extends React.Component {
@@ -46,8 +53,7 @@ class App extends React.Component {
     await loadEmptySceneMapAction(urlDemo?.map ?? sharedSetup?.map ?? getState().scene.map)
 
     this.setState({ isReady: true })
-    // Opening a setup link in a tab that already shows the viewer only changes the hash
-    window.addEventListener('hashchange', bootstrapSharedSetupFromHashAction)
+    window.addEventListener('hashchange', openSetupFromHash)
 
     // Only once the viewer is mounted — the download progress overlay lives there.
     if (urlDemo) {
@@ -59,7 +65,7 @@ class App extends React.Component {
   componentWillUnmount() {
     window.removeEventListener('contextmenu', blockContextMenu)
     window.removeEventListener('paste', openPastedMatchLink)
-    window.removeEventListener('hashchange', bootstrapSharedSetupFromHashAction)
+    window.removeEventListener('hashchange', openSetupFromHash)
   }
 
   //

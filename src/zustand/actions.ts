@@ -57,7 +57,7 @@ let demoLoad: AbortController | undefined
 let mapRequest = 0
 
 /** Stops the demo load in progress: its download, its parse worker and everything it would still do. */
-const cancelDemoLoad = () => {
+export const cancelDemoLoad = () => {
   if (!demoLoad) return
   demoLoad.abort()
   demoLoad = undefined

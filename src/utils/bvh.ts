@@ -25,16 +25,20 @@ const BUDGET_MS = 4
 /** How often to look for meshes that came after the trees were built, in ms. */
 const RECHECK_MS = 2000
 /**
- * New meshes wait this long, in ms: the effects of the component that brought them give some a raycast of their own
- * (propLod's merged batches, 1.4M triangles on pl_vigil), and those must not get a tree.
+ * A new mesh waits this many frames: the effects of the component that brought it may give it a raycast of its own
+ * (propLod's merged batches, 1.4M triangles on pl_vigil), and those must not get a tree. Not a time, since one long
+ * frame can come before the effects.
  */
-const SETTLE_MS = 500
+const SETTLE_FRAMES = 30
 
 /** Geometries three-mesh-bvh could not take; they keep the plain raycast. */
 const failed = new WeakSet<THREE.BufferGeometry>()
 
-/** The geometries under `root` that raycast as plain meshes and have no tree yet. */
-function* treeless(root: THREE.Object3D): Generator<THREE.BufferGeometry> {
+/** For how many frames each mesh without a tree has been there. */
+const waited = new WeakMap<THREE.Mesh, number>()
+
+/** The meshes under `root` that raycast as plain meshes and have no tree yet. */
+function* treeless(root: THREE.Object3D): Generator<THREE.Mesh> {
   const stack: THREE.Object3D[] = [root]
   while (stack.length) {
     const object = stack.pop()!
@@ -48,16 +52,13 @@ function* treeless(root: THREE.Object3D): Generator<THREE.BufferGeometry> {
       (!Array.isArray(mesh.material) || isOneSurface(mesh.geometry)) &&
       !Object.prototype.hasOwnProperty.call(mesh, 'raycast')
     ) {
-      yield mesh.geometry
+      yield mesh
     }
     for (const child of object.children) stack.push(child)
   }
 }
 
-const states = new WeakMap<
-  THREE.Object3D,
-  { ready: boolean; checkedAt: number; buildFrom: number }
->()
+const states = new WeakMap<THREE.Object3D, { ready: boolean; checkedAt: number }>()
 
 /**
  * Call once a frame from whatever raycasts `root`: builds its missing trees a few ms at a time and says whether all
@@ -71,17 +72,19 @@ export function ensureBoundsTrees(root: THREE.Object3D): boolean {
 
   const now = performance.now()
   let state = states.get(root)
-  if (!state) states.set(root, (state = { ready: false, checkedAt: 0, buildFrom: now + SETTLE_MS }))
-  if (state.ready ? now - state.checkedAt < RECHECK_MS : now < state.buildFrom) return state.ready
+  if (!state) states.set(root, (state = { ready: false, checkedAt: 0 }))
+  if (state.ready && now - state.checkedAt < RECHECK_MS) return true
   state.checkedAt = now
+  state.ready = true
 
-  for (const geometry of treeless(root)) {
-    if (state.ready) {
+  for (const mesh of treeless(root)) {
+    const frames = waited.get(mesh) ?? 0
+    waited.set(mesh, frames + 1)
+    if (frames < SETTLE_FRAMES || performance.now() - now > BUDGET_MS) {
       state.ready = false
-      state.buildFrom = now + SETTLE_MS
-      return false
+      continue
     }
-    if (performance.now() - now > BUDGET_MS) return false
+    const { geometry } = mesh
     try {
       // `indirect` leaves the geometry's index as it is, for drawing and the material groups. 0.7.8 has the option,
       // its types do not.
@@ -92,5 +95,5 @@ export function ensureBoundsTrees(root: THREE.Object3D): boolean {
     }
   }
 
-  return (state.ready = true)
+  return state.ready
 }

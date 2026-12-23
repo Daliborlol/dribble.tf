@@ -19,7 +19,7 @@ import type { ViewResolver } from '@highlander/combat/combatData'
 import { pixelScaleOf, RibbonBatch } from '@highlander/combat/fx'
 import { extrasRecord, pointList, recordingEnabled, resetRecord, roundVec } from '@highlander/combat/frameRecord'
 import { landedPoseAt } from '@highlander/combat/landing'
-import { directionAt, positionAt, projectilesDrawnAt, projectilesLandedAt, projectileTeamAt, quatForwardX } from '@highlander/combat/projectileData'
+import { directionAt, lastMovingSample, positionAt, projectilesDrawnAt, projectilesLandedAt, projectileTeamAt, quatForwardX } from '@highlander/combat/projectileData'
 import { createProjectileParts, disposeProjectileParts, partColor, partsForKind } from '@highlander/combat/projectileMeshes'
 import type { ProjectilePart } from '@highlander/combat/projectileMeshes'
 import { packSetMeshes, usePackProjectileSets } from '@highlander/combat/packProjectiles'
@@ -37,8 +37,8 @@ const PACK_KINDS = [PROJ.CANNONBALL, PROJ.FLARE, PROJ.ARROW, PROJ.REPAIR_BOLT, P
 
 /**
  * Pack models that tumble in flight, in degrees per second about their side axis (+Y): the cleaver turns end over
- * end and the ornament rolls. The data has no projectile angles, so the angle runs from the creation tick (D12);
- * placeholders stay unspun (contract 4.1).
+ * end and the ornament rolls. The data has no projectile angles, so the angle runs from the creation tick (D12) and
+ * stops while the projectile lies still (a cleaver that missed stays for 2 s); placeholders stay unspun (contract 4.1).
  */
 const PACK_SPIN_DEG_PER_S: Readonly<Record<number, number>> = { [PROJ.CLEAVER]: 1080, [PROJ.ORNAMENT]: 540 }
 const _spin = new THREE.Matrix4()
@@ -132,7 +132,7 @@ const ExtrasProjectiles = React.memo(({ x, demo }: { x: HighlanderExtras; demo: 
       s.matrix.compose(s.pos, s.quat, ONE)
       const kind = pj.kind[j]
       const team = projectileTeamAt(x, j, tick)
-      const flight = Math.max(0, tickF - pj.created[j]) * (x.meta.intervalPerTick || 0.015)
+      const flight = PACK_SPIN_DEG_PER_S[kind] ? Math.max(0, Math.min(tickF - pj.created[j], lastMovingSample(x, j, tickF))) * (x.meta.intervalPerTick || 0.015) : 0
       pushProjectile(packSets[kind], partsForKind(byKind, kind), s.matrix, kind, team, packSpin(s.matrix, kind, flight, (j * 137) % 360))
 
       const count = trailPoints(x, j, tickF, TRAIL_SAMPLES, s.points)

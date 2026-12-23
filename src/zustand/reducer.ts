@@ -1,9 +1,9 @@
-import localForage from 'localforage'
-import { set, clone, clamp, uniq, without, sortedUniq, sortBy } from 'lodash'
+import { set, cloneDeep, clamp, uniq, without, sortedUniq, sortBy } from 'lodash'
 
 import { StoreState, StoreAction, useInstance } from './store'
 import { SavedSetup, StickerAnnotation } from '@constants/types'
 import { redoHistoryState, pushHistoryState, undoHistoryState } from '@utils/history'
+import { removeSetup, renameSetup, upsertSetup } from '@utils/setups'
 import { createInitialStickerDragState } from './drawing'
 
 const reducers = (state: StoreState, action: StoreAction) => {
@@ -115,13 +115,9 @@ const reducers = (state: StoreState, action: StoreAction) => {
       return { ...state, settings: action.payload.settings }
 
     case 'UPDATE_SETTINGS_OPTION':
-      let updatedSettings = set(clone(state.settings), action.payload.option, action.payload.value)
-
-      localForage.setItem('settings', updatedSettings)
-
       return {
         ...state,
-        settings: updatedSettings,
+        settings: set(cloneDeep(state.settings), action.payload.option, action.payload.value),
       }
 
     //
@@ -146,81 +142,47 @@ const reducers = (state: StoreState, action: StoreAction) => {
         },
       }
 
-    case 'SAVE_SETUP': {
-      const nextItems = sortSavedSetups([
-        action.payload,
-        ...state.setups.items.filter(setup => setup.id !== action.payload.id),
-      ])
-
-      persistSetups(nextItems)
-
+    // The setup actions store the same change (persistSetups)
+    case 'SAVE_SETUP':
       return {
         ...state,
         setups: {
           ...state.setups,
-          items: nextItems,
+          items: sortSavedSetups(upsertSetup(state.setups.items, action.payload)),
           draftName: action.payload.name,
         },
       }
-    }
 
-    case 'UPDATE_SETUP': {
-      const nextItems = sortSavedSetups(
-        state.setups.items.map(setup => (setup.id === action.payload.id ? action.payload : setup))
-      )
-
-      persistSetups(nextItems)
-
+    case 'UPDATE_SETUP':
       return {
         ...state,
         setups: {
           ...state.setups,
-          items: nextItems,
+          items: sortSavedSetups(upsertSetup(state.setups.items, action.payload)),
+        },
+      }
+
+    case 'RENAME_SETUP':
+      return {
+        ...state,
+        setups: {
+          ...state.setups,
+          items: sortSavedSetups(renameSetup(state.setups.items, action.payload)),
           draftName:
             state.setups.draftName === action.payload.previousName
               ? action.payload.name
               : state.setups.draftName,
         },
       }
-    }
 
-    case 'RENAME_SETUP': {
-      const nextItems = sortSavedSetups(
-        state.setups.items.map(setup =>
-          setup.id === action.payload.id
-            ? { ...setup, name: action.payload.name, updatedAt: action.payload.updatedAt }
-            : setup
-        )
-      )
-
-      persistSetups(nextItems)
-
+    case 'DELETE_SETUP':
       return {
         ...state,
         setups: {
           ...state.setups,
-          items: nextItems,
-          draftName:
-            state.setups.draftName === action.payload.previousName
-              ? action.payload.name
-              : state.setups.draftName,
+          items: removeSetup(state.setups.items, action.payload),
         },
       }
-    }
-
-    case 'DELETE_SETUP': {
-      const nextItems = state.setups.items.filter(setup => setup.id !== action.payload)
-
-      persistSetups(nextItems)
-
-      return {
-        ...state,
-        setups: {
-          ...state.setups,
-          items: nextItems,
-        },
-      }
-    }
 
     case 'SET_PENDING_SHARED_SETUP':
       return {
@@ -576,10 +538,6 @@ function resolveSelectedStickerId(
 ): string | undefined {
   if (!selectedStickerId) return undefined
   return stickers.some(sticker => sticker.id === selectedStickerId) ? selectedStickerId : undefined
-}
-
-function persistSetups(setups: SavedSetup[]) {
-  localForage.setItem('setups', setups)
 }
 
 function sortSavedSetups(setups: SavedSetup[]): SavedSetup[] {

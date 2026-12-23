@@ -1,5 +1,4 @@
-import { get, merge, clamp, sortBy, round } from 'lodash'
-import localForage from 'localforage'
+import { cloneDeep, get, merge, clamp, set, sortBy, round } from 'lodash'
 import * as THREE from 'three'
 
 import { AsyncParser } from '@components/Analyse/Data/AsyncParser'
@@ -17,6 +16,9 @@ import {
   deserializeSetupFromShareToken,
   normalizeStoredSetups,
   parseSetupHash,
+  removeSetup,
+  renameSetup,
+  upsertSetup,
 } from '@utils/setups'
 import { CLASS_ORDER_MAP } from '@constants/mappings'
 import {
@@ -34,6 +36,7 @@ import { StickerDragKind } from './drawing'
 import { cancelHighlanderExtras, startHighlanderExtras } from '@highlander/extras/loadExtras'
 
 import { dispatch, getState, initialState, StoreState, useInstance } from './store'
+import { readStored, updateStored } from './persist'
 import { isMobile } from 'react-device-detect'
 
 //
@@ -522,7 +525,7 @@ export const forceShowPanelAction = async (forceShowPanel?: boolean) => {
 export const loadSettingsAction = async () => {
   try {
     const defaultSettings = getState().settings
-    const settings = await localForage.getItem<StoreState['settings']>('settings')
+    const settings = await readStored<StoreState['settings']>('settings')
 
     // Always default to untextured on mobile devices because textured scene takes up
     // a lot of memory - and risk the device's browser crashing.
@@ -530,7 +533,10 @@ export const loadSettingsAction = async () => {
       settings.scene.mode = SceneMode.UNTEXTURED
     }
 
-    dispatch({ type: 'LOAD_SETTINGS', payload: { settings: merge(defaultSettings, settings) } })
+    dispatch({
+      type: 'LOAD_SETTINGS',
+      payload: { settings: merge(cloneDeep(defaultSettings), settings) },
+    })
   } catch (error) {
     console.error(error)
   }
@@ -539,6 +545,10 @@ export const loadSettingsAction = async () => {
 export const updateSettingsOptionAction = async (option: string, value: any) => {
   try {
     dispatch({ type: 'UPDATE_SETTINGS_OPTION', payload: { option, value } })
+
+    updateStored<StoreState['settings']>('settings', stored =>
+      set(stored ?? cloneDeep(getState().settings), option, value)
+    ).catch(console.error)
   } catch (error) {
     console.error(error)
   }
@@ -587,7 +597,7 @@ export const toggleSettingsOptionAction = async (option: string) => {
 
     if (previousValue === undefined) return null
 
-    dispatch({ type: 'UPDATE_SETTINGS_OPTION', payload: { option, value: !previousValue } })
+    await updateSettingsOptionAction(option, !previousValue)
   } catch (error) {
     console.error(error)
   }
@@ -599,10 +609,30 @@ export const toggleSettingsOptionAction = async (option: string) => {
 
 export const loadSetupsAction = async () => {
   try {
-    const setups = await localForage.getItem<SavedSetup[]>('setups')
+    const setups = await readStored<SavedSetup[]>('setups')
     dispatch({ type: 'LOAD_SETUPS', payload: normalizeStoredSetups(setups) })
   } catch (error) {
     console.error(error)
+  }
+}
+
+let pendingSetupWrites = 0
+
+/** Stores one change to the setups, then shows the stored list, which may hold setups saved in other tabs. */
+const persistSetups = async (change: (setups: SavedSetup[]) => SavedSetup[]) => {
+  pendingSetupWrites++
+  try {
+    const stored = await updateStored<SavedSetup[]>('setups', stored =>
+      change(Array.isArray(stored) ? stored.filter(Boolean) : [])
+    )
+    // An earlier write's list lacks the changes made since, which are on screen already
+    if (pendingSetupWrites === 1) {
+      dispatch({ type: 'LOAD_SETUPS', payload: normalizeStoredSetups(stored) })
+    }
+  } catch (error) {
+    console.error(error)
+  } finally {
+    pendingSetupWrites--
   }
 }
 
@@ -679,6 +709,7 @@ export const saveCurrentSetupAction = async (name = getState().setups.draftName)
     if (!setup) return null
 
     dispatch({ type: 'SAVE_SETUP', payload: setup })
+    void persistSetups(setups => upsertSetup(setups, setup))
     addEventHistoryAction('saveSetup', setup.name)
     return setup
   } catch (error) {
@@ -695,15 +726,12 @@ export const renameSetupAction = async (id: string, name: string) => {
     const existingSetup = getSetupById(id)
     if (!existingSetup) return null
 
+    const change = { id, name: trimmedName, updatedAt: Date.now() }
     dispatch({
       type: 'RENAME_SETUP',
-      payload: {
-        id,
-        name: trimmedName,
-        previousName: existingSetup.name,
-        updatedAt: Date.now(),
-      },
+      payload: { ...change, previousName: existingSetup.name },
     })
+    void persistSetups(setups => renameSetup(setups, change))
 
     addEventHistoryAction('renameSetup', trimmedName)
     return trimmedName
@@ -721,9 +749,8 @@ export const updateSetupFromCurrentAction = async (id: string) => {
     const camera = useInstance.getState().setupCameraBridge?.capture()
     if (!camera) return null
 
-    const nextSetup: SavedSetup & { previousName: string } = {
+    const nextSetup: SavedSetup = {
       ...existingSetup,
-      previousName: existingSetup.name,
       map: getState().scene.map,
       camera: cloneSetupCamera(camera),
       stickers: cloneSetupStickers(getState().drawing.stickerHistory.present),
@@ -731,6 +758,7 @@ export const updateSetupFromCurrentAction = async (id: string) => {
     }
 
     dispatch({ type: 'UPDATE_SETUP', payload: nextSetup })
+    void persistSetups(setups => upsertSetup(setups, nextSetup))
     addEventHistoryAction('updateSetup', existingSetup.name)
     return nextSetup
   } catch (error) {
@@ -745,6 +773,7 @@ export const deleteSetupAction = async (id: string) => {
     if (!existingSetup) return
 
     dispatch({ type: 'DELETE_SETUP', payload: id })
+    void persistSetups(setups => removeSetup(setups, id))
     addEventHistoryAction('deleteSetup', existingSetup.name)
   } catch (error) {
     console.error(error)

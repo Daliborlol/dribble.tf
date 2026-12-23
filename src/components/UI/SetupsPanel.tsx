@@ -8,6 +8,7 @@ import {
   applySetupByIdAction,
   copySetupShareUrlAction,
   deleteSetupAction,
+  loadSetupsAction,
   renameSetupAction,
   saveCurrentSetupAction,
   setSetupDraftNameAction,
@@ -46,6 +47,14 @@ export const SetupsPanel = () => {
 
   const setupCountLabel =
     selectedMap === ALL_SETUP_MAPS ? setups.length : `${filteredSetups.length}/${setups.length}`
+
+  // Setups may have been saved in another tab since this one read them
+  useEffect(() => {
+    if (!isOpen) return
+    loadSetupsAction()
+    document.addEventListener('visibilitychange', loadSetupsAction)
+    return () => document.removeEventListener('visibilitychange', loadSetupsAction)
+  }, [isOpen])
 
   useEffect(() => {
     if (!editingSetupId) return

@@ -1,5 +1,5 @@
-// Reads of settings.assets (asset contract 3.7). Select primitives only: the settings reducer shallow-clones
-// the settings, so settings.assets keeps its reference while its fields change.
+// Reads of settings.assets (asset contract 3.7). Select primitives: the settings reducer copies the
+// settings on every change, so settings.assets is a new object each time.
 
 import { useSyncExternalStore } from 'react'
 

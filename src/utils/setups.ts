@@ -85,6 +85,23 @@ export function cloneSetupStickers(stickers: StickerAnnotation[]): StickerAnnota
   }))
 }
 
+//
+// ─── CHANGES TO A LIST OF SETUPS ────────────────────────────────────────────────
+//
+
+export const upsertSetup = (setups: SavedSetup[], setup: SavedSetup): SavedSetup[] => [
+  setup,
+  ...setups.filter(({ id }) => id !== setup.id),
+]
+
+export const renameSetup = (
+  setups: SavedSetup[],
+  { id, name, updatedAt }: Pick<SavedSetup, 'id' | 'name' | 'updatedAt'>
+): SavedSetup[] => setups.map(setup => (setup.id === id ? { ...setup, name, updatedAt } : setup))
+
+export const removeSetup = (setups: SavedSetup[], id: string): SavedSetup[] =>
+  setups.filter(setup => setup.id !== id)
+
 export function parseSetupHash(hash: string): string | null {
   const params = new URLSearchParams(hash.replace(/^#/, ''))
   const token = params.get(SETUP_HASH_PARAM)

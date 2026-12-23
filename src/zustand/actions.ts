@@ -75,8 +75,8 @@ export const beginDemoLoad = (): AbortSignal => {
   return demoLoad.signal
 }
 
-const reportNoDemoFile = () =>
-  reportError("Couldn't load this demo", 'The file is not a SourceTV demo (.dem).')
+const reportNoDemoFile = (name = 'The file') =>
+  reportError("Couldn't load this demo", `${name} is not a SourceTV demo (.dem).`)
 
 let uploads = 0
 
@@ -90,7 +90,7 @@ export const onUploadDemoAction = async (files: File[]) => {
     // The header first: a file that is no demo or cannot be read must not stop a load in progress
     const header = await demoFile.slice(0, DEMO_HEADER_LENGTH).arrayBuffer()
     if (upload !== uploads) return
-    if (!isDemoFile(header)) return reportNoDemoFile()
+    if (!isDemoFile(header)) return reportNoDemoFile(demoFile.name)
 
     load = beginDemoLoad()
     fileBuffer = await demoFile.arrayBuffer()

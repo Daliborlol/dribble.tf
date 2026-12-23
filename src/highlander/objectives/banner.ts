@@ -90,6 +90,8 @@ function bannerFor(x: HighlanderExtras, win: StopwatchWin, mode: ObjectiveMode):
     const otherName = teamNameAt(x, otherTeam, tick)
     const a = games.get(win.winnerName) ?? 0
     const b = otherName === win.winnerName ? 0 : games.get(otherName) ?? 0
+    // Attackers who beat the first half win at any point, also reported as ALL_POINTS_CAPTURED (StopWatchModeThink)
+    if (win.winReason === 1) view.reason = 'won on the stopwatch'
     view.sub = `${win.winnerName} wins game ${win.game} (${a}-${b})`
     view.stopwatch = { decided: true, half: win.half, game: win.game }
     return view
@@ -103,7 +105,9 @@ function bannerFor(x: HighlanderExtras, win: StopwatchWin, mode: ObjectiveMode):
       const n = scoreAfterWin(x, att, tick)
       const rules = rulesAt(x, tick)
       const seconds = rules ? timerSecondsAt(x, rules.swTimer, tick) : 0
-      view.sub = `${teamNameAt(x, def, tick)} must beat ${points(n)} in ${formatClock(seconds)}`
+      const next = teamNameAt(x, def, tick)
+      // no capture, no time to beat: their first point wins
+      view.sub = n === 0 ? `${next} needs ${points(1)} to win` : `${next} must beat ${points(n)} in ${formatClock(seconds)}`
       view.stopwatch = { decided: false, half: 1, game: win.game, points: n, seconds }
     }
   }

@@ -10,10 +10,12 @@ import { eventsOf, teamNameAt } from '@highlander/objectives/stopwatch'
 export interface MatchKillEvent {
   type: 'kill'
   tick: number
+  /** null for self-kills and deaths without a killer */
   killer: CachedDeath['killer']
   victim: CachedDeath['victim']
   assister: CachedDeath['assister']
   weapon: string
+  /** teams at the kill tick (2 red, 3 blue); the refs' own `user.team` is the team at the end of the demo */
   killerTeam: number
   victimTeam: number
   assisterTeam: number
@@ -113,53 +115,34 @@ export function annotateKillstreaks(
   }))
 }
 
+/** Team of a player at the tick; `fallback` while he is on neither RED nor BLU there. */
+const teamAt = (parser: AsyncParser, p: number, tick: number, fallback: number): number => {
+  const team = teamOfAt(parser, p, tick)
+  return team === 2 || team === 3 ? team : fallback
+}
+
 /**
  * Every base death in tick order. With the extras, Dead Ringer feign deaths are dropped (the game never shows
  * them to spectators) and each kill carries its crit type and custom kill (headshot 1, backstab 2).
  */
 export function getAllKills(parser: AsyncParser, extras?: HighlanderExtras): MatchKillEvent[] {
-  if (extras) {
-    const kills: MatchKillEvent[] = []
-    for (const row of deathIndex(parser, extras).rows) {
-      if (row.feign) continue
-      const death = row.death
-      kills.push({
-        type: 'kill',
-        tick: death.tick,
-        killer: death.killer,
-        victim: death.victim,
-        assister: death.assister,
-        weapon: death.weapon,
-        killerTeam: death.killerTeam,
-        victimTeam: death.victimTeam,
-        assisterTeam: death.assisterTeam,
-        crit: row.kill?.critType ?? 0,
-        customKill: row.kill?.customKill ?? 0,
-      })
-    }
-    return kills
-  }
-
   const kills: MatchKillEvent[] = []
-
-  for (const tickKey in parser.deaths) {
-    const deaths = parser.deaths[tickKey]
-    for (const death of deaths) {
-      kills.push({
-        type: 'kill',
-        tick: death.tick,
-        killer: death.killer,
-        victim: death.victim,
-        assister: death.assister,
-        weapon: death.weapon,
-        killerTeam: death.killerTeam,
-        victimTeam: death.victimTeam,
-        assisterTeam: death.assisterTeam,
-      })
-    }
+  for (const row of deathIndex(parser, extras).rows) {
+    if (row.feign) continue
+    const { death, tick } = row
+    kills.push({
+      type: 'kill',
+      tick,
+      killer: row.suicide ? null : death.killer,
+      victim: death.victim,
+      assister: death.assister,
+      weapon: death.weapon,
+      killerTeam: teamAt(parser, row.killer, tick, death.killerTeam),
+      victimTeam: teamAt(parser, row.victim, tick, death.victimTeam),
+      assisterTeam: teamAt(parser, row.assister, tick, death.assisterTeam),
+      ...(extras && { crit: row.kill?.critType ?? 0, customKill: row.kill?.customKill ?? 0 }),
+    })
   }
-
-  kills.sort((a, b) => a.tick - b.tick)
   return kills
 }
 

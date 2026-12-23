@@ -311,9 +311,10 @@ const KillRow = React.memo(({ event, timestamp, onSeek, onFilter }: KillRowProps
     iconUrl = backstabIcon(icon.name)
   }
 
-  const killerTeamColor = killer ? teamTextColorMap[killer.user.team] || '' : ''
-  const victimTeamColor = teamTextColorMap[victim.user.team] || ''
-  const filterName = killer && killer !== victim ? killer.user.name : victim.user.name
+  const killerTeamColor = teamTextColorMap[teamIdToName(event.killerTeam)] || ''
+  const assisterTeamColor = teamTextColorMap[teamIdToName(event.assisterTeam)] || ''
+  const victimTeamColor = teamTextColorMap[teamIdToName(event.victimTeam)] || ''
+  const filterName = (killer ?? victim).user.name
 
   const streakStyle = streak
     ? { borderLeft: `3px solid ${getStreakBorderColor(streak.streakCount)}` }
@@ -336,7 +337,7 @@ const KillRow = React.memo(({ event, timestamp, onSeek, onFilter }: KillRowProps
       )}
 
       <div className="flex min-w-0 flex-1 items-center">
-        {killer && killer !== victim && (
+        {killer && (
           <ClickableName
             name={killer.user.name}
             className={cn('truncate font-bold', killerTeamColor)}
@@ -349,7 +350,7 @@ const KillRow = React.memo(({ event, timestamp, onSeek, onFilter }: KillRowProps
             <span className={cn('mx-1', killerTeamColor)}>+</span>
             <ClickableName
               name={assister.user.name}
-              className={cn('truncate font-bold', killerTeamColor)}
+              className={cn('truncate font-bold', assisterTeamColor)}
               onClick={() => onSeek(event.tick, assister.user.entityId)}
             />
           </>

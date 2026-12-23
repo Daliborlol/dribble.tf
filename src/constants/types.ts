@@ -97,6 +97,12 @@ export type SavedSetup = {
   version: typeof SETUP_STORAGE_VERSION
   name: string
   map: string
+  /**
+   * The map coordinates of the scene origin (scene.bounds.min) that the camera and sticker positions are relative to.
+   * It differs between a demo and the empty map on most 6v6 maps. Setups and links from before it was stored have
+   * none and are read as positions on the empty map.
+   */
+  origin?: [number, number, number]
   camera: SavedSetupCamera
   stickers: StickerAnnotation[]
   createdAt: number

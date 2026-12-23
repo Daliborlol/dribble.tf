@@ -39,7 +39,7 @@ function settingReader(path: string): () => unknown {
 
 /**
  * One value of `settings.highlander` by dotted path, e.g. useHlSetting<boolean>('players.cloak').
- * Select primitives only: the reducer's shallow settings clone keeps nested object references.
+ * Select primitives: the reducer copies the settings on every change, so an object is a new one each time.
  */
 export const useHlSetting = <T>(path: string): T => useSyncExternalStore(subscribeSettings, settingReader(path) as () => T)
 

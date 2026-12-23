@@ -357,7 +357,6 @@ export const initialState: StoreState = {
       viewDistance: 15000,
       killfeedSeekBuffer: 2,
     },
-    // Deep clone: the settings reducer shallow-clones and mutates nested objects in place.
     highlander: cloneDeep(DEFAULT_HIGHLANDER_SETTINGS),
     assets: cloneDeep(DEFAULT_ASSET_SETTINGS),
   },

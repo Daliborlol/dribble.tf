@@ -99,10 +99,7 @@ const MAX_FRAME_MS = 250
 // update, about once per frame while playing. Each reads its own state through hooks, so skipping the parent's
 // re-render changes nothing they draw.
 //
-// Only components whose store selectors return primitives, props or immutably updated state can be wrapped. The
-// UPDATE_SETTINGS_OPTION reducer runs lodash set() on a shallow clone of the settings, so a nested settings object
-// keeps its reference while its fields change in place; a memoized component that selects one never re-renders.
-// Crosshair selects settings.ui.crosshair, so it is not wrapped and re-renders with DemoViewer as before X1.
+// Only components whose store selectors return primitives, props or immutably updated state can be wrapped.
 const MemoLights = memo(Lights)
 const MemoCanvasKeyHandler = memo(CanvasKeyHandler)
 const MemoWorld = memo(World)
@@ -304,6 +301,11 @@ const Controls = () => {
   const tryApplyPendingSetupCamera = useCallback(() => {
     if (!pendingSetupCameraRef.current || !cameraRef.current) return false
 
+    // A setup that loaded its map gets here before this component has rendered the new scene. The camera reset above
+    // would then undo it, so it waits for the effect below, which runs after the reset.
+    const { bounds: liveBounds, controls } = getState().scene
+    if (liveBounds !== bounds || controls.mode !== controlsMode) return false
+
     const pendingCamera = pendingSetupCameraRef.current
 
     if (pendingCamera.mode === 'rts') {
@@ -326,29 +328,21 @@ const Controls = () => {
     cameraRef.current.updateMatrixWorld()
     pendingSetupCameraRef.current = null
     return true
-  }, [controlsMode])
+  }, [bounds, controlsMode])
 
   const applySetupCamera = useCallback(
     (camera: SavedSetupCamera) => {
       pendingSetupCameraRef.current = camera
 
-      if (camera.mode === 'spectator') {
-        skipSpectatorAutoEnableRef.current = true
-      }
-
-      if (camera.mode === 'rts' && controlsMode !== ControlsMode.RTS) {
-        changeControlsModeAction(ControlsMode.RTS)
-        return
-      }
-
-      if (camera.mode === 'spectator' && controlsMode !== ControlsMode.SPECTATOR) {
-        changeControlsModeAction(ControlsMode.SPECTATOR)
+      if (getState().scene.controls.mode !== camera.mode) {
+        if (camera.mode === 'spectator') skipSpectatorAutoEnableRef.current = true
+        changeControlsModeAction(camera.mode)
         return
       }
 
       tryApplyPendingSetupCamera()
     },
-    [controlsMode, tryApplyPendingSetupCamera]
+    [tryApplyPendingSetupCamera]
   )
 
   useEffect(() => {
@@ -911,7 +905,6 @@ class DemoViewer extends Component<DemoViewerProps> {
         {settings.ui.showStats && <MemoFpsCounter />}
 
         <div className="ui-layer pointer-events-none items-center justify-center">
-          {/* Not memoized: it selects settings.ui.crosshair, which settings changes mutate in place */}
           <Crosshair />
         </div>
 

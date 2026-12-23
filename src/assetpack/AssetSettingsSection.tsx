@@ -34,7 +34,7 @@ const statusLine = (pack: AssetPackState): string => {
 
 const AssetSettingsRows = () => {
   const pack = useAssetPack()
-  // Primitives only: settings.assets keeps its reference while its fields change (settings reducer).
+  // Primitives only: the settings reducer copies settings.assets on every settings change.
   const enabled = useStore(s => s.settings.assets?.enabled ?? true)
   const stockProps = useStore(s => s.settings.assets?.stockProps ?? true)
   const mapTextures = useStore(s => s.settings.assets?.mapTextures ?? true)

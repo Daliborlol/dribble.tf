@@ -1,5 +1,4 @@
-import { get, merge, clamp, sortBy, round } from 'lodash'
-import localForage from 'localforage'
+import { cloneDeep, get, merge, clamp, set, sortBy, round, union, without } from 'lodash'
 import * as THREE from 'three'
 
 import { AsyncParser } from '@components/Analyse/Data/AsyncParser'
@@ -11,14 +10,19 @@ import { getSceneActors, parseMapBoundaries, translatePointBetweenBoundaryMins }
 import { playersAt, renderTickOf } from '@utils/tickData'
 import { fetchMapWorldBounds } from '@utils/game'
 import { focusMainCanvasIfIdle } from '@utils/misc'
+import { SavedBookmarks, changeSavedBookmarks, getDemoBookmarksKey } from '@utils/bookmarks'
 import {
   buildSetupShareUrl,
   cloneSetupCamera,
   cloneSetupStickers,
   createSetupId,
   deserializeSetupFromShareToken,
+  getSetupInScene,
   normalizeStoredSetups,
   parseSetupHash,
+  removeSetup,
+  renameSetup,
+  upsertSetup,
 } from '@utils/setups'
 import { CLASS_ORDER_MAP } from '@constants/mappings'
 import {
@@ -36,6 +40,7 @@ import { StickerDragKind } from './drawing'
 import { cancelHighlanderExtras, startHighlanderExtras } from '@highlander/extras/loadExtras'
 
 import { dispatch, getState, initialState, StoreState, useInstance } from './store'
+import { readStored, updateStored } from './persist'
 import { isMobile } from 'react-device-detect'
 
 //
@@ -189,6 +194,8 @@ export const loadSceneFromDemoAction = async (parsedDemo: AsyncParser) => {
     })
 
     if (getState().ui.activePanels.length === 0) focusMainCanvasIfIdle()
+    // Not awaited: the Highlander extras start once this action resolves
+    void restoreBookmarks(parsedDemo)
   } catch (error) {
     console.error(error)
   }
@@ -560,7 +567,7 @@ export const forceShowPanelAction = async (forceShowPanel?: boolean) => {
 export const loadSettingsAction = async () => {
   try {
     const defaultSettings = getState().settings
-    const settings = await localForage.getItem<StoreState['settings']>('settings')
+    const settings = await readStored<StoreState['settings']>('settings')
 
     // Always default to untextured on mobile devices because textured scene takes up
     // a lot of memory - and risk the device's browser crashing.
@@ -568,7 +575,10 @@ export const loadSettingsAction = async () => {
       settings.scene.mode = SceneMode.UNTEXTURED
     }
 
-    dispatch({ type: 'LOAD_SETTINGS', payload: { settings: merge(defaultSettings, settings) } })
+    dispatch({
+      type: 'LOAD_SETTINGS',
+      payload: { settings: merge(cloneDeep(defaultSettings), settings) },
+    })
   } catch (error) {
     console.error(error)
   }
@@ -577,6 +587,31 @@ export const loadSettingsAction = async () => {
 export const updateSettingsOptionAction = async (option: string, value: any) => {
   try {
     dispatch({ type: 'UPDATE_SETTINGS_OPTION', payload: { option, value } })
+
+    updateStored<StoreState['settings']>('settings', stored =>
+      set(stored ?? cloneDeep(getState().settings), option, value)
+    ).catch(console.error)
+  } catch (error) {
+    console.error(error)
+  }
+}
+
+/** Every setting back to its default, except the map centres the user picked by hand. */
+export const resetSettingsAction = async () => {
+  try {
+    const defaultsWith = (rtsCenters: StoreState['settings']['scene']['rtsCenters']) => {
+      const settings = cloneDeep(initialState.settings)
+      settings.scene.rtsCenters = rtsCenters
+      return settings
+    }
+    const { rtsCenters } = getState().settings.scene
+
+    dispatch({ type: 'LOAD_SETTINGS', payload: { settings: defaultsWith(rtsCenters) } })
+    addEventHistoryAction('resetSettings', 'Settings reset')
+
+    updateStored<StoreState['settings']>('settings', stored =>
+      defaultsWith({ ...rtsCenters, ...stored?.scene?.rtsCenters })
+    ).catch(console.error)
   } catch (error) {
     console.error(error)
   }
@@ -625,7 +660,7 @@ export const toggleSettingsOptionAction = async (option: string) => {
 
     if (previousValue === undefined) return null
 
-    dispatch({ type: 'UPDATE_SETTINGS_OPTION', payload: { option, value: !previousValue } })
+    await updateSettingsOptionAction(option, !previousValue)
   } catch (error) {
     console.error(error)
   }
@@ -637,10 +672,23 @@ export const toggleSettingsOptionAction = async (option: string) => {
 
 export const loadSetupsAction = async () => {
   try {
-    const setups = await localForage.getItem<SavedSetup[]>('setups')
+    const setups = await readStored<SavedSetup[]>('setups')
     dispatch({ type: 'LOAD_SETUPS', payload: normalizeStoredSetups(setups) })
   } catch (error) {
     console.error(error)
+  }
+}
+
+/** Stores one change to the setups, then shows the stored list, which may hold setups saved in other tabs. */
+const persistSetups = async (change: (setups: SavedSetup[]) => SavedSetup[]) => {
+  try {
+    const stored = await updateStored<SavedSetup[]>('setups', stored =>
+      change(Array.isArray(stored) ? stored.filter(Boolean) : [])
+    )
+    dispatch({ type: 'LOAD_SETUPS', payload: normalizeStoredSetups(stored) })
+  } catch (error) {
+    console.error(error)
+    addEventHistoryAction('setupsNotStored', 'Setups could not be stored in this browser')
   }
 }
 
@@ -666,7 +714,10 @@ export const bootstrapSharedSetupFromHashAction = async () => {
     dispatch({ type: 'SET_PENDING_SHARED_SETUP', payload: setup })
     dispatch({ type: 'SET_SETUP_DRAFT_NAME', payload: setup.name })
     dispatch({ type: 'SET_UI_PANEL_INACTIVE', payload: { name: UIPanelType.ABOUT } })
-    dispatch({ type: 'SET_UI_PANEL_ACTIVE', payload: { name: UIPanelType.SETUPS } })
+    // Below this width (useIsMobile) the panel is a sheet that covers the board
+    if (window.innerWidth >= 768) {
+      dispatch({ type: 'SET_UI_PANEL_ACTIVE', payload: { name: UIPanelType.SETUPS } })
+    }
     return setup
   } catch (error) {
     console.error(error)
@@ -700,6 +751,7 @@ export const captureCurrentSetupAction = async (name: string): Promise<SavedSetu
       version: SETUP_STORAGE_VERSION,
       name: trimmedName,
       map: getState().scene.map,
+      origin: getState().scene.bounds.min.toArray(),
       camera: cloneSetupCamera(camera),
       stickers: cloneSetupStickers(getState().drawing.stickerHistory.present),
       createdAt: timestamp,
@@ -717,6 +769,7 @@ export const saveCurrentSetupAction = async (name = getState().setups.draftName)
     if (!setup) return null
 
     dispatch({ type: 'SAVE_SETUP', payload: setup })
+    void persistSetups(setups => upsertSetup(setups, setup))
     addEventHistoryAction('saveSetup', setup.name)
     return setup
   } catch (error) {
@@ -733,15 +786,12 @@ export const renameSetupAction = async (id: string, name: string) => {
     const existingSetup = getSetupById(id)
     if (!existingSetup) return null
 
+    const change = { id, name: trimmedName, updatedAt: Date.now() }
     dispatch({
       type: 'RENAME_SETUP',
-      payload: {
-        id,
-        name: trimmedName,
-        previousName: existingSetup.name,
-        updatedAt: Date.now(),
-      },
+      payload: { ...change, previousName: existingSetup.name },
     })
+    void persistSetups(setups => renameSetup(setups, change))
 
     addEventHistoryAction('renameSetup', trimmedName)
     return trimmedName
@@ -759,16 +809,17 @@ export const updateSetupFromCurrentAction = async (id: string) => {
     const camera = useInstance.getState().setupCameraBridge?.capture()
     if (!camera) return null
 
-    const nextSetup: SavedSetup & { previousName: string } = {
+    const nextSetup: SavedSetup = {
       ...existingSetup,
-      previousName: existingSetup.name,
       map: getState().scene.map,
+      origin: getState().scene.bounds.min.toArray(),
       camera: cloneSetupCamera(camera),
       stickers: cloneSetupStickers(getState().drawing.stickerHistory.present),
       updatedAt: Date.now(),
     }
 
     dispatch({ type: 'UPDATE_SETUP', payload: nextSetup })
+    void persistSetups(setups => upsertSetup(setups, nextSetup))
     addEventHistoryAction('updateSetup', existingSetup.name)
     return nextSetup
   } catch (error) {
@@ -783,6 +834,7 @@ export const deleteSetupAction = async (id: string) => {
     if (!existingSetup) return
 
     dispatch({ type: 'DELETE_SETUP', payload: id })
+    void persistSetups(setups => removeSetup(setups, id))
     addEventHistoryAction('deleteSetup', existingSetup.name)
   } catch (error) {
     console.error(error)
@@ -805,16 +857,17 @@ export const applySetupAction = async (
 
     if (parsedDemo || currentMap !== setup.map) {
       await loadEmptySceneMapAction(setup.map)
+
+      if (getState().scene.map !== setup.map) {
+        dispatch({ type: 'CLEAR_PENDING_SHARED_SETUP' })
+        return false
+      }
     }
 
-    dispatch({
-      type: 'APPLY_SETUP_STICKERS',
-      payload: {
-        stickers: cloneSetupStickers(setup.stickers),
-        name: setup.name,
-      },
-    })
-    setupCameraBridge.apply(cloneSetupCamera(setup.camera))
+    const { camera, stickers } = getSetupInScene(setup, getState().scene.bounds.min)
+
+    dispatch({ type: 'APPLY_SETUP_STICKERS', payload: { stickers, name: setup.name } })
+    setupCameraBridge.apply(camera)
     dispatch({ type: 'CLEAR_PENDING_SHARED_SETUP' })
 
     addEventHistoryAction(options.fromShared ? 'loadSharedSetup' : 'loadSetup', setup.name)
@@ -1042,6 +1095,36 @@ export const redoStickersAction = async () => {
 // ─── BOOKMARKS ──────────────────────────────────────────────────────────────────
 //
 
+// Kept per demo under the storage key 'bookmarks'. Without a demo they last as long as the scene.
+
+const restoreBookmarks = async (demo: AsyncParser) => {
+  try {
+    const saved = await readStored<SavedBookmarks>('bookmarks')
+    if (useInstance.getState().parsedDemo !== demo) return
+
+    const { maxTicks } = getState().playback
+    const ticks = (saved?.[getDemoBookmarksKey(demo)]?.demoTicks ?? [])
+      .map(demoTick => demoTick - demo.startDemoTick)
+      .filter(tick => tick >= 1 && tick <= maxTicks)
+    if (ticks.length > 0) dispatch({ type: 'RESTORE_BOOKMARKS', payload: ticks })
+  } catch (error) {
+    console.error(error)
+  }
+}
+
+const persistBookmarks = (
+  change: (demoTicks: number[], toDemoTick: (tick: number) => number) => number[]
+) => {
+  const demo = useInstance.getState().parsedDemo
+  if (!demo) return
+
+  const { startDemoTick } = demo
+  const saveAs = { key: getDemoBookmarksKey(demo), map: demo.header.map }
+  updateStored<SavedBookmarks>('bookmarks', saved =>
+    changeSavedBookmarks(saved, saveAs, demoTicks => change(demoTicks, tick => tick + startDemoTick))
+  ).catch(console.error)
+}
+
 export const toggleBookmarkAction = async (tick?: number) => {
   try {
     if (!useInstance.getState().parsedDemo) return
@@ -1050,10 +1133,11 @@ export const toggleBookmarkAction = async (tick?: number) => {
     const bookmarks = getState().bookmarks
 
     if (bookmarks.includes(currentTick)) {
-      dispatch({ type: 'REMOVE_BOOKMARK', payload: currentTick })
+      removeBookmarkAction(currentTick)
       addEventHistoryAction('removeBookmark', `Tick ${currentTick}`)
     } else {
       dispatch({ type: 'ADD_BOOKMARK', payload: currentTick })
+      persistBookmarks((demoTicks, toDemoTick) => union(demoTicks, [toDemoTick(currentTick)]))
       addEventHistoryAction('addBookmark', `Tick ${currentTick}`)
     }
   } catch (error) {
@@ -1064,6 +1148,7 @@ export const toggleBookmarkAction = async (tick?: number) => {
 export const removeBookmarkAction = async (tick: number) => {
   try {
     dispatch({ type: 'REMOVE_BOOKMARK', payload: tick })
+    persistBookmarks((demoTicks, toDemoTick) => without(demoTicks, toDemoTick(tick)))
   } catch (error) {
     console.error(error)
   }
@@ -1072,6 +1157,7 @@ export const removeBookmarkAction = async (tick: number) => {
 export const clearBookmarksAction = async () => {
   try {
     dispatch({ type: 'CLEAR_BOOKMARKS' })
+    persistBookmarks(() => [])
     addEventHistoryAction('clearBookmarks')
   } catch (error) {
     console.error(error)

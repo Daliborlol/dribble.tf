@@ -1,3 +1,4 @@
+import { ResetSettings } from '@components/UI/ResetSettings'
 import { TogglePanel, TogglePanelButton } from '@components/UI/Shared/TogglePanel'
 import { Option, SliderOption, ToggleOption } from '@components/UI/Shared/SettingsOptions'
 import {
@@ -355,6 +356,8 @@ export const SettingsPanel = () => {
             value={settings.ui.killfeedSeekBuffer}
             onChange={value => updateSettingsOption('ui.killfeedSeekBuffer', value)}
           />
+
+          <ResetSettings />
         </div>
       </TogglePanel>
     </div>

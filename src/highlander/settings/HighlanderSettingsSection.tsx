@@ -72,8 +72,6 @@ const applyPreset = (key: PresetKey) => {
 }
 
 export const HighlanderSettingsSection = () => {
-  // Select the whole settings object: the reducer gives it a new identity on every change, while nested
-  // objects such as settings.highlander keep theirs (shallow clone).
   const settings = useStore(state => state.settings)
   const hl = settings.highlander
 

@@ -164,6 +164,7 @@ export interface CachedDemo {
 
 export class AsyncParser {
   buffer: ArrayBuffer
+  fileSize: number // kept because `buffer` is detached once the worker has it
   header!: Header
   playerCache!: PlayerCache
   nextMappedPlayer = 0
@@ -201,6 +202,7 @@ export class AsyncParser {
 
   constructor(buffer: ArrayBuffer, progressCallback: (progress: number) => void) {
     this.buffer = buffer
+    this.fileSize = buffer.byteLength
     this.progressCallback = progressCallback
   }
 

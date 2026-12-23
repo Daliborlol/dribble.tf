@@ -36,6 +36,7 @@ import {
   SavedSetup,
   SETUP_STORAGE_VERSION,
   SceneMode,
+  SettingsTab,
   StickerDefinition,
   StickerAnnotation,
   UIPanelType,
@@ -1024,6 +1025,14 @@ export const toggleUIPanelAction = async (name: UIPanelType, active?: boolean) =
 export const popUIPanelAction = async () => {
   try {
     dispatch({ type: 'POP_UI_PANEL' })
+  } catch (error) {
+    console.error(error)
+  }
+}
+
+export const setSettingsTabAction = async (tab: SettingsTab) => {
+  try {
+    dispatch({ type: 'SET_SETTINGS_TAB', payload: tab })
   } catch (error) {
     console.error(error)
   }

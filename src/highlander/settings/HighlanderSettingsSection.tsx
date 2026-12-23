@@ -1,11 +1,18 @@
-// The "Highlander" block of the settings panel (contract section 6.3). Every control writes through
-// updateSettingsOptionAction('highlander.<path>', value).
+// The Highlander rows of the settings panel (contract section 6.3), one component per place in its tabs. Every control
+// writes through updateSettingsOptionAction('highlander.<path>', value).
 
 import { get } from 'lodash'
 
-import { SelectOption, SliderOption, ToggleOption } from '@components/UI/Shared/SettingsOptions'
+import {
+  SectionTitle,
+  SelectOption,
+  SliderOption,
+  ToggleOption,
+} from '@components/UI/Shared/SettingsOptions'
 import { useStore } from '@zus/store'
 import { updateSettingsOptionAction } from '@zus/actions'
+import { cn } from '@utils/styling'
+import { useHlSetting } from '@highlander/extras/hooks'
 import { EFFECT_PRESETS, HighlanderSettings, type ViewStyle } from '@highlander/settings'
 import { applyViewStyle, currentViewStyle, VIEW_STYLE_LABELS } from '@highlander/view/viewStyle'
 
@@ -71,31 +78,45 @@ const applyPreset = (key: PresetKey) => {
   for (const [path, value] of Object.entries(EFFECT_PRESETS[key])) update(path, value)
 }
 
-export const HighlanderSettingsSection = () => {
-  const settings = useStore(state => state.settings)
-  const hl = settings.highlander
+const HlToggle = ({ label, path, keyCode }: { label: string; path: string; keyCode?: string }) => (
+  <ToggleOption
+    label={label}
+    keyCode={keyCode}
+    checked={!!useHlSetting(path)}
+    onChange={checked => update(path, checked)}
+  />
+)
 
-  if (!hl) return null
+const toggle = (label: string, path: string, keyCode?: string) => (
+  <HlToggle label={label} path={path} keyCode={keyCode} />
+)
 
-  const toggle = (label: string, path: string, keyCode?: string) => (
-    <ToggleOption
-      label={label}
-      keyCode={keyCode}
-      checked={!!get(hl, path)}
-      onChange={checked => update(path, checked)}
-    />
-  )
-
-  const preset = currentPreset(hl)
-  const viewStyle = currentViewStyle(settings)
-  const view = hl.view
+/** Rows that need Highlander on: greyed while it is off, but still there to be set. */
+const HlRows = ({ children }: { children: React.ReactNode }) => {
+  const on = useHlSetting<boolean>('enabled')
 
   return (
-    <>
-      <div className="mb-4 mt-16 text-xs font-black uppercase opacity-60">Highlander</div>
+    <div
+      className={cn(!on && 'opacity-40')}
+      title={on ? undefined : 'Needs the Highlander features (General)'}
+    >
+      {children}
+    </div>
+  )
+}
 
-      {toggle('Highlander features (applies on next demo load)', 'enabled')}
+export const HlMasterSwitch = () => toggle('Highlander features (applies on next demo load)', 'enabled')
 
+//
+// ─── HUD ────────────────────────────────────────────────────────────────────────
+//
+
+export const HlViewStyleSettings = () => {
+  const settings = useStore(state => state.settings)
+  const viewStyle = currentViewStyle(settings)
+
+  return (
+    <HlRows>
       <SelectOption<ViewStyle | 'custom'>
         label="View style"
         keyCode="H"
@@ -105,93 +126,77 @@ export const HighlanderSettingsSection = () => {
           if (value !== 'custom') applyViewStyle(value)
         }}
       />
+      {toggle('Hide controls while playing', 'view.autoHideControls')}
+    </HlRows>
+  )
+}
 
-      {view && (
-        <div className="ml-3">
-          <SelectOption
-            label="- Nameplates for"
-            value={view.plates}
-            options={PLATES_OPTIONS}
-            onChange={value => update('view.plates', value)}
-          />
-          <SelectOption
-            label="- Nameplate tags"
-            value={view.plateTags}
-            options={PLATE_TAGS_OPTIONS}
-            onChange={value => update('view.plateTags', value)}
-          />
-          <SelectOption
-            label="- Building labels"
-            value={view.buildingLabels}
-            options={BUILDING_LABEL_OPTIONS}
-            onChange={value => update('view.buildingLabels', value)}
-          />
-          <SliderOption
-            label="- Heal beam width"
-            min={0.25}
-            max={1}
-            step={0.05}
-            value={view.healBeamScale}
-            onChange={value => update('view.healBeamScale', value)}
-          />
-          <SelectOption
-            label="- Control point markers"
-            value={view.objectiveMarkers}
-            options={OBJECTIVE_MARKER_OPTIONS}
-            onChange={value => update('view.objectiveMarkers', value)}
-          />
-          {toggle('- Kit respawn rings', 'view.respawnRings')}
-          {toggle('- Player columns', 'view.playerColumns', 'P')}
-          {toggle('- Hide controls while playing', 'view.autoHideControls')}
-        </div>
-      )}
+export const HlHudSettings = () => (
+  <HlRows>
+    {toggle('Player columns', 'view.playerColumns', 'P')}
+    <div className="ml-3">
+      {toggle('- Compact player list', 'hud.compactStatuses')}
+      {toggle('- Status badges', 'hud.statusBadges')}
+      {toggle('- Medic panel', 'hud.medicPanel')}
+    </div>
+    {toggle('Scoreboard', 'hud.scoreboard', 'Tab')}
+    {toggle('Objective HUD', 'hud.objective')}
+    {toggle('Round banner', 'hud.roundBanner')}
+  </HlRows>
+)
 
-      <SelectOption<PresetKey | 'custom'>
-        label="Effects preset"
-        value={preset}
-        options={
-          preset === 'custom'
-            ? [...PRESET_OPTIONS, { label: 'Custom', value: 'custom' }]
-            : PRESET_OPTIONS
-        }
-        onChange={value => {
-          if (value !== 'custom') applyPreset(value)
-        }}
-      />
+export const HlKillfeedSettings = () => (
+  <HlRows>
+    <SliderOption
+      label="Killfeed lines"
+      min={3}
+      max={12}
+      step={1}
+      value={useHlSetting<number>('hud.killfeedMaxLines')}
+      onChange={value => update('hud.killfeedMaxLines', value)}
+    />
 
-      {toggle('Condition effects', 'players.conditions')}
-      {hl.players.conditions && (
-        <div className="ml-3">
-          {toggle('- Uber', 'players.fxUber')}
-          {toggle('- Crit and buffs', 'players.fxCrit')}
-          {toggle('- Debuffs', 'players.fxDebuffs')}
-          {toggle('- Overheal and teleport', 'players.fxOverheal')}
-        </div>
-      )}
+    {toggle('Show Dead Ringer fakes', 'hud.killfeedFeignDeaths')}
+    {toggle('Objective lines in killfeed', 'hud.killfeedObjectives')}
+  </HlRows>
+)
 
-      {toggle('Cloak fade', 'players.cloak')}
-      {hl.players.cloak && (
-        <div className="ml-3">
-          <SliderOption
-            label="- Cloak visibility"
-            min={0.05}
-            max={0.5}
-            step={0.05}
-            value={hl.players.cloakFloor}
-            onChange={value => update('players.cloakFloor', value)}
-          />
-        </div>
-      )}
+export const HlTimelineSettings = () => (
+  <HlRows>
+    {toggle('Timeline markers', 'hud.timelineMarkers', '[ ]')}
+    {useHlSetting<boolean>('hud.timelineMarkers') && (
+      <div className="ml-3">
+        {toggle('- Medic markers', 'hud.timelineMedic')}
+        {toggle('- Objective markers', 'hud.timelineObjective')}
+        {toggle('- Spy markers', 'hud.timelineSpy')}
+        {toggle('- Engineer markers', 'hud.timelineEngineer')}
+        {toggle('- Rounds and kills', 'hud.timelineKills')}
+      </div>
+    )}
+  </HlRows>
+)
 
+//
+// ─── PLAYERS ────────────────────────────────────────────────────────────────────
+//
+
+export const HlNameplateSettings = () => {
+  const { players, view } = useStore(state => state.settings.highlander)
+
+  return (
+    <HlRows>
       <SelectOption
-        label="Disguise view"
-        keyCode="I"
-        value={hl.players.disguiseView}
-        options={DISGUISE_VIEW_OPTIONS}
-        onChange={value => update('players.disguiseView', value)}
+        label="Nameplates for"
+        value={view.plates}
+        options={PLATES_OPTIONS}
+        onChange={value => update('view.plates', value)}
       />
-
-      {toggle('Player glow through walls', 'players.xrayGlow', 'X')}
+      <SelectOption
+        label="Nameplate tags"
+        value={view.plateTags}
+        options={PLATE_TAGS_OPTIONS}
+        onChange={value => update('view.plateTags', value)}
+      />
       {toggle('Nameplate extras', 'players.nameplateExtras')}
       {toggle('Weapon icon on nameplates', 'players.nameplateWeapon')}
 
@@ -201,38 +206,179 @@ export const HighlanderSettingsSection = () => {
         max={6000}
         step={250}
         inputClassName="w-16"
-        value={hl.players.nameplateFadeDistance}
+        value={players.nameplateFadeDistance}
         onChange={value => update('players.nameplateFadeDistance', value)}
       />
+    </HlRows>
+  )
+}
 
-      {toggle('Buildings', 'buildings.enabled')}
-      {hl.buildings.enabled && (
+export const HlPlayerSettings = () => {
+  const { players } = useStore(state => state.settings.highlander)
+
+  return (
+    <HlRows>
+      {toggle('Player glow through walls', 'players.xrayGlow', 'X')}
+
+      <SelectOption
+        label="Disguise view"
+        keyCode="I"
+        value={players.disguiseView}
+        options={DISGUISE_VIEW_OPTIONS}
+        onChange={value => update('players.disguiseView', value)}
+      />
+
+      {toggle('Cloak fade', 'players.cloak')}
+      {players.cloak && (
         <div className="ml-3">
-          {toggle('- Labels', 'buildings.labels')}
-          {toggle('- Sentry range', 'buildings.sentryRange')}
-          {toggle('- Blueprints', 'buildings.blueprints')}
+          <SliderOption
+            label="- Cloak visibility"
+            min={0.05}
+            max={0.5}
+            step={0.05}
+            value={players.cloakFloor}
+            onChange={value => update('players.cloakFloor', value)}
+          />
         </div>
       )}
+    </HlRows>
+  )
+}
 
-      {toggle('Extra projectiles', 'projectiles.extraTypes')}
-      {toggle('Crit glow', 'projectiles.critGlow')}
-      {toggle('Explosions', 'projectiles.explosions')}
-      {toggle('Tracers', 'projectiles.tracers')}
-      {toggle('Flames', 'projectiles.flames')}
-      {toggle('Airblast', 'projectiles.airblast')}
+//
+// ─── EFFECTS ────────────────────────────────────────────────────────────────────
+//
 
-      {toggle('Sniper dots', 'sniper.dots')}
-      {toggle('Laser beams', 'sniper.beams')}
+export const HlEffectsSettings = () => {
+  const hl = useStore(state => state.settings.highlander)
+  const preset = currentPreset(hl)
 
+  return (
+    <>
+      <SectionTitle>Players</SectionTitle>
+      <HlRows>
+        <SelectOption<PresetKey | 'custom'>
+          label="Effects preset"
+          value={preset}
+          options={
+            preset === 'custom'
+              ? [...PRESET_OPTIONS, { label: 'Custom', value: 'custom' }]
+              : PRESET_OPTIONS
+          }
+          onChange={value => {
+            if (value !== 'custom') applyPreset(value)
+          }}
+        />
+
+        {toggle('Condition effects', 'players.conditions')}
+        {hl.players.conditions && (
+          <div className="ml-3">
+            {toggle('- Uber', 'players.fxUber')}
+            {toggle('- Crit and buffs', 'players.fxCrit')}
+            {toggle('- Debuffs', 'players.fxDebuffs')}
+            {toggle('- Overheal and teleport', 'players.fxOverheal')}
+          </div>
+        )}
+
+        <SliderOption
+          label="Heal beam width"
+          min={0.25}
+          max={1}
+          step={0.05}
+          value={hl.view.healBeamScale}
+          onChange={value => update('view.healBeamScale', value)}
+        />
+      </HlRows>
+
+      <SectionTitle>Combat</SectionTitle>
+      <HlRows>
+        {toggle('Extra projectiles', 'projectiles.extraTypes')}
+        {toggle('Crit glow', 'projectiles.critGlow')}
+        {toggle('Explosions', 'projectiles.explosions')}
+        {toggle('Tracers', 'projectiles.tracers')}
+        {toggle('Flames', 'projectiles.flames')}
+        {toggle('Airblast', 'projectiles.airblast')}
+
+        {toggle('Sniper dots', 'sniper.dots')}
+        {toggle('Laser beams', 'sniper.beams')}
+      </HlRows>
+
+      <SectionTitle>Buildings</SectionTitle>
+      <HlRows>
+        {toggle('Buildings', 'buildings.enabled')}
+        {hl.buildings.enabled && (
+          <div className="ml-3">
+            {toggle('- Labels', 'buildings.labels')}
+            <SelectOption
+              label="- Labels for"
+              value={hl.view.buildingLabels}
+              options={BUILDING_LABEL_OPTIONS}
+              onChange={value => update('view.buildingLabels', value)}
+            />
+            {toggle('- Sentry range', 'buildings.sentryRange')}
+            {toggle('- Blueprints', 'buildings.blueprints')}
+          </div>
+        )}
+      </HlRows>
+    </>
+  )
+}
+
+//
+// ─── MAP ────────────────────────────────────────────────────────────────────────
+//
+
+/** These four work with Highlander off too. */
+export const HlMapSettings = () => (
+  <>
+    <SliderOption
+      label="Map brightness"
+      min={0.5}
+      max={2}
+      step={0.05}
+      value={useHlSetting<number>('map.brightness')}
+      onChange={value => update('map.brightness', value)}
+    />
+    {toggle('Fog', 'map.fog')}
+    {toggle('Map props', 'map.staticProps')}
+    {toggle('Respawn room walls', 'map.respawnVisualizers')}
+  </>
+)
+
+export const HlMapObjectSettings = () => (
+  <HlRows>
+    {toggle('Moving doors', 'map.movers')}
+    <SelectOption
+      label="Control point markers"
+      value={useHlSetting<HighlanderSettings['view']['objectiveMarkers']>('view.objectiveMarkers')}
+      options={OBJECTIVE_MARKER_OPTIONS}
+      onChange={value => update('view.objectiveMarkers', value)}
+    />
+    {toggle('Pickups', 'map.pickups')}
+    {toggle('Kit respawn rings', 'view.respawnRings')}
+    {toggle('Dropped items', 'map.drops')}
+    {toggle('Death markers', 'map.deathMarkers')}
+  </HlRows>
+)
+
+//
+// ─── POV ────────────────────────────────────────────────────────────────────────
+//
+
+export const HlPovSettings = () => {
+  const { pov } = useStore(state => state.settings.highlander)
+
+  return (
+    <HlRows>
       {toggle('Viewmodel', 'pov.viewmodel', 'V')}
-      {hl.pov.viewmodel && (
+      {pov.viewmodel && (
         <div className="ml-3">
           <SliderOption
             label="- Viewmodel FOV"
             min={54}
             max={90}
             step={1}
-            value={hl.pov.viewmodelFov}
+            value={pov.viewmodelFov}
             onChange={value => update('pov.viewmodelFov', value)}
           />
           {toggle('- Minimal viewmodels', 'pov.minimalViewmodel')}
@@ -244,14 +390,14 @@ export const HighlanderSettingsSection = () => {
       {toggle('Scope overlay', 'pov.scopeOverlay')}
       {toggle('Weapon HUD', 'pov.weaponHud')}
       {toggle('Damage numbers', 'pov.damageNumbers')}
-      {hl.pov.damageNumbers && (
+      {pov.damageNumbers && (
         <div className="ml-3">
           <SliderOption
             label="- Combine hits within (s)"
             min={0}
             max={2}
             step={0.05}
-            value={hl.pov.damageBatchSeconds}
+            value={pov.damageBatchSeconds}
             onChange={value => update('pov.damageBatchSeconds', value)}
           />
         </div>
@@ -262,57 +408,10 @@ export const HighlanderSettingsSection = () => {
 
       <SelectOption
         label="When the POV player dies"
-        value={hl.pov.deadPov}
+        value={pov.deadPov}
         options={DEAD_POV_OPTIONS}
         onChange={value => update('pov.deadPov', value)}
       />
-
-      {toggle('Objective HUD', 'hud.objective')}
-      {toggle('Compact player list', 'hud.compactStatuses')}
-      {toggle('Status badges', 'hud.statusBadges')}
-      {toggle('Medic panel', 'hud.medicPanel')}
-      {toggle('Scoreboard', 'hud.scoreboard', 'Tab')}
-      {toggle('Round banner', 'hud.roundBanner')}
-
-      <SliderOption
-        label="Killfeed lines"
-        min={3}
-        max={12}
-        step={1}
-        value={hl.hud.killfeedMaxLines}
-        onChange={value => update('hud.killfeedMaxLines', value)}
-      />
-
-      {toggle('Show Dead Ringer fakes', 'hud.killfeedFeignDeaths')}
-      {toggle('Objective lines in killfeed', 'hud.killfeedObjectives')}
-
-      {toggle('Timeline markers', 'hud.timelineMarkers', '[ ]')}
-      {hl.hud.timelineMarkers && (
-        <div className="ml-3">
-          {toggle('- Medic markers', 'hud.timelineMedic')}
-          {toggle('- Objective markers', 'hud.timelineObjective')}
-          {toggle('- Spy markers', 'hud.timelineSpy')}
-          {toggle('- Engineer markers', 'hud.timelineEngineer')}
-          {toggle('- Rounds and kills', 'hud.timelineKills')}
-        </div>
-      )}
-
-      {toggle('Moving doors', 'map.movers')}
-      {toggle('Pickups', 'map.pickups')}
-      {toggle('Respawn room walls', 'map.respawnVisualizers')}
-      {toggle('Death markers', 'map.deathMarkers')}
-      {toggle('Dropped items', 'map.drops')}
-      {toggle('Fog', 'map.fog')}
-      {toggle('Map props', 'map.staticProps')}
-
-      <SliderOption
-        label="Map brightness"
-        min={0.5}
-        max={2}
-        step={0.05}
-        value={hl.map.brightness}
-        onChange={value => update('map.brightness', value)}
-      />
-    </>
+    </HlRows>
   )
 }

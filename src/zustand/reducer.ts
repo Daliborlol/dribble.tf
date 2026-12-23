@@ -261,6 +261,9 @@ const reducers = (state: StoreState, action: StoreAction) => {
         },
       }
 
+    case 'SET_SETTINGS_TAB':
+      return { ...state, ui: { ...state.ui, settingsTab: action.payload } }
+
     case 'SET_HUD_HIDDEN':
       return { ...state, ui: { ...state.ui, hudHidden: action.payload } }
 

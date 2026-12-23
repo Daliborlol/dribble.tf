@@ -5,8 +5,8 @@
 // of one player on one victim in one tick are one number (a shotgun's pellets), and with pov.damageBatchSeconds also
 // the hits that follow each other within that time (a minigun, afterburn). A newer number pushes the older ones of its
 // victim up, so fast hits stack instead of covering each other. Like the game's, the numbers keep their screen size and
-// draw over walls and the viewmodel. Everything is a pure function of the extras, the base caches and tickF (D12), so a
-// seek shows the numbers of the hits before it.
+// draw over walls and the viewmodel. Everything is a pure function of the extras, the base caches, tickF and the camera
+// (D12), so a seek shows the numbers of the hits before it.
 //
 // One instanced quad per glyph from a canvas atlas: one draw call, nothing while no number shows.
 
@@ -41,6 +41,9 @@ const RISE_PX = 70
 const CRIT_SCALE = 1.4
 /** Distance between two stacked numbers as a share of their height: the glyph cells have empty space around them. */
 const STACK_STEP = 0.8
+/** The digits' share of a number's height, and of its width: closer than that and two numbers cover each other. */
+const INK_HEIGHT = 0.6
+const INK_WIDTH = 0.9
 const REFERENCE_HEIGHT = 1080
 
 const GLYPHS = '-0123456789'
@@ -67,6 +70,8 @@ export interface DamageNumber {
 }
 
 const scaleOf = (n: DamageNumber) => (n.crit > 0 ? CRIT_SCALE : 1)
+const textOf = (n: DamageNumber) => `-${Math.min(n.damage, MAX_DAMAGE)}`
+const widthOf = (n: DamageNumber) => textOf(n).length * GLYPH_HEIGHT_PX * ADVANCE * scaleOf(n)
 
 /** The numbers showing at tickF, oldest first; at most MAX_NUMBERS, the newest. `p` is the POV subject. */
 export function damageNumbersAt(x: HighlanderExtras, demo: AsyncParser, p: number, tickF: number, batchSeconds = 0): DamageNumber[] {
@@ -111,6 +116,39 @@ export function damageNumbersAt(x: HighlanderExtras, demo: AsyncParser, p: numbe
     }
   }
   return out.reverse()
+}
+
+const _at = new THREE.Vector3()
+const _screenX = new Float64Array(MAX_NUMBERS)
+const _screenY = new Float64Array(MAX_NUMBERS)
+
+/**
+ * Raises older numbers off the newer ones of their victim that still cover them on the screen. Each number hangs where
+ * the victim was at its own hit, so when he goes up or comes closer the stacking of damageNumbersAt is not enough.
+ */
+export function uncoverNumbers(numbers: DamageNumber[], camera: THREE.Camera, aspect: number) {
+  camera.updateWorldMatrix(true, false)
+  for (let i = numbers.length - 1; i >= 0; i--) {
+    const n = numbers[i]
+    _at.set(n.x, n.y, n.z).applyMatrix4(camera.matrixWorldInverse)
+    // NaN at or behind the eye: covers nothing
+    const half = _at.z < -1 ? REFERENCE_HEIGHT / 2 : NaN
+    _at.applyMatrix4(camera.projectionMatrix)
+    _screenX[i] = _at.x * half * aspect
+    _screenY[i] = _at.y * half + n.rise
+    for (let k = i + 1; k < numbers.length; k++) {
+      const newer = numbers[k]
+      if (newer.victim !== n.victim) continue
+      if (!(Math.abs(_screenX[k] - _screenX[i]) < (INK_WIDTH * (widthOf(newer) + widthOf(n))) / 2)) continue
+      const clear = (INK_HEIGHT * GLYPH_HEIGHT_PX * (scaleOf(newer) + scaleOf(n))) / 2
+      if (Math.abs(_screenY[k] - _screenY[i]) > clear - 0.01) continue
+      const lift = _screenY[k] + clear - _screenY[i]
+      n.rise += lift
+      _screenY[i] += lift
+      // It may cover another one now. It only ever goes up, so this ends
+      k = i
+    }
+  }
 }
 
 function makeAtlas(): THREE.CanvasTexture {
@@ -240,6 +278,7 @@ export const DamageNumbersLayer = React.memo(() => {
       mesh.visible = false
       return
     }
+    if (numbers.length > 1) uncoverNumbers(numbers, state.camera, state.size.width / state.size.height)
     const scale = state.size.height / REFERENCE_HEIGHT
     const glyphH = GLYPH_HEIGHT_PX * scale
     const glyphW = (glyphH * CELL_W) / CELL_H
@@ -252,7 +291,7 @@ export const DamageNumbersLayer = React.memo(() => {
     const glyph = mesh.geometry.getAttribute('iGlyph') as THREE.InstancedBufferAttribute
     let count = 0
     for (const n of numbers) {
-      const text = `-${Math.min(n.damage, MAX_DAMAGE)}`
+      const text = textOf(n)
       const step = glyphH * ADVANCE * scaleOf(n)
       const alpha = n.age < FADE_FROM ? 1 : 1 - (n.age - FADE_FROM) / (1 - FADE_FROM)
       for (let i = 0; i < text.length && count < MAX_GLYPHS; i++, count++) {

@@ -141,7 +141,7 @@ export const HighlanderSettingsSection = () => {
             onChange={value => update('view.objectiveMarkers', value)}
           />
           {toggle('- Kit respawn rings', 'view.respawnRings')}
-          {toggle('- Player columns', 'view.playerColumns')}
+          {toggle('- Player columns', 'view.playerColumns', 'P')}
           {toggle('- Hide controls while playing', 'view.autoHideControls')}
         </div>
       )}

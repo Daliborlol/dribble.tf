@@ -114,6 +114,11 @@ export const CanvasKeyHandler = () => {
             toggleSetting('ui.playerOutlines', 'Player outlines')
             break
 
+          case 't':
+            if (isMobile || event.repeat) break // Phones never show the chat
+            toggleSetting('ui.showChat', 'Chat')
+            break
+
           case 'b':
             if (event.repeat) break
             toggleBookmarkAction()
@@ -156,6 +161,11 @@ export const CanvasKeyHandler = () => {
           case '4':
             if (!highlanderOn() || event.repeat) break
             toggleSetting('highlander.pov.chase', 'Chase camera')
+            break
+
+          case 'p':
+            if (!highlanderOn() || event.repeat) break
+            toggleSetting('highlander.view.playerColumns', 'Player columns')
             break
 
           case 'h':

@@ -339,6 +339,7 @@ export const SettingsPanel = () => {
           />
           <ToggleOption
             label="Show Chat"
+            keyCode="T"
             checked={settings.ui.showChat}
             onChange={checked => updateSettingsOption('ui.showChat', checked)}
           />

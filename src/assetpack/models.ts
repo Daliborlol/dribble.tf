@@ -1,7 +1,9 @@
 // World models from the pack (asset contract 12.4). One cache entry per model key, reference-counted, with
 // one template per drawn skin: the source GLB scene (geometry shared by every copy), its materials cloned per skin
 // with that skin's textures bound and its shaders compiled. instantiate(skin) clones the template (own bones
-// when skinned). At zero references the entry disposes its geometry, its materials and its texture bindings.
+// when skinned). At zero references the entry disposes its geometry, its materials and its texture bindings,
+// except that the last IDLE_WEAPONS weapon models stay loaded: a player switching weapons drops and takes back
+// the same few models all the time.
 //
 // Copies are in Source units and axes: +X forward, +Z up, as scene space (a wrapper group turns the GLB's
 // glTF axes back; the copy's own position, rotation and scale are free for the caller). Non-default
@@ -11,6 +13,8 @@ import { useEffect, useState, useSyncExternalStore } from 'react'
 import { useThree } from '@react-three/fiber'
 import { Group } from 'three'
 import type { AnimationClip, Camera, Material, Matrix4, Mesh, Object3D, Scene, WebGLRenderer } from 'three'
+
+import { subscribeSettings } from '@zus/store'
 
 import { getAssetSetting, useAssetSetting } from './hooks'
 import { getAssetItem, loadPackItem, releaseAssetItem, subscribeAssetItems } from './items'
@@ -62,10 +66,11 @@ const modelItem = (key: string): PackModelItem | null => {
   return item && item.kind === 'model' && typeof item.file === 'string' ? item : null
 }
 
+const modelsOn = () => getAssetPackState().status === 'ready' && getAssetSetting('enabled') && getAssetSetting('models')
+
 /** Pack ready, assets.enabled and assets.models on, the item listed and not failed. */
 export function packModelListed(key: string): boolean {
-  if (getAssetPackState().status !== 'ready') return false
-  if (!getAssetSetting('enabled') || !getAssetSetting('models')) return false
+  if (!modelsOn()) return false
   if (!modelItem(key)) return false
   return getAssetItem(key)?.state !== 'failed'
 }
@@ -85,7 +90,10 @@ function drawnSkins(info: PackModelItem): number[] {
 
 interface Entry {
   refs: number
+  renderer: WebGLRenderer
   promise: Promise<PackModelHandle | null>
+  /** `promise` holds a handle: loaded, bound and compiled. */
+  ready: boolean
   model: PackModel | null
   /** By skin number. */
   templates: Map<number, Object3D>
@@ -95,6 +103,13 @@ interface Entry {
 }
 
 const cache = new Map<string, Entry>()
+
+/** Weapon models nobody holds that stay loaded, about 0.7 MB each (a 9v9 match uses about 50 in all). */
+const IDLE_WEAPONS = 32
+const WEAPON_ROLES = ['viewmodel:weapon', 'weapon:world']
+/** Keys of the cached entries without references, longest idle first. */
+const idle = new Set<string>()
+let watchingSettings = false
 
 function collectMaterials(root: Object3D): Material[] {
   const out = new Set<Material>()
@@ -159,6 +174,36 @@ function disposeEntry(key: string, entry: Entry) {
   releaseAssetItem(key)
 }
 
+function drop(key: string, entry: Entry) {
+  idle.delete(key)
+  cache.delete(key)
+  disposeEntry(key, entry)
+}
+
+function dropIdle(when: (entry: Entry) => boolean) {
+  for (const key of Array.from(idle)) {
+    const entry = cache.get(key)
+    if (entry && when(entry)) drop(key, entry)
+  }
+}
+
+/** Keeps an entry whose last reference went, when it is a loaded weapon; false: the caller drops it. */
+function keepIdle(key: string, entry: Entry): boolean {
+  if (!entry.ready || !packModelListed(key) || !WEAPON_ROLES.includes(modelItem(key)?.role ?? '')) return false
+  if (!watchingSettings) {
+    watchingSettings = true
+    subscribeSettings(() => {
+      if (idle.size && !modelsOn()) dropIdle(() => true)
+    })
+  }
+  idle.add(key)
+  if (idle.size > IDLE_WEAPONS) {
+    const oldest: string = idle.values().next().value!
+    drop(oldest, cache.get(oldest)!)
+  }
+  return true
+}
+
 async function build(key: string, entry: Entry, renderer: WebGLRenderer, scene: Scene, camera: Camera) {
   const info = modelItem(key)
   if (!info) return null
@@ -193,6 +238,7 @@ async function build(key: string, entry: Entry, renderer: WebGLRenderer, scene: 
     await warmUpObject(renderer, template, camera, scene)
     if (entry.disposed) return null
   }
+  entry.ready = true
   const templates = entry.templates
   const handle: PackModelHandle = {
     key,
@@ -219,9 +265,11 @@ export function acquirePackModel(
   scene: Scene,
   camera: Camera
 ): Promise<PackModelHandle | null> {
+  // idle models live on the renderer that drew them (a remounted canvas brings a new one)
+  dropIdle(entry => entry.renderer !== renderer)
   let entry = cache.get(key)
   if (!entry) {
-    const created: Entry = { refs: 0, promise: Promise.resolve(null), model: null, templates: new Map(), bindings: [], shadings: [], disposed: false }
+    const created: Entry = { refs: 0, renderer, promise: Promise.resolve(null), ready: false, model: null, templates: new Map(), bindings: [], shadings: [], disposed: false }
     created.promise = (packModelListed(key) ? build(key, created, renderer, scene, camera) : Promise.resolve(null)).catch(error => {
       console.warn(`[assets] ${key}: ${error instanceof Error ? error.message : String(error)}; using the fallback`)
       return null
@@ -233,6 +281,7 @@ export function acquirePackModel(
       if (!handle && cache.get(key) === created && created.refs <= 0) cache.delete(key)
     })
   }
+  idle.delete(key)
   entry.refs++
   return entry.promise
 }
@@ -241,9 +290,8 @@ export function releasePackModel(key: string): void {
   const entry = cache.get(key)
   if (!entry) return
   entry.refs--
-  if (entry.refs > 0) return
-  cache.delete(key)
-  disposeEntry(key, entry)
+  if (entry.refs > 0 || keepIdle(key, entry)) return
+  drop(key, entry)
 }
 
 const getPackState = getAssetPackState

@@ -12,7 +12,6 @@ import {
 import { getState } from '@zus/store'
 import { loadUrlDemoAction, resolveUrlDemoAction } from '@utils/embed'
 import { openPastedMatchLink } from '@utils/matchLink'
-import { clearNotice } from '@utils/notice'
 
 // Completely disable right clicks cause it's kinda annoying when interacting with UI elements,
 // except in text fields, where the menu has paste and spellcheck
@@ -20,12 +19,6 @@ const blockContextMenu = (event: MouseEvent) => {
   const target = event.target as HTMLElement | null
   if (target?.closest?.('input, textarea, [contenteditable="true"]')) return
   event.preventDefault()
-}
-
-// Opening a setup link in a tab that already shows the viewer only changes the hash
-const openSetupFromHash = () => {
-  clearNotice()
-  bootstrapSharedSetupFromHashAction()
 }
 
 class App extends React.Component {
@@ -53,7 +46,8 @@ class App extends React.Component {
     await loadEmptySceneMapAction(urlDemo?.map ?? sharedSetup?.map ?? getState().scene.map)
 
     this.setState({ isReady: true })
-    window.addEventListener('hashchange', openSetupFromHash)
+    // Opening a setup link in a tab that already shows the viewer only changes the hash
+    window.addEventListener('hashchange', bootstrapSharedSetupFromHashAction)
 
     // Only once the viewer is mounted — the download progress overlay lives there.
     if (urlDemo) {
@@ -65,7 +59,7 @@ class App extends React.Component {
   componentWillUnmount() {
     window.removeEventListener('contextmenu', blockContextMenu)
     window.removeEventListener('paste', openPastedMatchLink)
-    window.removeEventListener('hashchange', openSetupFromHash)
+    window.removeEventListener('hashchange', bootstrapSharedSetupFromHashAction)
   }
 
   //

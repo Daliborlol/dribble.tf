@@ -256,7 +256,10 @@ export const loadEmptySceneMapAction = async (mapName: string) => {
 
     if (!boundariesWithCenter?.boundaryMin || !boundariesWithCenter?.boundaryMax) {
       // Every converted map has a conversion.json, so its request failed; other bounds would misplace the geometry
-      reportError("Couldn't load this map", `The data of ${mapName} did not load. Please try again.`)
+      reportError(
+        "Couldn't load this map",
+        `The data of ${mapName} did not load. Try again, or reload the page.`
+      )
       return
     }
 
@@ -810,11 +813,19 @@ export const applySetupAction = async (
       return false
     }
 
+    clearNotice()
+
     const currentMap = getState().scene.map
     const parsedDemo = useInstance.getState().parsedDemo
 
     if (parsedDemo || currentMap !== setup.map) {
       await loadEmptySceneMapAction(setup.map)
+
+      // Not loaded: the scene on screen is still the one from before, and the setup does not belong on it
+      if (useInstance.getState().parsedDemo || getState().scene.map !== setup.map) {
+        dispatch({ type: 'CLEAR_PENDING_SHARED_SETUP' })
+        return false
+      }
     }
 
     dispatch({

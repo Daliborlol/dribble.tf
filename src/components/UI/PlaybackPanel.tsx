@@ -594,10 +594,13 @@ export const PlaybackPanel = () => {
         <div className="mt-2 flex items-center justify-between">
           {/* Rounds (Jump to round) */}
 
-          <div className={cn('flex items-center text-sm', isMobile && 'flex-wrap gap-y-1')}>
+          <div className="flex min-w-0 items-center text-sm">
             <div className="text-outline mr-2">Round</div>
 
-            <RoundButtons rounds={rounds} isMobile={isMobile} onClickRound={onClickRound} />
+            {/* On phones one line that scrolls sideways: the followed player's card stands right above this panel */}
+            <div className={cn('flex', isMobile && 'mr-2 overflow-x-auto [scrollbar-width:none]')}>
+              <RoundButtons rounds={rounds} isMobile={isMobile} onClickRound={onClickRound} />
+            </div>
           </div>
 
           {/* Duration (Current Time / Total Time) */}

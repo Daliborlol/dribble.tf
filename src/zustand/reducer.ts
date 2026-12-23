@@ -92,7 +92,11 @@ const reducers = (state: StoreState, action: StoreAction) => {
     case 'GO_TO_TICK':
       return {
         ...state,
-        playback: { ...state.playback, tick: clamp(action.payload, 1, state.playback.maxTicks) },
+        // Whole ticks only: a fraction (?tick=1000.5) finds no projectiles
+        playback: {
+          ...state.playback,
+          tick: clamp(Math.round(action.payload) || 1, 1, state.playback.maxTicks),
+        },
       }
 
     case 'PLAYBACK_END_REACHED':

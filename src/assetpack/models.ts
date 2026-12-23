@@ -1,5 +1,5 @@
 // World models from the pack (asset contract 12.4). One cache entry per model key, reference-counted, with
-// one template per skin: the source GLB scene (geometry shared by every copy), its materials cloned per skin
+// one template per drawn skin: the source GLB scene (geometry shared by every copy), its materials cloned per skin
 // with that skin's textures bound and its shaders compiled. instantiate(skin) clones the template (own bones
 // when skinned). At zero references the entry disposes its geometry, its materials and its texture bindings.
 //
@@ -76,11 +76,19 @@ export function packTeamSkin(info: PackModelItem, team: number): number {
   return team === 3 ? pair[1] : pair[0]
 }
 
+/** The skins something draws: skin 0, the team pair and those of the variants (mini sentries). */
+function drawnSkins(info: PackModelItem): number[] {
+  const skins = new Set([0, ...(info.teamSkins ?? [0, 1])])
+  for (const variant of Object.values(info.variants ?? {})) variant.skins?.forEach(skin => skins.add(skin))
+  return Array.from(skins).filter(skin => skin === 0 || skin < info.skins)
+}
+
 interface Entry {
   refs: number
   promise: Promise<PackModelHandle | null>
   model: PackModel | null
-  templates: Object3D[]
+  /** By skin number. */
+  templates: Map<number, Object3D>
   bindings: PackTextureBinding[]
   shadings: CharacterShadingBinding[]
   disposed: boolean
@@ -139,12 +147,12 @@ function disposeEntry(key: string, entry: Entry) {
   entry.disposed = true
   for (const binding of entry.bindings) binding.release()
   for (const binding of entry.shadings) binding.release()
-  for (const template of entry.templates) {
+  for (const template of entry.templates.values()) {
     for (const m of collectMaterials(template)) m.dispose()
     entry.model?.release(template)
   }
   entry.model?.dispose()
-  entry.templates = []
+  entry.templates = new Map()
   entry.bindings = []
   entry.shadings = []
   entry.model = null
@@ -167,8 +175,7 @@ async function build(key: string, entry: Entry, renderer: WebGLRenderer, scene: 
     mergeSkinnedByMaterial(model.gltf.scene)
   }
   prepareSource(model)
-  const skins = Math.max(1, info.skins | 0)
-  for (let skin = 0; skin < skins; skin++) {
+  for (const skin of drawnSkins(info)) {
     const template = skinTemplate(model)
     const binding = await bindPackTextures(template, renderer, { skin })
     const shading = await bindCharacterShading(template, renderer, { skin })
@@ -180,7 +187,7 @@ async function build(key: string, entry: Entry, renderer: WebGLRenderer, scene: 
       model.release(template)
       return null
     }
-    entry.templates.push(template)
+    entry.templates.set(skin, template)
     entry.bindings.push(binding)
     entry.shadings.push(shading)
     await warmUpObject(renderer, template, camera, scene)
@@ -192,7 +199,7 @@ async function build(key: string, entry: Entry, renderer: WebGLRenderer, scene: 
     info,
     clips: model.gltf.animations ?? [],
     instantiate: (skin = 0) => {
-      const template = templates[Math.min(Math.max(0, skin | 0), templates.length - 1)]
+      const template = (templates.get(skin) ?? templates.get(0))!
       const copy = model.skinned ? model.instantiateFrom(template) : template.clone(true)
       copy.traverse(node => {
         if ((node as Mesh).isMesh) freezeGeometryAfterFirstDraw(node as Mesh)
@@ -214,7 +221,7 @@ export function acquirePackModel(
 ): Promise<PackModelHandle | null> {
   let entry = cache.get(key)
   if (!entry) {
-    const created: Entry = { refs: 0, promise: Promise.resolve(null), model: null, templates: [], bindings: [], shadings: [], disposed: false }
+    const created: Entry = { refs: 0, promise: Promise.resolve(null), model: null, templates: new Map(), bindings: [], shadings: [], disposed: false }
     created.promise = (packModelListed(key) ? build(key, created, renderer, scene, camera) : Promise.resolve(null)).catch(error => {
       console.warn(`[assets] ${key}: ${error instanceof Error ? error.message : String(error)}; using the fallback`)
       return null
@@ -305,7 +312,7 @@ export function listPackModels(filter?: string) {
       refs: entry.refs,
       loaded: !!entry.model,
       skinned: entry.model?.skinned ?? null,
-      templates: entry.templates.length,
+      templates: entry.templates.size,
       bound: entry.bindings.reduce((n, b) => n + b.bound, 0),
       failed: entry.bindings.reduce((n, b) => n + b.failed, 0),
       shaded: entry.shadings.reduce((n, b) => n + b.shaded, 0),

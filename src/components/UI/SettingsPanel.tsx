@@ -337,6 +337,11 @@ export const SettingsPanel = () => {
             onChange={checked => updateSettingsOption('ui.showStats', checked)}
           />
           <ToggleOption
+            label="Show Chat"
+            checked={settings.ui.showChat}
+            onChange={checked => updateSettingsOption('ui.showChat', checked)}
+          />
+          <ToggleOption
             label="Show Skybox"
             checked={settings.ui.showSkybox}
             onChange={checked => updateSettingsOption('ui.showSkybox', checked)}

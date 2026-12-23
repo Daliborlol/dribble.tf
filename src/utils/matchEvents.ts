@@ -1,4 +1,5 @@
 import { AsyncParser, CachedDeath } from '@components/Analyse/Data/AsyncParser'
+import type { PlayerRef } from '@components/Analyse/Data/Types'
 import type { HighlanderExtras } from '@highlander/extras/types'
 import { findTicks } from '@highlander/extras/findTicks'
 import { medigunAt } from '@highlander/extras/getters'
@@ -10,10 +11,12 @@ import { eventsOf, teamNameAt } from '@highlander/objectives/stopwatch'
 export interface MatchKillEvent {
   type: 'kill'
   tick: number
+  /** null for self-kills and deaths without a killer */
   killer: CachedDeath['killer']
   victim: CachedDeath['victim']
   assister: CachedDeath['assister']
   weapon: string
+  /** teams at the kill tick (2 red, 3 blue); the refs' own `user.team` is the team at the end of the demo */
   killerTeam: number
   victimTeam: number
   assisterTeam: number
@@ -32,10 +35,10 @@ export interface MatchUberEvent {
   medigun?: string
 }
 
-/** Highlander match-feed rows: captures, buildings, medic drops and spy moments (extras only). */
+/** Highlander match-feed rows: captures, round results, buildings, medic drops and spy moments (extras only). */
 export interface MatchNoteEvent {
   type: 'note'
-  category: 'caps' | 'buildings' | 'drops' | 'spy'
+  category: 'caps' | 'rounds' | 'buildings' | 'drops' | 'spy'
   tick: number
   text: string
   team: number
@@ -60,6 +63,9 @@ export interface AnnotatedMatchKillEvent extends MatchKillEvent {
   streak: KillstreakInfo | null
 }
 
+// Bots share the steam id "BOT", so a player is steam id plus entity
+const playerKey = (ref: PlayerRef) => `${ref.user.steamId}:${ref.user.entityId}`
+
 export function annotateKillstreaks(
   kills: MatchKillEvent[],
   tickRate: number
@@ -69,7 +75,7 @@ export function annotateKillstreaks(
   // Pass 1: Build streak groups
   // Track last kill tick per player and current group
   const lastKillTick = new Map<string, number>()
-  const currentGroupStart = new Map<string, number>() // steamId → index of group start
+  const currentGroupStart = new Map<string, number>() // player key → index of group start
   const groups = new Map<number, number[]>() // startIndex → [indices in this group]
 
   for (let i = 0; i < kills.length; i++) {
@@ -77,22 +83,22 @@ export function annotateKillstreaks(
     const { killer, victim } = kill
 
     // Skip world kills and self-kills
-    if (!killer || killer.user.steamId === victim.user.steamId) continue
+    if (!killer || playerKey(killer) === playerKey(victim)) continue
 
-    const steamId = killer.user.steamId
-    const prevTick = lastKillTick.get(steamId)
+    const player = playerKey(killer)
+    const prevTick = lastKillTick.get(player)
 
     if (prevTick !== undefined && kill.tick - prevTick <= graceTicks) {
       // Extend current group
-      const groupStart = currentGroupStart.get(steamId)!
+      const groupStart = currentGroupStart.get(player)!
       groups.get(groupStart)!.push(i)
     } else {
       // Start new group
-      currentGroupStart.set(steamId, i)
+      currentGroupStart.set(player, i)
       groups.set(i, [i])
     }
 
-    lastKillTick.set(steamId, kill.tick)
+    lastKillTick.set(player, kill.tick)
   }
 
   // Pass 2: Annotate kills that belong to groups of 2+
@@ -113,53 +119,34 @@ export function annotateKillstreaks(
   }))
 }
 
+/** Team of a player at the tick; `fallback` while he is on neither RED nor BLU there. */
+const teamAt = (parser: AsyncParser, p: number, tick: number, fallback: number): number => {
+  const team = teamOfAt(parser, p, tick)
+  return team === 2 || team === 3 ? team : fallback
+}
+
 /**
  * Every base death in tick order. With the extras, Dead Ringer feign deaths are dropped (the game never shows
  * them to spectators) and each kill carries its crit type and custom kill (headshot 1, backstab 2).
  */
 export function getAllKills(parser: AsyncParser, extras?: HighlanderExtras): MatchKillEvent[] {
-  if (extras) {
-    const kills: MatchKillEvent[] = []
-    for (const row of deathIndex(parser, extras).rows) {
-      if (row.feign) continue
-      const death = row.death
-      kills.push({
-        type: 'kill',
-        tick: death.tick,
-        killer: death.killer,
-        victim: death.victim,
-        assister: death.assister,
-        weapon: death.weapon,
-        killerTeam: death.killerTeam,
-        victimTeam: death.victimTeam,
-        assisterTeam: death.assisterTeam,
-        crit: row.kill?.critType ?? 0,
-        customKill: row.kill?.customKill ?? 0,
-      })
-    }
-    return kills
-  }
-
   const kills: MatchKillEvent[] = []
-
-  for (const tickKey in parser.deaths) {
-    const deaths = parser.deaths[tickKey]
-    for (const death of deaths) {
-      kills.push({
-        type: 'kill',
-        tick: death.tick,
-        killer: death.killer,
-        victim: death.victim,
-        assister: death.assister,
-        weapon: death.weapon,
-        killerTeam: death.killerTeam,
-        victimTeam: death.victimTeam,
-        assisterTeam: death.assisterTeam,
-      })
-    }
+  for (const row of deathIndex(parser, extras).rows) {
+    if (row.feign) continue
+    const { death, tick } = row
+    kills.push({
+      type: 'kill',
+      tick,
+      killer: row.suicide ? null : death.killer,
+      victim: death.victim,
+      assister: death.assister,
+      weapon: death.weapon,
+      killerTeam: teamAt(parser, row.killer, tick, death.killerTeam),
+      victimTeam: teamAt(parser, row.victim, tick, death.victimTeam),
+      assisterTeam: teamAt(parser, row.assister, tick, death.assisterTeam),
+      ...(extras && { crit: row.kill?.critType ?? 0, customKill: row.kill?.customKill ?? 0 }),
+    })
   }
-
-  kills.sort((a, b) => a.tick - b.tick)
   return kills
 }
 
@@ -204,7 +191,8 @@ export function getUberPops(parser: AsyncParser, extras?: HighlanderExtras): Mat
       // Detect when charge crosses below 95 from a near-full state.
       // Uber drains ~3% per 16-tick sample, so a single-step drop from
       // >=95 to <95 reliably catches the first moment of activation.
-      if (prevCharge !== null && currCharge !== null && prevCharge >= 95 && currCharge < 95) {
+      // A drop straight to 0 is the medic's death or a loadout change, not a pop.
+      if (prevCharge !== null && currCharge !== null && prevCharge >= 95 && currCharge < 95 && currCharge > 0) {
         const meta = metaCache.getMeta(i, tick)
         if (meta.classId === 5) {
           events.push({
@@ -226,7 +214,7 @@ export function getUberPops(parser: AsyncParser, extras?: HighlanderExtras): Mat
 const NONE_U8 = 255
 const BUILDING_NAMES: Record<number, string> = { 0: 'Dispenser', 1: 'Teleporter', 2: 'Sentry', 3: 'Sapper' }
 
-/** Captures, building kills, medic drops and spy moments for the match feed chips (extras only). */
+/** Captures, round results, building kills, medic drops and spy moments for the match feed (extras only). */
 export function getMatchNotes(parser: AsyncParser, extras: HighlanderExtras): MatchNoteEvent[] {
   const notes: MatchNoteEvent[] = []
   const player = (p: number) => (p >= 0 && p !== NONE_U8 ? parser.entityPlayerMap.get(p)?.user : undefined)
@@ -244,8 +232,21 @@ export function getMatchNotes(parser: AsyncParser, extras: HighlanderExtras): Ma
       text: `${teamNameAt(extras, e.team, e.tick)} captured ${prettyPointName(e.cpName, e.cp)}${cappers.length ? ` (${cappers.join(', ')})` : ''}`,
     })
   }
+  for (const e of eventsOf(extras, 'roundWin')) {
+    const won = e.team === 2 || e.team === 3
+    notes.push({
+      type: 'note',
+      category: 'rounds',
+      tick: e.tick,
+      team: won ? e.team : 0,
+      entityId: 0,
+      names: [],
+      text: won ? `${teamNameAt(extras, e.team, e.tick)} wins the round` : 'Stalemate',
+    })
+  }
   for (const e of eventsOf(extras, 'destroyed')) {
-    const team = e.building >= 0 ? extras.buildings.team[e.building] : teamOfAt(parser, e.owner, e.tick)
+    const ownerTeam = e.building >= 0 ? extras.buildings.team[e.building] : teamOfAt(parser, e.owner, e.tick)
+    const team = player(e.attacker) ? teamAt(parser, e.attacker, e.tick, ownerTeam) : ownerTeam
     notes.push({
       type: 'note',
       category: 'buildings',

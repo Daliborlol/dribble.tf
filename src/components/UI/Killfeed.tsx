@@ -1,8 +1,8 @@
-import React, { useMemo, useState } from 'react'
+import React, { useMemo } from 'react'
 import { inRange } from 'lodash'
 
 import { AsyncParser, CachedDeath } from '@components/Analyse/Data/AsyncParser'
-import { KILL_ICON_ALIASES } from '@constants/killIconAliases'
+import type { PlayerRef } from '@components/Analyse/Data/Types'
 
 import { jumpToPlayerPOVCamera } from '@zus/actions'
 import { useInstance } from '@zus/store'
@@ -12,11 +12,12 @@ import { useIsMobile } from '@utils/hooks'
 
 import { TEAM_HUD } from '@highlander/constants'
 import { useExtras, useHlSetting } from '@highlander/extras/hooks'
-import { KILLFEED_LINGER_TICKS, killfeedModel, SKULL_ICON, type FeedActor, type KillfeedLine } from '@highlander/hud/killfeedModel'
-import { lowerBoundOf } from '@highlander/objectives/deaths'
+import { KILLFEED_LINGER_TICKS, killfeedModel, SKULL_ICON, weaponIcon, type FeedActor, type KillfeedLine } from '@highlander/hud/killfeedModel'
+import { lowerBoundOf, playerOfRef } from '@highlander/objectives/deaths'
 import { KillIcon } from '@highlander/objectives/glyphs'
 import { HUD_LAYOUT } from '@highlander/objectives/layout'
 import { bannerOpacity } from '@highlander/objectives/banner'
+import { teamOfAt } from '@highlander/objectives/scoreboardModel'
 import { useHudSelect } from '@highlander/hud/hudSnapshot'
 import { BOTTOM_CONTROLS_CLEARANCE, columnsBottom, KILLFEED_SQUEEZE_BELOW, useViewport } from '@highlander/hud/responsive'
 
@@ -32,6 +33,7 @@ export interface KillfeedProps {
 }
 
 export interface KillfeedItemProps {
+  parser: AsyncParser
   death: CachedDeath
   highlighted?: boolean
 }
@@ -70,6 +72,7 @@ export const Killfeed = (props: KillfeedProps) => {
         return (
           <KillfeedItem
             key={`killfeed-item-${death.tick}-${death.victim.user.entityId}`}
+            parser={parser}
             death={death}
             highlighted={highlighted}
           />
@@ -80,24 +83,14 @@ export const Killfeed = (props: KillfeedProps) => {
 }
 
 export const KillfeedItem = (props: KillfeedItemProps) => {
-  const { killer, assister, victim, weapon } = props.death
+  const { parser, death } = props
+  const { killer, assister, victim, weapon } = death
 
-  let iconName = KILL_ICON_ALIASES[weapon] || weapon
-  let [weaponIcon, setWeaponIcon] = useState(
-    new URL(`/src/assets/kill_icons/${iconName}.png`, import.meta.url).href
-  )
-
-  const teamTextColorMap: { [key: string]: string } = {
-    red: 'text-pp-killfeed-text-red',
-    blue: 'text-pp-killfeed-text-blue',
-  }
-  let killerTeamColor = killer ? teamTextColorMap[killer.user.team] : ''
-  let victimTeamColor = teamTextColorMap[victim?.user.team]
-
-  const onWeaponIconImgError = () => {
-    console.log(`Missing kill icon: ${iconName}`)
-    setWeaponIcon(new URL(`/src/assets/kill_icons/skull.png`, import.meta.url).href)
-  }
+  // The team at the kill tick: the death's own team fields hold the team at the end of the demo
+  const teamColor = (ref: PlayerRef | null, endTeam: number) =>
+    TEAM_TEXT[teamOfAt(parser, playerOfRef(parser, ref), death.tick)] ?? TEAM_TEXT[endTeam]
+  const killerTeamColor = teamColor(killer, death.killerTeam)
+  const victimTeamColor = teamColor(victim, death.victimTeam)
 
   const onClickPlayerName = (entityId: number) => {
     jumpToPlayerPOVCamera(entityId)
@@ -111,7 +104,7 @@ export const KillfeedItem = (props: KillfeedItemProps) => {
         props.highlighted && 'bg-white/90'
       )}
     >
-      {killer && killer !== victim && (
+      {killer && killer.user.entityId !== victim.user.entityId && (
         <div
           className={cn('cursor-pointer hover:underline active:underline', killerTeamColor)}
           onClick={onClickPlayerName.bind(this, killer.user.entityId)}
@@ -133,10 +126,9 @@ export const KillfeedItem = (props: KillfeedItemProps) => {
 
       <div className="inline-flex items-center px-4">
         <img
-          src={weaponIcon}
+          src={weaponIcon(weapon).url}
           className={cn('h-[1.2rem] ', props.highlighted ? '' : 'brightness-[600%]')}
           alt={`${weapon} Icon`}
-          onError={onWeaponIconImgError}
         />
       </div>
 

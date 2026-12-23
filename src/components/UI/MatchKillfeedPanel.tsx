@@ -1,4 +1,4 @@
-import React, { useCallback, useMemo, useState } from 'react'
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 
 import { TogglePanel, TogglePanelButton } from '@components/UI/Shared/TogglePanel'
 import { HiListBulletIcon } from '@components/Misc/Icons'
@@ -16,18 +16,23 @@ import {
 } from '@utils/matchEvents'
 import { getDurationFromTicks } from '@utils/parser'
 import { cn } from '@utils/styling'
+import { renderTickOf } from '@utils/tickData'
 
 import type { AsyncParser } from '@components/Analyse/Data/AsyncParser'
 import { isHeadshot } from '@highlander/extras/enums'
 import { useExtras, useHlSetting } from '@highlander/extras/hooks'
 import type { HighlanderExtras } from '@highlander/extras/types'
 import { backstabIcon, headshotIcon, weaponIcon } from '@highlander/hud/killfeedModel'
+import { countAtOrBefore } from '@highlander/objectives/deaths'
 import { KillIcon } from '@highlander/objectives/glyphs'
 
 // The match feed: every kill and uber of the demo, plus captures, building kills, medic drops and spy moments
 // when the Highlander extras are ready. The panel stays mounted while closed (TogglePanel), so it is memoized
 // with no props and renders its rows only while open; rows are memoized and their kill icon URLs come from a
 // module Map (killfeedModel.ts), built once per weapon.
+//
+// The newest event at the playhead is marked and kept in view. Scrolling the list by hand stops that until "Jump to
+// now", another demo or the next time the panel opens, and playback never moves the list under the mouse.
 
 const teamTextColorMap: { [key: string]: string } = {
   red: 'text-pp-killfeed-text-red',
@@ -42,7 +47,8 @@ const teamIdToName = (teamId: number): string => {
 
 // ─── STREAK HELPERS ──────────────────────────────────────────────────────────────
 
-type PanelEvent = AnnotatedMatchKillEvent | MatchUberEvent | MatchNoteEvent
+/** `id`: position in the demo's full list, so a row keeps its key when the filter changes */
+type PanelEvent = (AnnotatedMatchKillEvent | MatchUberEvent | MatchNoteEvent) & { id: number }
 
 const getStreakBorderColor = (streakCount: number): string => {
   if (streakCount >= 4) return '#ef4444'
@@ -69,7 +75,12 @@ const CHIPS: { key: Chip; label: string; extrasOnly: boolean }[] = [
 ]
 const DEFAULT_CHIPS: Record<Chip, boolean> = { kills: true, ubers: true, caps: true, buildings: true, drops: true, spy: false }
 
-const chipOf = (event: PanelEvent): Chip => (event.type === 'kill' ? 'kills' : event.type === 'uber' ? 'ubers' : event.category)
+/** null for round results, which no chip hides */
+const chipOf = (event: PanelEvent): Chip | null => {
+  if (event.type === 'kill') return 'kills'
+  if (event.type === 'uber') return 'ubers'
+  return event.category === 'rounds' ? null : event.category
+}
 
 // events per (demo, extras), built the first time the panel opens
 const eventCache = new WeakMap<AsyncParser, { x: HighlanderExtras | undefined; events: PanelEvent[] }>()
@@ -80,7 +91,7 @@ function panelEvents(parser: AsyncParser, x: HighlanderExtras | undefined, tickR
   const kills = annotateKillstreaks(getAllKills(parser, x), tickRate)
   const ubers: MatchUberEvent[] = getUberPops(parser, x)
   const notes: MatchNoteEvent[] = x ? getMatchNotes(parser, x) : []
-  const events = [...kills, ...ubers, ...notes].sort((a, b) => a.tick - b.tick)
+  const events = [...kills, ...ubers, ...notes].sort((a, b) => a.tick - b.tick).map((event, id) => ({ ...event, id }))
   eventCache.set(parser, { x, events })
   return events
 }
@@ -94,6 +105,8 @@ export const MatchKillfeedPanel = React.memo(() => {
 
   const [filterText, setFilterText] = useState('')
   const [chips, setChips] = useState<Record<Chip, boolean>>(DEFAULT_CHIPS)
+  // The panel stays mounted when another demo loads, where the player may not exist
+  useEffect(() => setFilterText(''), [parser])
 
   const tickRate = parser?.intervalPerTick ? 1 / parser.intervalPerTick : 66.67
 
@@ -202,7 +215,8 @@ const EventList = React.memo(({ parser, x, tickRate, filterText, chips, onSeek, 
   const filteredEvents = useMemo(() => {
     const query = filterText.toLowerCase()
     return events.filter(event => {
-      if (chips && !chips[chipOf(event)]) return false
+      const chip = chipOf(event)
+      if (chips && chip && !chips[chip]) return false
       if (!query) return true
       if (event.type === 'kill') {
         return (
@@ -216,40 +230,137 @@ const EventList = React.memo(({ parser, x, tickRate, filterText, chips, onSeek, 
     })
   }, [events, filterText, chips])
 
+  const ticks = useMemo(() => filteredEvents.map(event => event.tick), [filteredEvents])
+  const now = useStore(state => countAtOrBefore(ticks, renderTickOf(state.playback.tick)) - 1)
+  const { listRef, nowOutOfView, onScroll, scrollToNow } = useFollowNow(now, filteredEvents, parser)
+
   return (
-    <div className="max-h-[60vh] overflow-y-auto">
-      {filteredEvents.map((event, index) => (
-        <MatchEventRow
-          key={`${event.type}-${event.tick}-${index}`}
-          event={event}
-          tickRate={tickRate}
-          onSeek={onSeek}
-          onFilter={onFilter}
-        />
-      ))}
+    <div className="relative">
+      <div
+        ref={listRef}
+        onScroll={onScroll}
+        className="max-h-[min(60vh,calc(100vh-19rem))] overflow-y-auto [overflow-anchor:none]"
+      >
+        {filteredEvents.map((event, index) => (
+          <MatchEventRow
+            key={event.id}
+            event={event}
+            isNow={index === now}
+            tickRate={tickRate}
+            onSeek={onSeek}
+            onFilter={onFilter}
+          />
+        ))}
+        {filteredEvents.length === 0 && (
+          <div className="px-2 py-1 text-xs text-white/50">
+            {events.length ? 'No events match this filter' : 'No events'}
+          </div>
+        )}
+      </div>
+
+      {nowOutOfView && (
+        <button
+          className="absolute bottom-2 left-1/2 -translate-x-1/2 rounded-full border border-white bg-white px-3 py-1 text-[11px] font-semibold text-black"
+          onClick={scrollToNow}
+        >
+          Jump to now
+        </button>
+      )}
     </div>
   )
 })
+
+/**
+ * Keeps the row at index `now` of a scrolling list in its middle until the user scrolls the list. Another `demo`
+ * resumes that.
+ */
+function useFollowNow(now: number, rows: unknown, demo: unknown) {
+  const listRef = useRef<HTMLDivElement>(null)
+  const following = useRef(true)
+  const ownScrollTop = useRef(0) // where scrollToNow left the list; any other position is the user's
+  const [nowOutOfView, setNowOutOfView] = useState(false)
+
+  const nowRef = useRef(now)
+  nowRef.current = now
+
+  const checkNow = useCallback(() => {
+    const list = listRef.current
+    const row = list?.children[nowRef.current]
+    if (!list || !row) return setNowOutOfView(false)
+    const view = list.getBoundingClientRect()
+    const { top, bottom } = row.getBoundingClientRect()
+    setNowOutOfView(bottom < view.top || top > view.bottom)
+  }, [])
+
+  // Moves only the list's own scroll: scrollIntoView would also scroll the panel and the mobile sheet around it
+  const scrollToNow = useCallback(() => {
+    const list = listRef.current
+    if (!list) return
+    const row = list.children[nowRef.current]
+    if (row) {
+      const offset = row.getBoundingClientRect().top - list.getBoundingClientRect().top
+      list.scrollTop += offset - (list.clientHeight - row.clientHeight) / 2
+    } else {
+      list.scrollTop = 0
+    }
+    ownScrollTop.current = list.scrollTop
+    following.current = true
+    checkNow()
+  }, [checkNow])
+
+  const onScroll = useCallback(() => {
+    if (Math.abs(listRef.current!.scrollTop - ownScrollTop.current) > 1) following.current = false
+    checkNow()
+  }, [checkNow])
+
+  const follow = useCallback(() => (following.current ? scrollToNow() : checkNow()), [scrollToNow, checkNow])
+
+  useLayoutEffect(() => {
+    following.current = true
+  }, [demo])
+
+  // Also under the mouse, where a row's filter button is clicked: a shorter list clamps its scroll, and unless
+  // scrollToNow has set a new position by then, that scroll event reads as the user's
+  useLayoutEffect(follow, [rows, follow])
+
+  useLayoutEffect(() => {
+    if (listRef.current?.matches(':hover')) checkNow()
+    else follow()
+  }, [now, follow, checkNow])
+
+  // When the list mounts, the opening panel is still display: none and cannot scroll: its first size is the moment
+  useEffect(() => {
+    const observer = new ResizeObserver(follow)
+    observer.observe(listRef.current!)
+    return () => observer.disconnect()
+  }, [follow])
+
+  return { listRef, nowOutOfView, onScroll, scrollToNow }
+}
 
 // ─── EVENT ROW ──────────────────────────────────────────────────────────────────
 
 interface MatchEventRowProps {
   event: PanelEvent
+  /** the newest event at the playhead */
+  isNow: boolean
   tickRate: number
   onSeek: (tick: number, entityId: number) => void
   onFilter: (name: string) => void
 }
 
-const NOTE_LABELS: Record<MatchNoteEvent['category'], string> = { caps: 'CAP', buildings: 'BLD', drops: 'DROP', spy: 'SPY' }
+const NOTE_LABELS: Record<Exclude<MatchNoteEvent['category'], 'rounds'>, string> = { caps: 'CAP', buildings: 'BLD', drops: 'DROP', spy: 'SPY' }
 
-const MatchEventRow = React.memo(({ event, tickRate, onSeek, onFilter }: MatchEventRowProps) => {
+const NOW_CLASS = 'bg-white/15'
+
+const MatchEventRow = React.memo(({ event, isNow, tickRate, onSeek, onFilter }: MatchEventRowProps) => {
   const timestamp = getDurationFromTicks(event.tick, tickRate).formatted
 
   if (event.type === 'uber') {
     const teamColor = teamTextColorMap[teamIdToName(event.medicTeam)] || ''
     return (
       <div
-        className="mb-0.5 flex items-center rounded-lg px-2 py-1 text-xs"
+        className={cn('mb-0.5 flex items-center rounded-lg px-2 py-1 text-xs', isNow && NOW_CLASS)}
         style={{ borderLeft: '3px solid transparent' }}
       >
         <span className="mr-3 w-12 flex-shrink-0 font-mono text-white/50">{timestamp}</span>
@@ -268,8 +379,25 @@ const MatchEventRow = React.memo(({ event, tickRate, onSeek, onFilter }: MatchEv
 
   if (event.type === 'note') {
     const teamColor = teamTextColorMap[teamIdToName(event.team)] || 'text-white/80'
+    if (event.category === 'rounds') {
+      return (
+        <div
+          className={cn('my-1 flex cursor-pointer items-center rounded-lg px-2 py-1 text-xs hover:bg-white/15', isNow && NOW_CLASS)}
+          style={{ borderLeft: '3px solid transparent' }}
+          onClick={() => onSeek(event.tick, 0)}
+        >
+          <span className="mr-3 w-12 flex-shrink-0 font-mono text-white/50">{timestamp}</span>
+          <span className="h-px flex-1 bg-white/20" />
+          <span className={cn('mx-3 font-bold', teamColor)}>{event.text}</span>
+          <span className="h-px flex-1 bg-white/20" />
+        </div>
+      )
+    }
     return (
-      <div className="mb-0.5 flex items-center rounded-lg px-2 py-1 text-xs" style={{ borderLeft: '3px solid transparent' }}>
+      <div
+        className={cn('mb-0.5 flex items-center rounded-lg px-2 py-1 text-xs', isNow && NOW_CLASS)}
+        style={{ borderLeft: '3px solid transparent' }}
+      >
         <span className="mr-3 w-12 flex-shrink-0 font-mono text-white/50">{timestamp}</span>
         <FilterButton onClick={() => onFilter(event.names[0] ?? '')} />
         <span className="mr-2 w-9 flex-shrink-0 rounded bg-white/10 px-1 text-center text-[9px] font-bold text-white/70">
@@ -286,19 +414,20 @@ const MatchEventRow = React.memo(({ event, tickRate, onSeek, onFilter }: MatchEv
     )
   }
 
-  return <KillRow event={event} timestamp={timestamp} onSeek={onSeek} onFilter={onFilter} />
+  return <KillRow event={event} isNow={isNow} timestamp={timestamp} onSeek={onSeek} onFilter={onFilter} />
 })
 
 // ─── KILL ROW ───────────────────────────────────────────────────────────────────
 
 interface KillRowProps {
   event: AnnotatedMatchKillEvent
+  isNow: boolean
   timestamp: string
   onSeek: (tick: number, entityId: number) => void
   onFilter: (name: string) => void
 }
 
-const KillRow = React.memo(({ event, timestamp, onSeek, onFilter }: KillRowProps) => {
+const KillRow = React.memo(({ event, isNow, timestamp, onSeek, onFilter }: KillRowProps) => {
   const { killer, victim, assister, weapon, streak } = event
 
   const icon = weaponIcon(weapon)
@@ -312,16 +441,17 @@ const KillRow = React.memo(({ event, timestamp, onSeek, onFilter }: KillRowProps
     iconUrl = backstabIcon(icon.name)
   }
 
-  const killerTeamColor = killer ? teamTextColorMap[killer.user.team] || '' : ''
-  const victimTeamColor = teamTextColorMap[victim.user.team] || ''
-  const filterName = killer && killer !== victim ? killer.user.name : victim.user.name
+  const killerTeamColor = teamTextColorMap[teamIdToName(event.killerTeam)] || ''
+  const assisterTeamColor = teamTextColorMap[teamIdToName(event.assisterTeam)] || ''
+  const victimTeamColor = teamTextColorMap[teamIdToName(event.victimTeam)] || ''
+  const filterName = (killer ?? victim).user.name
 
   const streakStyle = streak
     ? { borderLeft: `3px solid ${getStreakBorderColor(streak.streakCount)}` }
     : { borderLeft: '3px solid transparent' }
 
   return (
-    <div className="mb-0.5 flex items-center rounded-lg px-2 py-1 text-xs" style={streakStyle}>
+    <div className={cn('mb-0.5 flex items-center rounded-lg px-2 py-1 text-xs', isNow && NOW_CLASS)} style={streakStyle}>
       <span className="mr-3 w-12 flex-shrink-0 font-mono text-white/50">{timestamp}</span>
       <FilterButton onClick={() => onFilter(filterName)} />
 
@@ -337,7 +467,7 @@ const KillRow = React.memo(({ event, timestamp, onSeek, onFilter }: KillRowProps
       )}
 
       <div className="flex min-w-0 flex-1 items-center">
-        {killer && killer !== victim && (
+        {killer && (
           <ClickableName
             name={killer.user.name}
             className={cn('truncate font-bold', killerTeamColor)}
@@ -350,7 +480,7 @@ const KillRow = React.memo(({ event, timestamp, onSeek, onFilter }: KillRowProps
             <span className={cn('mx-1', killerTeamColor)}>+</span>
             <ClickableName
               name={assister.user.name}
-              className={cn('truncate font-bold', killerTeamColor)}
+              className={cn('truncate font-bold', assisterTeamColor)}
               onClick={() => onSeek(event.tick, assister.user.entityId)}
             />
           </>

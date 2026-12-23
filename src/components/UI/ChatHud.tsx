@@ -152,6 +152,17 @@ const parseTf2ColorMarkup = (rawText: string, playerNameColor: RGBA): Segment[] 
   return out
 }
 
+// The server sends some lines as a key of TF2's language files
+const GAME_MESSAGES: Record<string, string> = {
+  '#TF_TeamsSwitched': 'Teams have been switched.',
+}
+
+/** The text to show; null for a key we have no text for (the values it is filled with are not in the entry). */
+const chatText = (entry: ChatEntry): string | null => {
+  const key = entry.rawText.replace(/[\x01-\x09]/g, '').trim()
+  return /^#[A-Za-z]\w*$/.test(key) ? (GAME_MESSAGES[key] ?? null) : entry.rawText
+}
+
 const getVisibleChat = (chat: ChatEntry[], tick: number, intervalPerTick: number): ChatEntry[] => {
   if (!chat.length) {
     return []
@@ -168,6 +179,9 @@ const getVisibleChat = (chat: ChatEntry[], tick: number, intervalPerTick: number
     }
     if (entry.tick < minTick) {
       break
+    }
+    if (chatText(entry) === null) {
+      continue
     }
     visible.push(entry)
     if (visible.length >= HUD_CHAT_MAX_LINES) {
@@ -190,6 +204,11 @@ const chatOpacity = (entryTick: number, tick: number, intervalPerTick: number) =
 }
 
 export const ChatHud = (props: ChatHudProps) => {
+  const showChat = useStore(state => state.settings.ui.showChat)
+  return showChat && !isMobile ? <ChatLines {...props} /> : null
+}
+
+const ChatLines = (props: ChatHudProps) => {
   const { parser } = props
 
   const intervalPerTick = parser.intervalPerTick ?? 0.015
@@ -204,17 +223,18 @@ export const ChatHud = (props: ChatHudProps) => {
   const tick = getState().playback.tick
   const visible = getVisibleChat(parser.chat ?? [], tick, intervalPerTick)
 
-  if (!visible.length || isMobile) {
+  if (!visible.length) {
     return null
   }
 
   return (
-    <div className="text-outline pointer-events-none max-w-[46rem] select-none space-y-1">
+    // Ends before the playback bar: half of its 482 px, the layer's margin and a gap
+    <div className="text-outline pointer-events-none max-w-[max(16rem,min(46rem,calc(50vw-18.5rem)))] select-none space-y-1 [overflow-wrap:anywhere]">
       {visible.map((entry, idx) => {
         const opacity = chatOpacity(entry.tick, tick, intervalPerTick)
 
         const nameColor = getPlayerNameColor(parser, entry.clientPlayerId, entry.tick)
-        const segments = parseTf2ColorMarkup(entry.rawText, nameColor)
+        const segments = parseTf2ColorMarkup(chatText(entry) ?? '', nameColor)
 
         return (
           <div

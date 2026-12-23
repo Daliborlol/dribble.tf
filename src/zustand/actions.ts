@@ -8,6 +8,7 @@ import { getMapBoundaries, getMapBoundariesKey } from '@components/Analyse/MapBo
 import { PLAYBACK_SPEED_OPTIONS } from '@components/UI/PlaybackPanel'
 
 import { getSceneActors, parseMapBoundaries, translatePointBetweenBoundaryMins } from '@utils/scene'
+import { playersAt, renderTickOf } from '@utils/tickData'
 import { fetchMapWorldBounds } from '@utils/game'
 import {
   buildSetupShareUrl,
@@ -327,14 +328,29 @@ export const changeControlsModeAction = async (
 let povPicks = 0
 export const getPovPicks = () => povPicks
 
+// Right after a seek the scene still holds the old tick's actors, and React mounts the new ones some frames later
+const ACTOR_MOUNT_FRAMES = 30
+// Every camera jump takes a number, so a POV jump that waits for its actor gives way to a newer one
+let cameraJumps = 0
+
 /** `resume: true` returns to the last POV (RTS or spectator to POV) and does not count as a pick */
 export const jumpToPlayerPOVCamera = async (entityId: number, options: { resume?: boolean } = {}) => {
   try {
-    const actors = getSceneActors(useInstance.getState().threeScene)
+    const jump = ++cameraJumps
+    const demo = useInstance.getState().parsedDemo
+    const findActor = () =>
+      getSceneActors(useInstance.getState().threeScene).find(
+        ({ userData }) => userData.entityId === entityId
+      )
+    const isDrawnNow = () =>
+      !!demo && playersAt(demo, renderTickOf(getState().playback.tick)).byEntity.has(entityId)
 
-    if (actors.length === 0) return null
-
-    const actor = actors.find(({ userData }) => userData.entityId === entityId)
+    let actor = findActor()
+    for (let frame = 0; !actor && frame < ACTOR_MOUNT_FRAMES && isDrawnNow(); frame++) {
+      await new Promise(resolve => requestAnimationFrame(resolve))
+      if (jump !== cameraJumps || useInstance.getState().parsedDemo !== demo) return null
+      actor = findActor()
+    }
 
     if (!actor) return null
 
@@ -350,6 +366,7 @@ export const jumpToPlayerPOVCamera = async (entityId: number, options: { resume?
 
 export const jumpToSpectatorCamera = async () => {
   try {
+    cameraJumps++
     dispatch({ type: 'CHANGE_CONTROLS_MODE', payload: 'spectator' })
 
     useInstance.getState().setFocusedObject(undefined)
@@ -361,6 +378,7 @@ export const jumpToSpectatorCamera = async () => {
 
 export const jumpToRtsCamera = async () => {
   try {
+    cameraJumps++
     dispatch({ type: 'CHANGE_CONTROLS_MODE', payload: 'rts' })
 
     useInstance.getState().setFocusedObject(undefined)

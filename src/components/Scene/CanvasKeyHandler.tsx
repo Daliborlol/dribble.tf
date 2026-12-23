@@ -1,4 +1,4 @@
-import { useRef, useCallback } from 'react'
+import { useCallback, useEffect } from 'react'
 import keycode from 'keycode'
 import { get } from 'lodash'
 import { isMobile } from 'react-device-detect'
@@ -35,11 +35,11 @@ const DISGUISE_VIEW_LABELS: Record<DisguiseView, string> = {
 
 const highlanderOn = () => getState().settings.highlander?.enabled === true
 
-/** Toggle a boolean Highlander setting and show the new state in the playback panel. */
-const toggleHighlanderSetting = (path: string, label: string) => {
-  const enabled = !get(getState().settings.highlander, path)
-  toggleSettingsOptionAction(`highlander.${path}`)
-  addEventHistoryAction('highlanderSetting', `${label}: ${enabled ? 'on' : 'off'}`)
+/** Toggle a boolean setting and show the new state in the playback panel. */
+const toggleSetting = (path: string, label: string) => {
+  const enabled = !get(getState().settings, path)
+  toggleSettingsOptionAction(path)
+  addEventHistoryAction('setting', `${label}: ${enabled ? 'on' : 'off'}`)
 }
 
 const cycleDisguiseView = () => {
@@ -54,7 +54,6 @@ const cycleDisguiseView = () => {
  * any desired key press behaviour if the user has the Canvas focused
  */
 export const CanvasKeyHandler = () => {
-  const keysHeld = useRef(new Map())
   const { gl } = useThree()
 
   const controls = useStore(state => state.scene.controls)
@@ -62,16 +61,23 @@ export const CanvasKeyHandler = () => {
   const canvasKeyDown = useCallback(
     (event: KeyboardEvent) => {
       try {
+        // Leave Ctrl+1, Cmd+O, Alt+2 and so on to the browser
+        if (event.ctrlKey || event.metaKey || event.altKey) return
+
         switch (keycode(event)) {
           case 'space':
+            event.preventDefault() // Space and the arrows would also scroll the page
+            if (event.repeat) break
             togglePlaybackAction()
             break
 
           case 'left':
+            event.preventDefault()
             playbackJumpAction('seekBackward')
             break
 
           case 'right':
+            event.preventDefault()
             playbackJumpAction('seekForward')
             break
 
@@ -84,45 +90,48 @@ export const CanvasKeyHandler = () => {
             break
 
           case 'up':
+            event.preventDefault()
             changePlaySpeedAction('faster')
             break
 
           case 'down':
+            event.preventDefault()
             changePlaySpeedAction('slower')
             break
 
           case 'm':
+            if (event.repeat) break
             changeSceneModeAction('next')
             break
 
           case 'n':
-            toggleSettingsOptionAction('ui.nameplate.enabled')
+            if (event.repeat) break
+            toggleSetting('ui.nameplate.enabled', 'Nameplates')
             break
 
           case 'o':
-            toggleSettingsOptionAction('ui.playerOutlines')
+            if (event.repeat) break
+            toggleSetting('ui.playerOutlines', 'Player outlines')
             break
 
           case 'b':
+            if (event.repeat) break
             toggleBookmarkAction()
             break
 
           case '1':
-            if (keysHeld.current.has('1')) return null // Prevent rapid camera cycling
-            keysHeld.current.set('1', true)
+            if (event.repeat) break // Prevent rapid camera cycling
             changeControlsModeAction('pov', { direction: event.shiftKey ? 'prev' : 'next' })
             break
 
           case '2':
             if (isMobile) break // Spectator camera not supported on mobile
-            if (keysHeld.current.has('2')) return null // Prevent rapid camera cycling
-            keysHeld.current.set('2', true)
+            if (event.repeat) break
             changeControlsModeAction('spectator')
             break
 
           case '3':
-            if (keysHeld.current.has('3')) return null // Prevent rapid camera cycling
-            keysHeld.current.set('3', true)
+            if (event.repeat) break
             changeControlsModeAction('rts')
             break
 
@@ -131,7 +140,7 @@ export const CanvasKeyHandler = () => {
 
           case 'v':
             if (!highlanderOn() || event.repeat) break
-            toggleHighlanderSetting('pov.viewmodel', 'Viewmodel')
+            toggleSetting('highlander.pov.viewmodel', 'Viewmodel')
             break
 
           case 'i':
@@ -141,12 +150,12 @@ export const CanvasKeyHandler = () => {
 
           case 'x':
             if (!highlanderOn() || event.repeat) break
-            toggleHighlanderSetting('players.xrayGlow', 'Player glow through walls')
+            toggleSetting('highlander.players.xrayGlow', 'Player glow through walls')
             break
 
           case '4':
             if (!highlanderOn() || event.repeat) break
-            toggleHighlanderSetting('pov.chase', 'Chase camera')
+            toggleSetting('highlander.pov.chase', 'Chase camera')
             break
 
           case 'h':
@@ -164,6 +173,8 @@ export const CanvasKeyHandler = () => {
 
           case 'tab':
             if (!highlanderOn()) break
+            // Shift+Tab is the keyboard's way from the canvas to the toolbar; in flight Shift is the sprint key
+            if (event.shiftKey && !document.pointerLockElement) break
             event.preventDefault() // Tab would move the focus away from the canvas
             useInstance.getState().setScoreboardOpen(true)
             break
@@ -175,30 +186,18 @@ export const CanvasKeyHandler = () => {
     [controls] // eslint-disable-line react-hooks/exhaustive-deps
   )
 
-  const canvasKeyUp = useCallback((event: KeyboardEvent) => {
-    switch (keycode(event)) {
-      case '1':
-        keysHeld.current.delete('1')
-        break
-
-      case '2':
-        keysHeld.current.delete('2')
-        break
-
-      case '3':
-        keysHeld.current.delete('3')
-        break
-    }
-  }, [])
-
   // The scoreboard closes on Tab keyup wherever the focus went, and when the window loses focus
   const closeScoreboardOnTabUp = useCallback((event: KeyboardEvent) => {
     if (keycode(event) === 'tab') useInstance.getState().setScoreboardOpen(false)
   }, [])
   const closeScoreboard = useCallback(() => useInstance.getState().setScoreboardOpen(false), [])
 
+  // The canvas gets the focus from code (focusMainCanvas), which would draw the browser's focus ring around the view
+  useEffect(() => {
+    gl.domElement.style.outline = 'none'
+  }, [gl])
+
   useEventListener('keydown', canvasKeyDown, gl.domElement)
-  useEventListener('keyup', canvasKeyUp, gl.domElement)
   useEventListener('keyup', closeScoreboardOnTabUp, window)
   useEventListener('blur', closeScoreboard, window)
 

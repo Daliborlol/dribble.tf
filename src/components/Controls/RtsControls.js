@@ -124,7 +124,13 @@ var RtsControls = function (object, domElement) {
     var lastPosition = new Vector3()
     var lastQuaternion = new Quaternion()
 
-    return function update() {
+    // The render loop passes the frame time in seconds, so damping and key panning run at the same speed at any frame
+    // rate. The mouse, touch and wheel handlers pass nothing: they get one damping step more, so a drag follows at
+    // once, and no key panning, which would otherwise speed up while the pointer moves.
+    return function update(delta) {
+      const frames = delta === undefined ? 1 : Math.min(delta, 0.1) * 60 // in frames at 60 fps
+      const damping = 1 - Math.pow(1 - scope.dampingFactor, frames)
+
       var position = scope.object.position
 
       offset.copy(position).sub(scope.target)
@@ -140,8 +146,8 @@ var RtsControls = function (object, domElement) {
       }
 
       if (scope.enableDamping) {
-        spherical.theta += sphericalDelta.theta * scope.dampingFactor
-        spherical.phi += sphericalDelta.phi * scope.dampingFactor
+        spherical.theta += sphericalDelta.theta * damping
+        spherical.phi += sphericalDelta.phi * damping
       } else {
         spherical.theta += sphericalDelta.theta
         spherical.phi += sphericalDelta.phi
@@ -166,7 +172,7 @@ var RtsControls = function (object, domElement) {
       // move target to panned location
 
       if (scope.enableDamping === true) {
-        scope.target.addScaledVector(panOffset, scope.dampingFactor)
+        scope.target.addScaledVector(panOffset, damping)
       } else {
         scope.target.add(panOffset)
       }
@@ -181,10 +187,10 @@ var RtsControls = function (object, domElement) {
       scope.object.lookAt(scope.target)
 
       if (scope.enableDamping === true) {
-        sphericalDelta.theta *= 1 - scope.dampingFactor
-        sphericalDelta.phi *= 1 - scope.dampingFactor
+        sphericalDelta.theta *= 1 - damping
+        sphericalDelta.phi *= 1 - damping
 
-        panOffset.multiplyScalar(1 - scope.dampingFactor)
+        panOffset.multiplyScalar(1 - damping)
       } else {
         sphericalDelta.set(0, 0, 0)
 
@@ -193,13 +199,16 @@ var RtsControls = function (object, domElement) {
 
       scale = 1
 
-      if (isMoving.forward || isMoving.back || isMoving.left || isMoving.right) {
+      if (
+        delta !== undefined &&
+        (isMoving.forward || isMoving.back || isMoving.left || isMoving.right)
+      ) {
         const x = isMoving.left ? 1 : isMoving.right ? -1 : 0
         const y = isMoving.back ? -1 : isMoving.forward ? 1 : 0
 
         // keyboard panning has different "panning speed" compared to
         // mouse so doesn't need to be scaled
-        pan(x * scope.panSpeed * 0.5, y * scope.panSpeed * 0.5)
+        pan(x * scope.panSpeed * 0.5 * frames, y * scope.panSpeed * 0.5 * frames)
       }
 
       // update condition is:
@@ -505,6 +514,9 @@ var RtsControls = function (object, domElement) {
   }
 
   function handleKeyDown(event) {
+    // Ctrl+D, Cmd+S and so on belong to the browser, and macOS sends no keyup for a letter released under Cmd
+    if (event.ctrlKey || event.metaKey || event.altKey) return
+
     let preventDefaultEvent = true
 
     switch (event.keyCode) {

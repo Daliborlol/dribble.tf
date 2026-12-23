@@ -1,7 +1,7 @@
 import { useRef, useCallback } from 'react'
 import keycode from 'keycode'
 
-import { useStore, useInstance } from '@zus/store'
+import { getState, useStore, useInstance } from '@zus/store'
 import {
   clearStickersAction,
   deleteSelectedStickerAction,
@@ -15,14 +15,27 @@ import {
 import { DrawingTool } from '@constants/types'
 
 import { useEventListener } from '@utils/hooks'
+import { focusMainCanvasIfIdle } from '@utils/misc'
+
+// Inputs that take no text; they keep the focus after a click, e.g. in the settings
+const NON_TEXT_INPUT_TYPES = ['checkbox', 'radio', 'range', 'button', 'submit', 'file']
 
 function isTextEntryTarget(target: EventTarget | null) {
   if (!(target instanceof HTMLElement)) return false
+  if (target instanceof HTMLInputElement) return !NON_TEXT_INPUT_TYPES.includes(target.type)
 
   return (
     target.isContentEditable ||
-    !!target.closest('input, textarea, select, [contenteditable="true"], [contenteditable="plaintext-only"]')
+    !!target.closest(
+      'textarea, select, [contenteditable="true"], [contenteditable="plaintext-only"]'
+    )
   )
+}
+
+// The clicked toolbar button still has the focus; let go of it, or Space would open the panel again
+const popPanel = () => {
+  if (document.activeElement instanceof HTMLButtonElement) document.activeElement.blur()
+  popUIPanelAction()
 }
 
 /**
@@ -30,7 +43,7 @@ function isTextEntryTarget(target: EventTarget | null) {
  * any global key press behaviour
  */
 export const GlobalKeyHandler = () => {
-  const keysHeld = useRef(new Map())
+  const isDrawKeyHeld = useRef(false)
 
   const settings = useStore(state => state.settings)
   const drawing = useStore(state => state.drawing)
@@ -43,12 +56,16 @@ export const GlobalKeyHandler = () => {
       try {
         if (isTextEntryTarget(event.target)) return
 
-        switch (keycode(event)) {
+        // Leave Ctrl+F, Cmd+C, Alt+1 and so on to the browser; only undo and redo take Ctrl or Cmd
+        const key = keycode(event)
+        if (event.altKey || ((event.ctrlKey || event.metaKey) && key !== 'z')) return
+
+        switch (key) {
           case 'esc':
             if (mapCenterPickerActive) {
               toggleMapCenterPickerAction(false)
             } else if (activePanels.length > 0) {
-              popUIPanelAction()
+              popPanel()
             } else if (drawing.enabled) {
               // Also support dismissing the drawing UI by using Esc key
               toggleUIDrawingAction(false)
@@ -58,19 +75,19 @@ export const GlobalKeyHandler = () => {
             break
 
           case 'f':
-            if (keysHeld.current.has('f')) return null
-            keysHeld.current.set('f', true)
-            popUIPanelAction()
+            if (event.repeat) break
+            isDrawKeyHeld.current = true
+            if (activePanels.length > 0) popPanel()
             toggleUIDrawingAction()
             break
 
           case 'g':
-            if (keysHeld.current.has('g')) return null
-            keysHeld.current.set('g', true)
+            if (event.repeat) break
             setStickersPanelOpenAction(!drawing.stickersPanelOpen)
             break
 
           case 'c':
+            if (document.pointerLockElement) break // the spectator camera flies down with C
             if (drawing.enabled && drawing.tool === DrawingTool.BRUSH) {
               drawingCanvas?.clear()
             } else if (drawing.stickersPanelOpen) {
@@ -102,45 +119,36 @@ export const GlobalKeyHandler = () => {
     [activePanels, drawing, drawingCanvas, mapCenterPickerActive] // eslint-disable-line react-hooks/exhaustive-deps
   )
 
+  const releaseDrawKey = useCallback(() => {
+    if (!isDrawKeyHeld.current) return
+    isDrawKeyHeld.current = false
+    if (settings.drawing.activation === 'hold') toggleUIDrawingAction(false)
+  }, [settings])
+
   const canvasKeyUp = useCallback(
     (event: KeyboardEvent) => {
-      const key = keycode(event)
-
-      if (isTextEntryTarget(event.target)) {
-        const wasDrawingKeyHeld = keysHeld.current.has('f')
-
-        if (key === 'f') {
-          keysHeld.current.delete('f')
-          if (wasDrawingKeyHeld && settings.drawing.activation === 'hold') {
-            toggleUIDrawingAction(false)
-          }
-        }
-
-        if (key === 'g') {
-          keysHeld.current.delete('g')
-        }
-
-        return
-      }
-
-      switch (key) {
-        case 'f':
-          keysHeld.current.delete('f')
-          if (settings.drawing.activation === 'hold') {
-            toggleUIDrawingAction(false)
-          }
-          break
-
-        case 'g':
-          keysHeld.current.delete('g')
-          break
-      }
+      if (keycode(event) === 'f') releaseDrawKey()
     },
-    [settings]
+    [releaseDrawKey]
   )
+
+  // A click on the HUD leaves the focus on the page or on the clicked button, where Space would press the button again.
+  // Give the keyboard back to the canvas, unless the click was in a panel that is still open afterwards.
+  const onPointerUp = useCallback((event: PointerEvent) => {
+    const inPanel = event.target instanceof Element && !!event.target.closest('[data-toggle-panel]')
+
+    // the click follows the pointerup within the same task
+    setTimeout(() => {
+      if (inPanel && getState().ui.activePanels.length > 0) return
+      if (document.activeElement instanceof HTMLButtonElement) document.activeElement.blur()
+      focusMainCanvasIfIdle()
+    })
+  }, [])
 
   useEventListener('keydown', canvasKeyDown, window)
   useEventListener('keyup', canvasKeyUp, window)
+  useEventListener('blur', releaseDrawKey, window) // the keyup of a held F is lost with the window's focus
+  useEventListener('pointerup', onPointerUp, window)
 
   return null
 }

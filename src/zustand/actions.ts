@@ -10,6 +10,7 @@ import { PLAYBACK_SPEED_OPTIONS } from '@components/UI/PlaybackPanel'
 import { getSceneActors, parseMapBoundaries, translatePointBetweenBoundaryMins } from '@utils/scene'
 import { playersAt, renderTickOf } from '@utils/tickData'
 import { fetchMapWorldBounds } from '@utils/game'
+import { focusMainCanvasIfIdle } from '@utils/misc'
 import {
   buildSetupShareUrl,
   cloneSetupCamera,
@@ -186,6 +187,8 @@ export const loadSceneFromDemoAction = async (parsedDemo: AsyncParser) => {
         },
       },
     })
+
+    if (getState().ui.activePanels.length === 0) focusMainCanvasIfIdle()
   } catch (error) {
     console.error(error)
   }
@@ -295,7 +298,11 @@ export const changeControlsModeAction = async (
       // Player transitioned from RTS to POV
       // So we should go back to the POV of the last person they spectated
       if (focusedObject === undefined) {
-        const entityId = lastFocusedPOV?.userData?.entityId || actors[0]?.userData?.entityId
+        // unless he left the scene since (disconnected, or a seek to before he joined)
+        const lastId = lastFocusedPOV?.userData?.entityId
+        const entityId = actors.some(actor => actor.userData.entityId === lastId)
+          ? lastId
+          : actors[0]?.userData?.entityId
         jumpToPlayerPOVCamera(entityId, { resume: true })
         return
       }
@@ -881,9 +888,8 @@ export const toggleUIDrawingAction = async (active?: boolean) => {
     const isActive = active !== undefined ? active : !getState().drawing.enabled
 
     if (isActive) {
-      if (document.pointerLockElement && getState().drawing.tool === DrawingTool.STICKERS) {
-        document.exitPointerLock()
-      }
+      // The brush needs the cursor the spectator camera holds
+      if (document.pointerLockElement) document.exitPointerLock()
 
       dispatch({ type: 'SET_DRAWING_ACTIVE' })
     } else {

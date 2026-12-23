@@ -33,7 +33,7 @@ export const BookmarksPanel = () => {
 
   return (
     <div className="flex items-start">
-      <TogglePanelButton onClick={toggleUIPanel}>
+      <TogglePanelButton label="Bookmarks" active={isOpen} onClick={toggleUIPanel}>
         <BsBookmarkFillIcon />
       </TogglePanelButton>
 
@@ -83,6 +83,7 @@ export const BookmarksPanel = () => {
                       e.stopPropagation()
                       removeBookmarkAction(bookmarkTick)
                     }}
+                    aria-label="Remove bookmark"
                   >
                     <FaTrashIcon className="h-3 w-3" />
                   </button>

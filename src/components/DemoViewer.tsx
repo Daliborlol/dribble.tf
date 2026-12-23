@@ -164,12 +164,10 @@ const Controls = () => {
   const controlsMode = useStore(state => state.scene.controls.mode)
   const bounds = useStore(state => state.scene.bounds)
   const drawingEnabled = useStore(state => state.drawing.enabled)
-  const drawingTool = useStore(state => state.drawing.tool)
   const stickerDragActive = useStore(state => state.drawing.stickerDrag.active)
   const focusedObject = useInstance(state => state.focusedObject)
   const lastFocusedPOV = useInstance(state => state.lastFocusedPOV)
   const povCameraOverride = useInstance(state => state.povCameraOverride)
-  const isStickersToolActive = drawingEnabled && drawingTool === DrawingTool.STICKERS
 
   // Keep a reference of our scene in the store's instances for easy access
   useEffect(() => {
@@ -235,6 +233,8 @@ const Controls = () => {
         cameraRef.current.lookAt(bounds.defaultRtsCenter)
       }
 
+      // Set before enable(): Firefox ignores an exitPointerLock() while its lock request is still pending
+      spectatorRef.current.allowPointerLock = !drawingEnabled
       spectatorRef.current.listen()
       if (skipSpectatorAutoEnableRef.current) {
         spectatorRef.current.disable()
@@ -259,12 +259,12 @@ const Controls = () => {
   useEffect(() => {
     if (!spectatorRef.current) return
 
-    spectatorRef.current.allowPointerLock = !isStickersToolActive
+    spectatorRef.current.allowPointerLock = !drawingEnabled
 
-    if (isStickersToolActive && spectatorRef.current.isEnabled()) {
+    if (drawingEnabled && spectatorRef.current.isEnabled()) {
       spectatorRef.current.disable()
     }
-  }, [controlsMode, isStickersToolActive])
+  }, [controlsMode, drawingEnabled])
 
   const captureSetupCamera = useCallback((): SavedSetupCamera | null => {
     if (!cameraRef.current) return null
@@ -366,9 +366,9 @@ const Controls = () => {
     tryApplyPendingSetupCamera()
   }, [bounds, controlsMode, tryApplyPendingSetupCamera])
 
-  useFrame(() => {
-    if (controlsRef.current) controlsRef.current.update()
-    if (spectatorRef.current) spectatorRef.current.update()
+  useFrame((_, delta) => {
+    if (controlsRef.current) controlsRef.current.update(delta)
+    if (spectatorRef.current) spectatorRef.current.update(delta)
 
     if (
       ENABLE_DEBUG_MAP_OFFSET &&

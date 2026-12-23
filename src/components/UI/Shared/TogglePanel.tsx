@@ -1,7 +1,10 @@
+import { useEffect, useRef } from 'react'
 import { motion } from 'framer-motion'
 
+import { getState } from '@zus/store'
 import { cn } from '@utils/styling'
 import { useIsMobile } from '@utils/hooks'
+import { focusMainCanvasIfIdle } from '@utils/misc'
 
 export interface TogglePanelProps {
   isOpen: boolean
@@ -22,6 +25,19 @@ export const TogglePanel = (props: TogglePanelProps) => {
   } = props
 
   const isMobile = useIsMobile()
+  const panelRef = useRef<HTMLDivElement>(null)
+  const wasOpen = useRef(isOpen)
+
+  // A closed panel gives the keyboard back to the canvas, whatever closed it
+  useEffect(() => {
+    const hasClosed = wasOpen.current && !isOpen
+    wasOpen.current = isOpen
+    if (!hasClosed || getState().ui.activePanels.length > 0) return
+
+    const focused = document.activeElement
+    if (focused instanceof HTMLElement && panelRef.current?.contains(focused)) focused.blur()
+    focusMainCanvasIfIdle()
+  }, [isOpen])
 
   if (isMobile) {
     return (
@@ -37,6 +53,8 @@ export const TogglePanel = (props: TogglePanelProps) => {
 
         {/* Bottom sheet */}
         <motion.div
+          ref={panelRef}
+          data-toggle-panel
           className={cn(
             'fixed inset-x-0 bottom-0 z-50 max-h-[85vh] overflow-y-auto rounded-t-3xl bg-pp-panel/95',
             className,
@@ -61,6 +79,7 @@ export const TogglePanel = (props: TogglePanelProps) => {
             <div className="absolute right-3 top-3">
               <button
                 type="button"
+                aria-label="Close panel"
                 className="inline-flex h-11 w-11 items-center justify-center rounded-2xl opacity-50 transition-all active:opacity-100"
                 onClick={onClickClose}
               >
@@ -91,6 +110,8 @@ export const TogglePanel = (props: TogglePanelProps) => {
 
   return (
     <motion.div
+      ref={panelRef}
+      data-toggle-panel
       animate={
         isOpen
           ? { display: 'block', opacity: 1, x: 0, transitionEnd: { display: 'block' } }
@@ -105,6 +126,7 @@ export const TogglePanel = (props: TogglePanelProps) => {
         <div className="absolute right-3 top-3">
           <button
             type="button"
+            aria-label="Close panel"
             className="inline-flex h-9 w-9 items-center justify-center rounded-2xl opacity-50 transition-all hover:opacity-100"
             onClick={onClickClose}
           >
@@ -134,14 +156,23 @@ export const TogglePanel = (props: TogglePanelProps) => {
 
 export type TogglePanelButtonProps = {
   children: React.ReactNode
+  /** What the button opens: its accessible name and hover tooltip */
+  label: string
+  /** The panel it opens is open */
+  active?: boolean
 } & React.ButtonHTMLAttributes<HTMLButtonElement>
 
 export const TogglePanelButton = (props: TogglePanelButtonProps) => {
-  const { children, className, ...otherProps } = props
+  const { children, className, label, active, ...otherProps } = props
   const isMobile = useIsMobile()
 
   return (
     <button
+      type="button"
+      aria-label={label}
+      aria-pressed={active}
+      title={label}
+      data-toggle-panel
       className={cn(
         'flex items-center justify-center rounded-xl bg-pp-panel/75 transition-all hover:scale-110 hover:invert active:scale-95',
         isMobile ? 'mr-1.5 h-11 w-11' : 'mr-2 h-9 w-9',

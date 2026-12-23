@@ -15,6 +15,7 @@ import {
   AnnotatedMatchKillEvent,
 } from '@utils/matchEvents'
 import { getDurationFromTicks } from '@utils/parser'
+import { focusMainCanvas } from '@utils/misc'
 import { cn } from '@utils/styling'
 import { renderTickOf } from '@utils/tickData'
 
@@ -125,13 +126,14 @@ export const MatchKillfeedPanel = React.memo(() => {
       const bufferTicks = Math.round(killfeedSeekBuffer * tickRate)
       goToTickAction(Math.max(1, tick - bufferTicks))
       if (entityId) jumpToPlayerPOVCamera(entityId)
+      focusMainCanvas()
     },
     [killfeedSeekBuffer, tickRate]
   )
 
   return (
     <div className="flex items-start">
-      <TogglePanelButton onClick={toggleUIPanel}>
+      <TogglePanelButton label="Match events" active={isOpen} onClick={toggleUIPanel}>
         <HiListBulletIcon />
       </TogglePanelButton>
 
@@ -149,6 +151,7 @@ export const MatchKillfeedPanel = React.memo(() => {
               <button
                 className="absolute right-2 top-1/2 -translate-y-1/2 rounded p-0.5 text-white/40 transition-colors hover:text-white"
                 onClick={() => setFilterText('')}
+                aria-label="Clear filter"
               >
                 <svg
                   xmlns="http://www.w3.org/2000/svg"

@@ -56,6 +56,7 @@ export class SpectatorControls {
     this._processMouseDownEvent = this._processMouseDownEvent.bind(this)
     this._processMouseUpEvent = this._processMouseUpEvent.bind(this)
     this._processPointerLockChangeEvent = this._processPointerLockChangeEvent.bind(this)
+    this._processPointerLockRefused = this._processPointerLockRefused.bind(this)
     this._processKeyEvent = this._processKeyEvent.bind(this)
     this.isEnabled = this.isEnabled.bind(this)
   }
@@ -67,10 +68,9 @@ export class SpectatorControls {
   }
   _processMouseMove(x = 0, y = 0) {
     // division by clientHeight makes sensitivity consistent between different window dimensions
-    this._mouseState = {
-      x: (2 * Math.PI * x) / this.domElement.clientHeight,
-      y: (2 * Math.PI * y) / this.domElement.clientHeight,
-    }
+    // added up, because a key event between two moves makes the browser send both within one frame
+    this._mouseState.x += (2 * Math.PI * x) / this.domElement.clientHeight
+    this._mouseState.y += (2 * Math.PI * y) / this.domElement.clientHeight
   }
   _processMouseDownEvent(event) {
     if (event.button === MOUSEMAPPING.LEFT) {
@@ -85,6 +85,12 @@ export class SpectatorControls {
     }
   }
   _processPointerLockChangeEvent() {
+    // The lock was granted after disable(), e.g. the brush opened while the request was pending in Firefox
+    if (document.pointerLockElement === this.domElement && !this.isEnabled()) {
+      document.exitPointerLock()
+      return
+    }
+
     // specific handling in case disable() wasn't triggered via RMB (e.g. user pressed ESC)
     // this is necessary because there is an explicit delay between when we can allow user
     // to re-enter pointer lock.
@@ -93,6 +99,10 @@ export class SpectatorControls {
       this.disable()
       this.lastEscFromPointerLock = performance.now()
     }
+  }
+  _processPointerLockRefused() {
+    // Without the lock the free cursor would steer the camera and a click could not take the lock, so go back to idle
+    if (this.isEnabled() && !document.pointerLockElement) this.disable()
   }
   _processMouseUpEvent(event) {
     // Can use this function if wanna enable/disable via hold instead of toggle
@@ -139,6 +149,7 @@ export class SpectatorControls {
     this.domElement.removeEventListener('mousedown', this._processMouseDownEvent)
     this.domElement.removeEventListener('mouseup', this._processMouseUpEvent)
     document.removeEventListener('pointerlockchange', this._processPointerLockChangeEvent)
+    document.removeEventListener('pointerlockerror', this._processPointerLockRefused)
   }
   enable() {
     if (!this.allowPointerLock) return null
@@ -150,16 +161,22 @@ export class SpectatorControls {
     document.addEventListener('keyup', this._processKeyEvent)
     this.enabled = true
     this.camera.rotation.reorder('ZYX')
+    this._requestPointerLock()
+  }
+  _requestPointerLock() {
     // Raw mouse input where the platform has it; Linux Chromium rejects unadjustedMovement with NotSupportedError,
     // so retry with a plain lock there (contract F4). A plain lock can still be refused (no user gesture, document
-    // not focused); that is not an error worth reporting either.
+    // not focused, too soon after Esc); that is not an error worth reporting either.
     const lock = this.domElement.requestPointerLock({ unadjustedMovement: true })
-    if (lock && typeof lock.catch === 'function') {
-      lock.catch(() => {
-        const plain = this.domElement.requestPointerLock()
-        if (plain && typeof plain.catch === 'function') plain.catch(() => {})
-      })
+    if (!lock || typeof lock.catch !== 'function') {
+      // no promise (Firefox, older Safari): a refusal only shows as this event
+      document.addEventListener('pointerlockerror', this._processPointerLockRefused, { once: true })
+      return
     }
+    lock.catch(() => {
+      if (!this.isEnabled()) return
+      Promise.resolve(this.domElement.requestPointerLock()).catch(this._processPointerLockRefused)
+    })
   }
   disable() {
     if (!this.isEnabled()) return null
@@ -181,18 +198,21 @@ export class SpectatorControls {
     this.disable()
     document.exitPointerLock?.()
   }
-  update(delta = 1) {
+  /** `delta` is the frame time in seconds; moveSpeed and friction are meant per frame at 60 fps */
+  update(delta = 1 / 60) {
+    const frames = Math.min(delta, 0.1) * 60
+
     if (!this.enabled) {
       // finish move transition
       if (this._moveState.velocity.length() > 0) {
-        this._moveCamera(this._moveState.velocity)
+        this._moveCamera(this._moveState.velocity, frames)
       }
       return
     }
 
     // view angles
-    const lon = this._mouseState.x * delta * (this.lookSpeed / 10)
-    const lat = this._mouseState.y * delta * (this.lookSpeed / 10)
+    const lon = this._mouseState.x * (this.lookSpeed / 10)
+    const lat = this._mouseState.y * (this.lookSpeed / 10)
 
     // keep vertical mouse angles within 180deg
     this.camera.rotation.x = clamp(this.camera.rotation.x - lat, 0, Math.PI)
@@ -204,7 +224,7 @@ export class SpectatorControls {
     this._mouseState = { x: 0, y: 0 }
 
     // movements
-    let actualMoveSpeed = delta * this.moveSpeed
+    let actualMoveSpeed = this.moveSpeed
     const velocity = this._moveState.velocity.clone()
     const { press } = this._keyState
 
@@ -221,7 +241,7 @@ export class SpectatorControls {
       velocity.add(this._applyCameraInverse(new THREE.Vector3(0, 0, -actualMoveSpeed)))
     }
 
-    this._moveCamera(velocity)
+    this._moveCamera(velocity, frames)
 
     this._moveState.velocity = velocity
     this._keyState.prevPress = press
@@ -232,17 +252,18 @@ export class SpectatorControls {
     quat.invert()
     return vector.clone().applyQuaternion(quat)
   }
-  _moveCamera(velocity) {
+  _moveCamera(velocity, frames) {
     let maxSpeed = this.moveSpeed
     if (this._keyState.press & SPRINT) {
       maxSpeed *= this.sprintMultiplier
     }
 
-    velocity.multiplyScalar(this.friction)
-    velocity.clampLength(0, maxSpeed)
-    this.camera.translateZ(velocity.z)
-    this.camera.translateX(velocity.x)
-    this.camera.translateY(velocity.y)
+    const step = velocity.clone().multiplyScalar(this.friction).clampLength(0, maxSpeed)
+    this.camera.translateZ(step.z * frames)
+    this.camera.translateX(step.x * frames)
+    this.camera.translateY(step.y * frames)
+
+    velocity.multiplyScalar(Math.pow(this.friction, frames)).clampLength(0, maxSpeed)
   }
   mapKey(key, action) {
     this.keyMapping = Object.assign({}, this.keyMapping, { [key]: action })

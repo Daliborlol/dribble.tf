@@ -13,12 +13,13 @@
 // A map whose skybox has props but no drawable brush faces (koth_product_final, tow_tetsudo_b10c) has no skybox_3d
 // node; its sky_camera then comes from map-meta.json.
 
-import { useEffect, useMemo, useRef } from 'react'
+import { useCallback, useEffect, useMemo, useRef } from 'react'
 
 import * as THREE from 'three'
 import { useFrame, useThree } from '@react-three/fiber'
 
-import { useMapMeta } from '@highlander/map/mapMeta'
+import { fetchMapMeta, useMapMeta } from '@highlander/map/mapMeta'
+import { dropMapEdgeProps } from '@highlander/map/skyProps'
 import { StaticProps } from '@highlander/map/StaticProps'
 import type { MapRenderMode } from '@highlander/map/bspMaterials'
 
@@ -105,6 +106,13 @@ export const Skybox3D = ({ root, folder, props, mode }: Skybox3DProps) => {
   const skyCamera = useMapMeta(skyNode || !props ? '' : folder)?.sky?.camera
   const info: Pick<SkyNodeInfo, 'skyCameraOrigin' | 'scale'> | undefined =
     skyNode?.userData.dribble ?? (skyCamera ? { skyCameraOrigin: skyCamera.origin, scale: skyCamera.scale } : undefined)
+  const dropEdgeProps = useCallback(
+    async (loaded: THREE.Object3D) => {
+      const bounds = (await fetchMapMeta(folder))?.worldBounds
+      if (bounds) dropMapEdgeProps(loaded, bounds)
+    },
+    [folder]
+  )
   const propsGroupRef = useRef<THREE.Group>(null)
   const clearRef = useRef<THREE.Mesh>(null)
   /** The cutout copies in use, by the material each was made from. */
@@ -189,6 +197,7 @@ export const Skybox3D = ({ root, folder, props, mode }: Skybox3DProps) => {
             itemKey={props.key}
             mode={mode}
             packTextures
+            onLoaded={dropEdgeProps}
             onPrepared={prepareSkyProps}
           />
         </group>

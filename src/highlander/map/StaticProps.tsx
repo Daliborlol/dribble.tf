@@ -70,6 +70,8 @@ export interface StaticPropsProps {
   itemKey?: string
   /** Pack files only: load their textures. World passes what assets.mapTextures was when the map loaded. */
   packTextures?: boolean
+  /** 'sky': called with the loaded file before anything is made from it (Skybox3D takes map edge props out). */
+  onLoaded?: (root: THREE.Object3D) => Promise<void>
   /**
    * 'sky' (as/mapfx, props-sky.glb): called once the materials are applied, so the 3D skybox can give the props
    * its render order and opaque materials; also turns their raycasts off.
@@ -139,7 +141,7 @@ function loadPropsFile(source: StaticPropsSource, url: string, itemKey: string |
 class PackItemUnavailable extends Error {}
 
 export const StaticProps = React.memo((props: StaticPropsProps) => {
-  const { url, mode, source = 'pak', itemKey, packTextures = false, onPrepared } = props
+  const { url, mode, source = 'pak', itemKey, packTextures = false, onLoaded, onPrepared } = props
   const current = currents[source]
   const enabled = useHlSetting<boolean>('map.staticProps') ?? true
   const brightness = useHlSetting<number>('map.brightness') ?? 1
@@ -194,6 +196,10 @@ export const StaticProps = React.memo((props: StaticPropsProps) => {
     loadPropsFile(source, url, itemKey)
       .then(async root => {
         if (request !== requestRef.current) throw new Superseded(root)
+        if (onLoaded) {
+          await onLoaded(root)
+          if (request !== requestRef.current) throw new Superseded(root)
+        }
         let textures: Map<string, THREE.Texture | null> | null = null
         let prepared: LoadedProps['prepared'] = null
         const keys = packTextures && itemKey ? packTextureKeys(root) : []

@@ -24,8 +24,8 @@
 // GLTFLoader of src/assetpack, so a page without a pack runs none of that code.
 //
 // Textured pack props (asset task M3-props2): the pack's props-stock.glb and props-pak.glb (the PAK props again,
-// with VPK materials; World draws it in place of public props.glb while assets.mapTextures is on) carry UVs and
-// one material per texture (`userData.dribble.texture`, contract 12.3). In the textured render mode, when
+// with VPK materials; World draws it in place of public props.glb when assets.mapTextures was on as the map loaded)
+// carry UVs and one material per texture (`userData.dribble.texture`, contract 12.3). In the textured render mode, when
 // assets.mapTextures was on as the map loaded, the file's textures are acquired through @pack/textures, the materials
 // are built and their programs compiled (warmUpObject) before the props are shown; a texture that fails keeps the
 // flat look.

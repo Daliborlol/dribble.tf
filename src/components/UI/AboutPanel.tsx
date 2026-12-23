@@ -3,12 +3,13 @@ import { useDropzone } from 'react-dropzone'
 import * as Tooltip from '@radix-ui/react-tooltip'
 
 import { TogglePanel, TogglePanelButton } from '@components/UI/Shared/TogglePanel'
-import { TiInfoLargeIcon } from '@components/Misc/Icons'
+import { FaTrashIcon, TiInfoLargeIcon } from '@components/Misc/Icons'
 
 import { getState, useStore } from '@zus/store'
 import {
   toggleUIPanelAction,
   onUploadDemoAction,
+  openRecentDemoAction,
   goToTickAction,
   loadEmptySceneMapAction,
 } from '@zus/actions'
@@ -16,6 +17,8 @@ import { getAsset } from '@utils/misc'
 import { loadUrlDemoAction } from '@utils/embed'
 import { openMatchLink } from '@utils/matchLink'
 import { clearNotice } from '@utils/notice'
+import { RecentDemo, deleteRecentDemo, listRecentDemos } from '@utils/recentDemos'
+import { getDurationFromTicks } from '@utils/parser'
 import { MAP_NAME_SEARCH_MAP } from '@constants/mappings'
 
 //
@@ -71,6 +74,65 @@ const DemoLinkField = () => {
   )
 }
 
+const formatSize = (bytes: number) => `${(bytes / (1024 * 1024)).toFixed(bytes < 10 * 1024 * 1024 ? 1 : 0)} MB`
+
+const formatTime = (ticks: number) => getDurationFromTicks(ticks).formatted
+
+/** The demos this browser keeps (@utils/recentDemos), opened again where playback was left. */
+const RecentDemos = ({ isOpen }: { isOpen: boolean }) => {
+  const isEnabled = useStore(state => state.settings.ui.recentDemos)
+  const [demos, setDemos] = useState<RecentDemo[]>([])
+
+  const readDemos = async () => setDemos(await listRecentDemos())
+
+  useEffect(() => {
+    if (isOpen) readDemos()
+  }, [isOpen, isEnabled])
+
+  if (demos.length === 0) return null
+
+  // No width of its own: a long file name is cut and does not widen the panel
+  return (
+    <div className="mt-10 w-0 min-w-full">
+      <div className="mb-2 flex justify-between text-xs opacity-60">
+        <p className="font-black uppercase">Recent demos</p>
+        <span>{formatSize(demos.reduce((sum, { bytes }) => sum + bytes, 0))} in this browser</span>
+      </div>
+
+      {demos.map(({ key, name, map, bytes, ticks, openedAt, left }) => (
+        <div key={key} className="-mx-2 flex items-center rounded-lg transition-colors hover:bg-white/10">
+          <button
+            className="min-w-0 flex-1 px-2 py-1.5 text-left"
+            title={`${name}\nOpened ${new Date(openedAt).toLocaleString()}`}
+            onClick={async () => {
+              await openRecentDemoAction(key)
+              readDemos()
+            }}
+          >
+            <div className="truncate text-sm">{name}</div>
+            <div className="truncate text-xs text-white/50">
+              {map} &middot; {left && `${formatTime(left.tick)} / `}
+              {formatTime(ticks)} &middot; {formatSize(bytes)}
+            </div>
+          </button>
+
+          <button
+            className="flex-shrink-0 rounded p-3 text-white/25 transition-colors hover:text-white"
+            onClick={async () => {
+              await deleteRecentDemo(key)
+              readDemos()
+            }}
+            aria-label={`Delete the copy of ${name}`}
+            title="Delete this copy"
+          >
+            <FaTrashIcon className="h-3 w-3" />
+          </button>
+        </div>
+      ))}
+    </div>
+  )
+}
+
 export const AboutPanel = () => {
   const isOpen = useStore(state => state.ui.activePanels.includes('About'))
 
@@ -103,7 +165,7 @@ export const AboutPanel = () => {
     if (downloads.get(url)?.status === 'loading' || parser.status === 'loading') return
 
     // Skip to the juice
-    const loaded = await loadUrlDemoAction({ url, name: 'i52_snakewater_gc.dem', tick: 1000 })
+    const loaded = await loadUrlDemoAction({ url, name: 'i52_snakewater_gc.dem', tick: 1000, isSample: true })
     if (loaded) goToTickAction(loaded.tick)
   }
 
@@ -205,6 +267,8 @@ export const AboutPanel = () => {
           </div>
 
           <DemoLinkField />
+
+          <RecentDemos isOpen={isOpen} />
 
           {/* Controls */}
 

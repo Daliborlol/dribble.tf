@@ -11,7 +11,13 @@ import { useStore, useInstance, getState } from '@zus/store'
 import { renderTickOf, useRenderTick } from '@utils/tickData'
 
 import { TEAM_MAP } from '@constants/mappings'
-import { objCoordsToVector3, eulerizeVector, createStaleFrameGuard, guardedLerpProgress } from '@utils/geometry'
+import {
+  angleVectorsFromSourceAnglesDeg,
+  createStaleFrameGuard,
+  degreesToRadians,
+  guardedLerpProgress,
+  objCoordsToVector3,
+} from '@utils/geometry'
 import { getAsset } from '@utils/misc'
 
 import { NEUTRAL, TEAM_FX, teamKey } from '@highlander/constants'
@@ -61,6 +67,8 @@ import '@highlander/memory/projectileMemory'
 //
 
 const TELEPORT_LERP_DISTANCE = 4096
+// The most ticks one frame advances in playback: 3x at 20 fps is 10. The seek buttons step 50.
+const MAX_FORWARD_STEP_TICKS = 12
 const PROJECTILE_POSITION_SMOOTH_SECONDS = 0.05
 const PROJECTILE_ROTATION_SMOOTH_SECONDS = 0.08
 const EXPLOSION_DURATION_MS = 200
@@ -118,6 +126,29 @@ function interpolatePosition(
     return out.copy(current)
   }
   return out.copy(current).lerp(next, progress)
+}
+
+//
+// ─── ORIENTATION OF THE LEGACY PATH ─────────────────────────────────────────────
+//
+
+/** A rocket along its flight to the next sample, or along its networked angles when that is the same or no flight. */
+function rocketQuaternion({ position, positionNext, rotation }: InterpolatedProjectile): THREE.Quaternion {
+  const direction = objCoordsToVector3(positionNext).sub(position)
+  const length = direction.length()
+  if (length < 0.001 || length > TELEPORT_LERP_DISTANCE) {
+    direction.copy(angleVectorsFromSourceAnglesDeg({ pitch: rotation.x, yaw: rotation.y }).forward)
+  }
+  return quatLookBack(direction.normalize(), new THREE.Quaternion())
+}
+
+/** The pipe and sticky GLBs are Y-up exports: their x, y and z are y, z and x of the Source model. */
+const GRENADE_MODEL_BASIS = new THREE.Quaternion(0.5, 0.5, 0.5, 0.5)
+
+/** Orientation of a pipe or sticky from its networked QAngle (degrees; x pitch, y yaw, z roll). */
+function grenadeQuaternion(angles: { x: number; y: number; z: number }): THREE.Quaternion {
+  const euler = new THREE.Euler(degreesToRadians(angles.z), degreesToRadians(angles.x), degreesToRadians(angles.y), 'ZYX')
+  return new THREE.Quaternion().setFromEuler(euler).multiply(GRENADE_MODEL_BASIS)
 }
 
 //
@@ -613,7 +644,7 @@ let nextEffectId = 0
  * Draws the base cache projectiles. Once the Highlander extras are ready (and Highlander is on), positions,
  * orientation, trails, smoke, crit glows and deflect rings come from the extras samples, so nothing depends on
  * wall-clock time (contract D12/D13, section 5 F3 edits 1 to 4). Until then, or with Highlander off, the legacy
- * smoothed path below runs unchanged.
+ * smoothed path below runs.
  */
 /** The base projectile rows of a render tick with their next-tick samples (Projectiles.tsx reads only those). */
 function interpolatedProjectilesAt(demo: AsyncParser, tick: number): InterpolatedProjectile[] {
@@ -666,7 +697,7 @@ const LegacyProjectiles = (props: ProjectilesProps & { explosions: boolean }) =>
     const currentIds = new Set(projectiles.map(p => p.entityId))
     const tickChanged = tick !== prevTick.current
     const tickDelta = tick - prevTick.current
-    const isForwardStep = tickChanged && tickDelta >= 1 && tickDelta <= 3
+    const isForwardStep = tickChanged && tickDelta >= 1 && tickDelta <= MAX_FORWARD_STEP_TICKS
     const isScrubbedOrJumped = tickChanged && !isForwardStep
     const now = performance.now()
 
@@ -844,20 +875,12 @@ export interface BaseProjectileProps extends InterpolatedProjectile {
 
 export const RocketProjectile = (props: BaseProjectileProps) => {
   const ref = useRef<THREE.Group>(null)
-  const prevLookAtPosition = useRef<THREE.Vector3>(objCoordsToVector3(props.position))
   const interpolatedPosition = useRef(new THREE.Vector3())
   const smoothedPosition = useRef(new THREE.Vector3())
   const position = objCoordsToVector3(props.position)
   const positionNext = objCoordsToVector3(props.positionNext)
   const hasRenderInit = useRef(false)
   const staleGuard = useRef(createStaleFrameGuard(props.position))
-
-  useEffect(() => {
-    if (!prevLookAtPosition.current?.equals(position)) {
-      ref.current?.lookAt(prevLookAtPosition.current)
-      prevLookAtPosition.current = objCoordsToVector3(position)
-    }
-  }, [position])
 
   useFrame((_, delta) => {
     const frameProgress = useInstance.getState().frameProgress
@@ -880,7 +903,7 @@ export const RocketProjectile = (props: BaseProjectileProps) => {
   })
 
   return (
-    <group name="rocket" ref={ref} position={position} userData={{ hlProjectile: 'legacy', entityId: props.entityId }}>
+    <group name="rocket" ref={ref} position={position} quaternion={rocketQuaternion(props)} userData={{ hlProjectile: 'legacy', entityId: props.entityId }}>
       <Suspense fallback={<ProjectileFallback />}>
         <ProjectileModel type="rocket" team="shared" />
       </Suspense>
@@ -900,10 +923,8 @@ export const PipebombProjectile = (props: BaseProjectileProps) => {
   const smoothedPosition = useRef(new THREE.Vector3())
   const position = objCoordsToVector3(props.position)
   const positionNext = objCoordsToVector3(props.positionNext)
-  const rotation = eulerizeVector(props.rotation)
-  const rotationNext = eulerizeVector(props.rotationNext)
-  const currentQuat = useRef(new THREE.Quaternion())
-  const nextQuat = useRef(new THREE.Quaternion())
+  const quaternion = grenadeQuaternion(props.rotation)
+  const quaternionNext = grenadeQuaternion(props.rotationNext)
   const interpolatedQuat = useRef(new THREE.Quaternion())
   const hasRenderInit = useRef(false)
   const staleGuard = useRef(createStaleFrameGuard(props.position))
@@ -921,16 +942,14 @@ export const PipebombProjectile = (props: BaseProjectileProps) => {
 
     if (didTeleport) {
       ref.current.position.copy(position)
-      ref.current.rotation.copy(rotation)
+      ref.current.quaternion.copy(quaternion)
       smoothedPosition.current.copy(position)
       hasRenderInit.current = true
       return
     }
 
     interpolatePosition(position, positionNext, lerpProgress, interpolatedPosition.current)
-    currentQuat.current.setFromEuler(rotation)
-    nextQuat.current.setFromEuler(rotationNext)
-    interpolatedQuat.current.copy(currentQuat.current).slerp(nextQuat.current, lerpProgress)
+    interpolatedQuat.current.copy(quaternion).slerp(quaternionNext, lerpProgress)
 
     if (!hasRenderInit.current) {
       smoothedPosition.current.copy(interpolatedPosition.current)
@@ -945,7 +964,7 @@ export const PipebombProjectile = (props: BaseProjectileProps) => {
   })
 
   return (
-    <group name="pipebomb" ref={ref} position={position} rotation={rotation} userData={{ hlProjectile: 'legacy', entityId: props.entityId }}>
+    <group name="pipebomb" ref={ref} position={position} quaternion={quaternion} userData={{ hlProjectile: 'legacy', entityId: props.entityId }}>
       <Suspense fallback={<ProjectileFallback color={teamColor} />}>
         {team && <ProjectileModel type="pipebomb" team={team} />}
       </Suspense>
@@ -965,10 +984,8 @@ export const StickybombProjectile = (props: BaseProjectileProps) => {
   const smoothedPosition = useRef(new THREE.Vector3())
   const position = objCoordsToVector3(props.position)
   const positionNext = objCoordsToVector3(props.positionNext)
-  const rotation = eulerizeVector(props.rotation)
-  const rotationNext = eulerizeVector(props.rotationNext)
-  const currentQuat = useRef(new THREE.Quaternion())
-  const nextQuat = useRef(new THREE.Quaternion())
+  const quaternion = grenadeQuaternion(props.rotation)
+  const quaternionNext = grenadeQuaternion(props.rotationNext)
   const interpolatedQuat = useRef(new THREE.Quaternion())
   const hasRenderInit = useRef(false)
   const staleGuard = useRef(createStaleFrameGuard(props.position))
@@ -986,16 +1003,14 @@ export const StickybombProjectile = (props: BaseProjectileProps) => {
 
     if (didTeleport) {
       ref.current.position.copy(position)
-      ref.current.rotation.copy(rotation)
+      ref.current.quaternion.copy(quaternion)
       smoothedPosition.current.copy(position)
       hasRenderInit.current = true
       return
     }
 
     interpolatePosition(position, positionNext, lerpProgress, interpolatedPosition.current)
-    currentQuat.current.setFromEuler(rotation)
-    nextQuat.current.setFromEuler(rotationNext)
-    interpolatedQuat.current.copy(currentQuat.current).slerp(nextQuat.current, lerpProgress)
+    interpolatedQuat.current.copy(quaternion).slerp(quaternionNext, lerpProgress)
 
     if (!hasRenderInit.current) {
       smoothedPosition.current.copy(interpolatedPosition.current)
@@ -1010,7 +1025,7 @@ export const StickybombProjectile = (props: BaseProjectileProps) => {
   })
 
   return (
-    <group name="stickybomb" ref={ref} position={position} rotation={rotation} userData={{ hlProjectile: 'legacy', entityId: props.entityId }}>
+    <group name="stickybomb" ref={ref} position={position} quaternion={quaternion} userData={{ hlProjectile: 'legacy', entityId: props.entityId }}>
       <Suspense fallback={<ProjectileFallback color={teamColor} />}>
         {team && <ProjectileModel type="stickybomb" team={team} />}
       </Suspense>

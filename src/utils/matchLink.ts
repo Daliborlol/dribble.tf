@@ -1,3 +1,5 @@
+import { parseSetupHash } from '@utils/setups'
+
 //
 // ─── OPENING A DEMO FROM A LINK ─────────────────────────────────────────────────
 //
@@ -5,11 +7,14 @@
 // a shared link would use (?demo= / ?demoUrl= from @utils/embed). Opening it reloads into that
 // URL, so the map loads first and the address bar is shareable.
 //
-// A demos.tf page is looked up through its API. Every other web link is fetched as a demo, which
+// A demos.tf page is looked up through its API. A link to this viewer (a demo or a setup someone
+// shared) is opened as it is. Every other web link is fetched as a demo, which
 // @utils/embed checks really is one before parsing it.
 //
 
-export type MatchLink = { param: 'demo' | 'demoUrl'; value: string } | { error: string }
+type DemoLink = { param: 'demo' | 'demoUrl'; value: string } | { viewerUrl: string }
+
+export type MatchLink = DemoLink | { error: string }
 
 export const parseMatchLink = (input: string): MatchLink => {
   const text = input.trim()
@@ -33,6 +38,15 @@ export const parseMatchLink = (input: string): MatchLink => {
     return { error: "That doesn't look like a link." }
   }
 
+  // Hosts are compared, not origins, because the scheme may be the one added above
+  if (
+    url.host === window.location.host &&
+    (url.searchParams.has('demo') || url.searchParams.has('demoUrl') || parseSetupHash(url.hash))
+  ) {
+    url.protocol = window.location.protocol
+    return { viewerUrl: url.href }
+  }
+
   if (/^(www\.)?demos\.tf$/i.test(url.hostname)) {
     const id = url.pathname.match(/^\/(?:viewer\/)?(\d+)\/?$/)?.[1]
     if (id) return { param: 'demo', value: id }
@@ -41,11 +55,18 @@ export const parseMatchLink = (input: string): MatchLink => {
   return { param: 'demoUrl', value: url.href }
 }
 
-const go = ({ param, value }: { param: string; value: string }) => {
+const go = (link: DemoLink) => {
+  if ('viewerUrl' in link) {
+    // Going to the URL the page is at does nothing when it has a hash, as a setup link does
+    if (link.viewerUrl === window.location.href) window.location.reload()
+    else window.location.assign(link.viewerUrl)
+    return
+  }
+
   const url = new URL(window.location.href)
   // Everything about the demo goes; flags such as ?assets=off stay
   for (const name of ['demo', 'demoUrl', 'map', 'tick']) url.searchParams.delete(name)
-  url.searchParams.set(param, value)
+  url.searchParams.set(link.param, link.value)
   url.hash = ''
   window.location.assign(url.href)
 }
@@ -60,7 +81,8 @@ export const openMatchLink = (input: string): string | null => {
 
 /**
  * 'paste' listener for the window: a link pasted outside a text field opens like one from the link box. Only links
- * that are clearly a demo count (a demos.tf page or a .dem file), so pasting anything else does nothing.
+ * that are clearly a demo or setup count (a demos.tf page, a .dem file, a link to this viewer), so pasting anything
+ * else does nothing.
  */
 export const openPastedMatchLink = (event: ClipboardEvent) => {
   const target = event.target as HTMLElement | null
@@ -71,7 +93,8 @@ export const openPastedMatchLink = (event: ClipboardEvent) => {
 
   const link = parseMatchLink(text)
   if ('error' in link) return
-  if (link.param === 'demoUrl' && !/\.dem$/i.test(new URL(link.value).pathname)) return
+  if ('param' in link && link.param === 'demoUrl' && !/\.dem$/i.test(new URL(link.value).pathname))
+    return
 
   event.preventDefault()
   go(link)

@@ -16,7 +16,7 @@ import { getState, useInstance, type StoreState } from '@zus/store'
 import { renderTickOf, useStoreValue } from '@utils/tickData'
 import { buildingsOf } from '@highlander/buildings/model'
 import { HUD_TICK_STEP } from '@highlander/constants'
-import { HL } from '@highlander/extras/enums'
+import { HL, ROUND_STATE } from '@highlander/extras/enums'
 import {
   cloakMeterAt,
   disguiseAt,
@@ -28,6 +28,7 @@ import {
   medigunAt,
   miscAt,
   respawnSecondsAt,
+  rulesAt,
   scoringAt,
   sniperChargeAt,
   type MedigunType,
@@ -362,6 +363,11 @@ export function computeHudSnapshot(
   const prevRows = new Map<number, { row: HudRow; sig: string }>()
   if (prev) for (const r of [...prev.rows.blue, ...prev.rows.red]) prevRows.set(r.entityId, { row: r, sig: rowSig(r) })
 
+  // Nobody respawns between a round win and the restart (CTeamplayRoundBasedRules::CheckRespawnWaves does not run
+  // then), but m_flNextRespawnTime keeps its wave time. The base value, the tick the player is really alive again,
+  // counts to the restart, and is null after the last win.
+  const roundWon = !!x && rulesAt(x, tick)?.roundState === ROUND_STATE.TEAM_WIN
+
   const blue: HudRow[] = []
   const red: HudRow[] = []
   const baseCharges = new Map<number, number | null>()
@@ -372,8 +378,8 @@ export function computeHudSnapshot(
     const alive = player.health > 0
     let respawn: number | null = null
     if (!alive) {
-      const seconds = x && x.meta.available.resource ? respawnSecondsAt(x, p, tick) : null
-      if (seconds !== null) respawn = Math.ceil(seconds - 1e-6)
+      const seconds = x && !roundWon && x.meta.available.resource ? respawnSecondsAt(x, p, tick) : null
+      if (seconds !== null && seconds > 0) respawn = Math.ceil(seconds - 1e-6)
       else if (player.respawnTick != null) respawn = Math.max(0, Math.ceil((player.respawnTick - tick) * ipt))
     }
     baseCharges.set(entityId, player.chargeLevel)

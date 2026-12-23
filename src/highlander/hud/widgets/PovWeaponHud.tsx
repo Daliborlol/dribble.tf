@@ -32,7 +32,7 @@ import {
 import { useExtras, useHlSetting } from '@highlander/extras/hooks'
 import { trackIndexAt } from '@highlander/extras/track'
 import type { HighlanderExtras } from '@highlander/extras/types'
-import { itemKind, itemName, itemSlot } from '@highlander/items'
+import { itemKind, itemName, itemSlot, stickyChargeSeconds } from '@highlander/items'
 import { getPovSubject, usePovSubject, type PovSubject } from '@highlander/pov/subject'
 
 type Team = 'red' | 'blue'
@@ -165,7 +165,7 @@ export function weaponHudAt(x: HighlanderExtras, demo: AsyncParser, subject: Pov
     model.weapon = { name, clip: ws && ws.clip >= 0 ? ws.clip : null, reserve }
     if (ws?.chargeTick != null && (weapon.kind === 'bow' || weapon.kind === 'sticky_launcher')) {
       const seconds = (tick - ws.chargeTick) * x.meta.intervalPerTick
-      const pct = Math.min(1, Math.max(0, seconds / (weapon.kind === 'bow' ? 1 : 4)))
+      const pct = Math.min(1, Math.max(0, seconds / (weapon.kind === 'bow' ? 1 : stickyChargeSeconds(weapon.def))))
       model.charge = { label: weapon.kind === 'bow' ? 'Draw' : 'Charge', pct }
     }
   }

@@ -304,7 +304,7 @@ export const PovWeaponHud = React.memo(() => {
             {model.uber && (
               <div className="flex flex-col gap-1">
                 <div className="flex items-baseline justify-between gap-2 text-[11px] font-bold">
-                  <span className={cn(model.uber.ready && 'animate-pulse text-[#ffe14d]')}>{model.uber.ready ? 'ÜBER READY' : 'ÜberCharge'}</span>
+                  <span className={cn('shrink-0 whitespace-nowrap', model.uber.ready && 'animate-pulse text-[#ffe14d]')}>{model.uber.ready ? 'ÜBER READY' : 'ÜberCharge'}</span>
                   <span className="text-right text-white/75">
                     {Math.floor(model.uber.pct * 100)}% {model.uber.type}
                     {model.uber.resist ? ` · ${model.uber.resist}` : ''}

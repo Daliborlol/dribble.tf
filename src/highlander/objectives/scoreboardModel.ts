@@ -9,7 +9,7 @@
 //   UB  uberDeployed events of that medic (HL.UBER rising edges on medics when the demo has no such events)
 //   BS / HS  kill events with customKill 2 / 1, not feign
 //   CAP scoring.caps, else captured events listing the player
-//   BLD destroyed events with that attacker
+//   BLD destroyed events with that attacker; a removed sapper is no building there, as on TF2's scoreboard
 //   classes played: class icons in order of first play, from the base meta cache (64-tick resolution)
 // Columns whose source has no data in this demo hide (section 3.9). The rows are the players connected at the tick;
 // at the end of a demo, after everyone left the finished match, the players of the last tick that had any.
@@ -18,7 +18,7 @@ import type { AsyncParser } from '@components/Analyse/Data/AsyncParser'
 import type { CachedPlayer } from '@components/Analyse/Data/PlayerCache'
 import { CLASS_ORDER_MAP } from '@constants/mappings'
 import { hasLocalTables, scoringAt } from '@highlander/extras/getters'
-import { HL } from '@highlander/extras/enums'
+import { BUILDING_TYPE, HL } from '@highlander/extras/enums'
 import { trackIndexAt } from '@highlander/extras/track'
 import type { HighlanderExtras } from '@highlander/extras/types'
 
@@ -136,7 +136,7 @@ export function scoreIndex(demo: AsyncParser, x?: HighlanderExtras): ScoreIndex 
     const destroyed = eventsOf(x, 'destroyed')
     if (destroyed.length > 0 || x.meta.available.buildings) {
       index.sources.destroyed = true
-      for (const e of destroyed) if (valid(e.attacker, n) && e.attacker !== e.owner) index.destroyed[e.attacker].push(e.tick)
+      for (const e of destroyed) if (e.type !== BUILDING_TYPE.SAPPER && valid(e.attacker, n) && e.attacker !== e.owner) index.destroyed[e.attacker].push(e.tick)
     }
   }
 

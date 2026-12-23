@@ -1,6 +1,7 @@
 import axios from 'axios'
 
-import { addDownloadAction, updateDownloadAction, parseDemoAction } from '@zus/actions'
+import { downloadFileAction, openDemoFileAction } from '@zus/actions'
+import { clearNotice, reportError, showStatus } from '@utils/notice'
 
 //
 // ─── LOADING A DEMO FROM THE URL ────────────────────────────────────────────────
@@ -8,7 +9,9 @@ import { addDownloadAction, updateDownloadAction, parseDemoAction } from '@zus/a
 // Lets a demo be opened by link instead of only by drag-and-drop:
 //
 //   /?demo=693769                       a demos.tf id, resolved via their public API
-//   /?demoUrl=https://…/foo.dem         a direct .dem URL
+//   /?demoUrl=https://…/foo.dem         a direct .dem URL, on any host that allows CORS
+//   …&map=koth_product_final            optional, with ?demoUrl=: the demo's map, so the scene
+//                                        loads it while the demo downloads
 //   …&tick=1000                         optional tick to seek to once loaded
 //
 // This makes dribble.tf linkable from anywhere a demo is referenced — match pages,
@@ -20,43 +23,44 @@ import { addDownloadAction, updateDownloadAction, parseDemoAction } from '@zus/a
 
 const DEMOS_TF_API = 'https://api.demos.tf/demos'
 
-// ?demoUrl= is attacker-controllable, so the hosts it may point at are restricted. Nothing
-// here can reach a private network (it's a browser fetch, not server-side), but an
-// unrestricted version would turn any dribble.tf link into "fetch this arbitrary URL with
-// dribble.tf as the referrer". Extend this if you self-host demos elsewhere.
-const ALLOWED_DEMO_HOSTS = [/(^|\.)demos\.tf$/i]
+// Only for the lookup, which the page waits for before it boots. A download may take as long as it needs.
+const LOOKUP_TIMEOUT_MS = 15000
 
-const isAllowedDemoUrl = (url: string): boolean => {
+// ?demoUrl= takes any http(s) link, there is no list of allowed hosts. The visitor's browser fetches it like any
+// other page would: without credentials and under CORS, so a host has to opt in before its files can be read. The
+// file is checked to be a SourceTV demo before it is parsed.
+const isFetchableUrl = (url: string): boolean => {
   try {
-    const parsed = new URL(url, window.location.origin)
-    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return false
-    if (parsed.origin === window.location.origin) return true
-    return ALLOWED_DEMO_HOSTS.some(pattern => pattern.test(parsed.hostname))
+    const { protocol, username, password } = new URL(url, window.location.origin)
+    return (protocol === 'https:' || protocol === 'http:') && !username && !password
   } catch {
     return false
   }
 }
 
-export type UrlDemoStatus =
-  | { state: 'idle' }
-  | { state: 'resolving' }
-  | { state: 'error'; message: string; link?: { href: string; label: string } }
-
-type UrlDemoStatusListener = (status: UrlDemoStatus) => void
-
-let urlDemoStatus: UrlDemoStatus = { state: 'idle' }
-const listeners = new Set<UrlDemoStatusListener>()
-
-export const getUrlDemoStatus = () => urlDemoStatus
-
-export const subscribeToUrlDemoStatus = (listener: UrlDemoStatusListener) => {
-  listeners.add(listener)
-  return () => listeners.delete(listener)
+const getFileName = (url: string): string => {
+  const name = url.split(/[?#]/)[0].split('/').pop() || 'demo.dem'
+  try {
+    return decodeURIComponent(name)
+  } catch {
+    return name
+  }
 }
 
-const setUrlDemoStatus = (status: UrlDemoStatus) => {
-  urlDemoStatus = status
-  listeners.forEach(listener => listener(status))
+/** Why a request failed, in words someone can act on. */
+const describeRequestError = (error: unknown, url: string): string => {
+  const host = new URL(url, window.location.origin).hostname
+
+  if (axios.isAxiosError(error)) {
+    const status = error.response?.status
+    if (status === 404) return `${host} has no file at that link.`
+    if (status) return `${host} answered with an error (${status}).`
+    if (error.code === 'ERR_NETWORK') {
+      return `The connection to ${host} failed. You or the site may be offline, or it may not let other sites load its files.`
+    }
+  }
+
+  return error instanceof Error && error.message ? error.message : 'The download failed.'
 }
 
 export interface UrlDemoRequest {
@@ -68,18 +72,12 @@ export interface UrlDemoRequest {
   demoId?: string
 }
 
-const reportUrlDemoError = (error: unknown, demoId?: string) => {
-  console.error('[url-demo] failed to load demo', error)
-
-  setUrlDemoStatus({
-    state: 'error',
-    message:
-      error instanceof Error && error.message
-        ? error.message
-        : 'Could not load this demo. It may have been removed.',
-    link: demoId ? { href: `https://demos.tf/${demoId}`, label: 'View on demos.tf' } : undefined,
-  })
-}
+const reportUrlDemoError = (message: string, demoId?: string) =>
+  reportError(
+    "Couldn't load this demo",
+    message,
+    demoId ? { href: `https://demos.tf/${demoId}`, label: 'View on demos.tf' } : undefined
+  )
 
 /**
  * Phase 1 — work out WHAT to load, without downloading it yet.
@@ -100,36 +98,48 @@ export const resolveUrlDemoAction = async (): Promise<UrlDemoRequest | null> => 
 
   const tick = Number(params.get('tick')) || 0
 
-  try {
-    setUrlDemoStatus({ state: 'resolving' })
+  let request: UrlDemoRequest
 
-    let request: UrlDemoRequest
+  if (demoId) {
+    const lookupUrl = `${DEMOS_TF_API}/${encodeURIComponent(demoId)}`
 
-    if (demoId) {
+    try {
+      showStatus('Looking up demo ...')
+
       // demos.tf's API is public, keyless and CORS-open. The record also carries the
       // original filename, which reads better in the download overlay than the hashed
       // storage path, plus the map name we want for the head start above.
-      const { data } = await axios.get(`${DEMOS_TF_API}/${encodeURIComponent(demoId)}`, {
+      const { data } = await axios.get(lookupUrl, {
         responseType: 'json',
+        timeout: LOOKUP_TIMEOUT_MS,
+        timeoutErrorMessage: 'demos.tf did not answer in time.',
       })
 
-      if (!data?.url) throw new Error(`demos.tf ${demoId} has no downloadable file`)
+      if (!data?.url) throw new Error(`demos.tf has no file for demo ${demoId}.`)
 
       request = { url: data.url, name: data.name ?? `${demoId}.dem`, map: data.map, tick, demoId }
-    } else {
-      const url = explicitUrl as string
-      request = { url, name: decodeURIComponent(url.split('/').pop() ?? 'demo.dem'), tick }
+      clearNotice()
+    } catch (error) {
+      console.error('[url-demo] failed to look up demo', error)
+      const notFound = axios.isAxiosError(error) && error.response?.status === 404
+      reportUrlDemoError(
+        notFound ? `demos.tf has no demo ${demoId}.` : describeRequestError(error, lookupUrl),
+        demoId
+      )
+      return null
     }
+  } else {
+    // A plain file has no record that names its map, so the linking page can (?map=)
+    const url = explicitUrl as string
+    request = { url, name: getFileName(url), map: params.get('map')?.trim() || undefined, tick }
+  }
 
-    if (!isAllowedDemoUrl(request.url)) throw new Error('That demo host is not allowed')
-
-    setUrlDemoStatus({ state: 'idle' })
-
-    return request
-  } catch (error) {
-    reportUrlDemoError(error, demoId ?? undefined)
+  if (!isFetchableUrl(request.url)) {
+    reportUrlDemoError('That is not a web link to a demo.', request.demoId)
     return null
   }
+
+  return request
 }
 
 /**
@@ -141,26 +151,17 @@ export const resolveUrlDemoAction = async (): Promise<UrlDemoRequest | null> => 
 export const loadUrlDemoAction = async (
   request: UrlDemoRequest
 ): Promise<{ tick: number } | null> => {
+  let fileBuffer: ArrayBuffer
+  clearNotice()
+
   try {
-    await addDownloadAction({ type: 'demo', url: request.url, name: request.name })
-
-    const fileBuffer = await axios
-      .get(request.url, {
-        responseType: 'arraybuffer',
-        onDownloadProgress: event => {
-          updateDownloadAction(request.url, {
-            progress: event.progress ? event.progress * 100 : 0,
-            size: event.total,
-          })
-        },
-      })
-      .then(res => res.data)
-
-    await parseDemoAction(fileBuffer)
-
-    return { tick: request.tick }
+    fileBuffer = await downloadFileAction({ type: 'demo', url: request.url, name: request.name })
   } catch (error) {
-    reportUrlDemoError(error, request.demoId)
+    console.error('[url-demo] failed to download demo', error)
+    reportUrlDemoError(describeRequestError(error, request.url), request.demoId)
     return null
   }
+
+  const demo = await openDemoFileAction(fileBuffer)
+  return demo ? { tick: request.tick } : null
 }

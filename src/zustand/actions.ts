@@ -1,4 +1,5 @@
 import { cloneDeep, get, merge, clamp, set, sortBy, round, union, without } from 'lodash'
+import axios from 'axios'
 import * as THREE from 'three'
 
 import { AsyncParser } from '@components/Analyse/Data/AsyncParser'
@@ -11,6 +12,9 @@ import { playersAt, renderTickOf } from '@utils/tickData'
 import { fetchMapWorldBounds } from '@utils/game'
 import { focusMainCanvasIfIdle } from '@utils/misc'
 import { SavedBookmarks, changeSavedBookmarks, getDemoBookmarksKey } from '@utils/bookmarks'
+import { getMapFolder } from '@utils/mapAssets'
+import { isDemoFile, readDemoMap } from '@utils/demoFile'
+import { clearNotice, reportError } from '@utils/notice'
 import {
   buildSetupShareUrl,
   cloneSetupCamera,
@@ -49,14 +53,44 @@ import { isMobile } from 'react-device-detect'
 
 export const onUploadDemoAction = async (files: File[]) => {
   const demoFile: File = files[0]
+  let fileBuffer: ArrayBuffer
 
-  const reader = new FileReader()
+  try {
+    fileBuffer = await demoFile.arrayBuffer()
+  } catch (error) {
+    console.error(error)
+    reportError(
+      "Couldn't load this demo",
+      `${demoFile.name} could not be read. It may have been moved, or it may still be being written.`
+    )
+    return
+  }
 
-  reader.readAsArrayBuffer(demoFile)
+  await openDemoFileAction(fileBuffer)
+}
 
-  reader.onload = function () {
-    const fileBuffer = reader.result as ArrayBuffer
-    parseDemoAction(fileBuffer)
+/**
+ * Opens a demo file from any source: a drop, the file picker, the sample button or a link. Resolves to
+ * undefined when it cannot be loaded, and the load notice then says why.
+ */
+export const openDemoFileAction = async (fileBuffer: ArrayBuffer) => {
+  if (!isDemoFile(fileBuffer)) {
+    reportError("Couldn't load this demo", 'The file is not a SourceTV demo (.dem).')
+    return undefined
+  }
+
+  // Load the demo's map during the parse instead of after it, as a ?demo= link does. A demo that is already open
+  // stays on screen until the new one has parsed. This map change belongs to the demo load and must not cancel it.
+  const map = readDemoMap(fileBuffer)
+  if (map && map !== getState().scene.map && !useInstance.getState().parsedDemo) {
+    await loadEmptySceneMapAction(map)
+  }
+
+  try {
+    return await parseDemoAction(fileBuffer)
+  } catch (error) {
+    console.error(error) // parseDemoAction has set the notice
+    return undefined
   }
 }
 
@@ -68,6 +102,7 @@ export const parseDemoAction = async (fileBuffer: ArrayBuffer) => {
 
   try {
     dispatch({ type: 'PARSE_DEMO_INIT' })
+    clearNotice()
 
     const parsedDemo = new AsyncParser(fileBuffer, async progress => {
       dispatch({ type: 'PARSE_DEMO_PROGRESS', payload: progress })
@@ -76,7 +111,11 @@ export const parseDemoAction = async (fileBuffer: ArrayBuffer) => {
     try {
       await parsedDemo.cache()
     } catch (error) {
-      alert(`Unable to load demo. Please make sure it's a valid SourceTV .dem file.`)
+      const reason = error instanceof Error ? error.message : String(error)
+      reportError(
+        "Couldn't load this demo",
+        `The file could not be read (${reason}). Make sure it is a SourceTV .dem file. If it is, reload the page and try again.`
+      )
       throw error
     }
 
@@ -207,6 +246,11 @@ export const loadEmptySceneMapAction = async (mapName: string) => {
     // then merge with any hardcoded camera/control offsets
     const worldBounds = await fetchMapWorldBounds(mapName)
     const overrides = getMapBoundaries(mapName)
+    // A map without converted geometry has nothing to place: the default map's bounds only give the camera a start, and
+    // World reports the map as missing (MapNotice)
+    const defaultBoundaries = getMapFolder(mapName)
+      ? null
+      : getMapBoundaries(initialState.scene.map)
 
     const boundaries: MapBoundaries | null = worldBounds
       ? {
@@ -216,14 +260,18 @@ export const loadEmptySceneMapAction = async (mapName: string) => {
           cameraOffset:
             overrides?.cameraOffset ?? worldBounds.camera?.cameraOffset ?? FALLBACK_CAMERA_OFFSET,
         }
-      : overrides
+      : overrides ?? defaultBoundaries
     const mapKey = getMapBoundariesKey(mapName) ?? mapName
     const savedRtsCenter = getState().settings.scene.rtsCenters[mapKey]
     const rtsCenter = savedRtsCenter ?? overrides?.rtsCenter ?? worldBounds?.camera?.rtsCenter
     const boundariesWithCenter = rtsCenter && boundaries ? { ...boundaries, rtsCenter } : boundaries
 
     if (!boundariesWithCenter?.boundaryMin || !boundariesWithCenter?.boundaryMax) {
-      alert('Unable to load map. Could not determine map boundaries.')
+      // Every converted map has a conversion.json, so its request failed; other bounds would misplace the geometry
+      reportError(
+        "Couldn't load this map",
+        `The data of ${mapName} did not load. Try again, or reload the page.`
+      )
       return
     }
 
@@ -713,7 +761,10 @@ export const bootstrapSharedSetupFromHashAction = async () => {
 
     dispatch({ type: 'SET_PENDING_SHARED_SETUP', payload: setup })
     dispatch({ type: 'SET_SETUP_DRAFT_NAME', payload: setup.name })
-    dispatch({ type: 'SET_UI_PANEL_INACTIVE', payload: { name: UIPanelType.ABOUT } })
+    // The link may be opened while any panel is open, and two open panels cover each other
+    Object.values(UIPanelType).forEach(name =>
+      dispatch({ type: 'SET_UI_PANEL_INACTIVE', payload: { name } })
+    )
     // Below this width (useIsMobile) the panel is a sheet that covers the board
     if (window.innerWidth >= 768) {
       dispatch({ type: 'SET_UI_PANEL_ACTIVE', payload: { name: UIPanelType.SETUPS } })
@@ -852,13 +903,16 @@ export const applySetupAction = async (
       return false
     }
 
+    clearNotice()
+
     const currentMap = getState().scene.map
     const parsedDemo = useInstance.getState().parsedDemo
 
     if (parsedDemo || currentMap !== setup.map) {
       await loadEmptySceneMapAction(setup.map)
 
-      if (getState().scene.map !== setup.map) {
+      // Not loaded: the scene on screen is still the one from before, and the setup does not belong on it
+      if (useInstance.getState().parsedDemo || getState().scene.map !== setup.map) {
         dispatch({ type: 'CLEAR_PENDING_SHARED_SETUP' })
         return false
       }
@@ -1193,9 +1247,13 @@ export const addDownloadAction = async ({
 
 export const updateDownloadAction = async (
   url: string,
-  { progress, size }: Pick<Download, 'progress' | 'size'>
+  { progress, size, received }: Pick<Download, 'progress' | 'size' | 'received'>
 ) => {
   try {
+    if (received) {
+      dispatch({ type: 'UPDATE_DOWNLOAD', payload: { url, received } })
+    }
+
     if (size) {
       dispatch({ type: 'UPDATE_DOWNLOAD', payload: { url, size } })
     }
@@ -1209,6 +1267,44 @@ export const updateDownloadAction = async (
     }
   } catch (error) {
     console.error(error)
+  }
+}
+
+/**
+ * Ends a download. Call it on success and on failure: without a Content-Length the progress never reaches 100.
+ * An url without an entry is ignored.
+ */
+export const finishDownloadAction = (url: string, status: 'success' | 'error' = 'success') => {
+  dispatch({
+    type: 'UPDATE_DOWNLOAD',
+    payload: { url, status, ...(status === 'success' ? { progress: 100 } : {}) },
+  })
+}
+
+/** Downloads a file with its progress in the downloads overlay. Rejects with the axios error. */
+export const downloadFileAction = async (
+  download: Pick<Download, 'type' | 'name' | 'url'>
+): Promise<ArrayBuffer> => {
+  const { url } = download
+  await addDownloadAction(download)
+  try {
+    // XHR (axios) rather than fetch and a reader: joining the chunks would hold a large demo in memory twice
+    const { data } = await axios.get<ArrayBuffer>(url, {
+      responseType: 'arraybuffer',
+      withCredentials: false,
+      onDownloadProgress: event => {
+        updateDownloadAction(url, {
+          progress: event.progress ? event.progress * 100 : 0,
+          size: event.total,
+          received: event.total ? undefined : event.loaded,
+        })
+      },
+    })
+    finishDownloadAction(url)
+    return data
+  } catch (error) {
+    finishDownloadAction(url, 'error')
+    throw error
   }
 }
 

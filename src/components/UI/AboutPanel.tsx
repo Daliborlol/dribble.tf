@@ -1,22 +1,21 @@
-import React, { useEffect } from 'react'
+import React, { useEffect, useState } from 'react'
 import { useDropzone } from 'react-dropzone'
 import * as Tooltip from '@radix-ui/react-tooltip'
-import axios from 'axios'
 
 import { TogglePanel, TogglePanelButton } from '@components/UI/Shared/TogglePanel'
 import { TiInfoLargeIcon } from '@components/Misc/Icons'
 
-import { useStore } from '@zus/store'
+import { getState, useStore } from '@zus/store'
 import {
   toggleUIPanelAction,
-  parseDemoAction,
   onUploadDemoAction,
   goToTickAction,
   loadEmptySceneMapAction,
-  addDownloadAction,
-  updateDownloadAction,
 } from '@zus/actions'
 import { getAsset } from '@utils/misc'
+import { loadUrlDemoAction } from '@utils/embed'
+import { openMatchLink } from '@utils/matchLink'
+import { clearNotice } from '@utils/notice'
 import { MAP_NAME_SEARCH_MAP } from '@constants/mappings'
 
 //
@@ -25,6 +24,52 @@ import { MAP_NAME_SEARCH_MAP } from '@constants/mappings'
 
 const TFTV_URL = 'https://www.teamfortress.tv/57837/dribble-tf-stv-demo-replay-in-browser'
 const GITHUB_URL = `https://www.github.com/bryjch/dribble.tf`
+
+/** Opens a demo by link, the same as pasting the link anywhere on the page. */
+const DemoLinkField = () => {
+  const [value, setValue] = useState('')
+  const [error, setError] = useState<string | null>(null)
+
+  return (
+    <form
+      className="mt-4 text-sm"
+      onSubmit={event => {
+        event.preventDefault()
+        setError(openMatchLink(value))
+      }}
+    >
+      <div className="flex gap-2">
+        <input
+          type="text"
+          inputMode="url"
+          autoComplete="off"
+          spellCheck={false}
+          placeholder="or a link: demos.tf/... or a .dem file"
+          aria-label="Link to a demo"
+          aria-invalid={!!error}
+          className="min-w-0 flex-1 rounded-lg border border-white/10 bg-black/20 px-3 py-1.5 outline-none transition-colors focus:border-white/30"
+          value={value}
+          onChange={event => {
+            setValue(event.target.value)
+            setError(null)
+          }}
+        />
+        <button
+          type="submit"
+          className="rounded-lg bg-white/10 px-3 py-1.5 transition-all enabled:hover:bg-white enabled:hover:text-black disabled:opacity-40"
+          disabled={!value.trim()}
+        >
+          Open
+        </button>
+      </div>
+      {error && (
+        <div className="mt-1 text-xs opacity-70" role="alert">
+          {error}
+        </div>
+      )}
+    </form>
+  )
+}
 
 export const AboutPanel = () => {
   const isOpen = useStore(state => state.ui.activePanels.includes('About'))
@@ -53,27 +98,17 @@ export const AboutPanel = () => {
   }
 
   const onClickSampleDemo = async () => {
-    let url = getAsset('/samples/i52_snakewater_gc.dem')
+    const url = getAsset('/samples/i52_snakewater_gc.dem')
+    const { downloads, parser } = getState()
+    if (downloads.get(url)?.status === 'loading' || parser.status === 'loading') return
 
-    await addDownloadAction({ type: 'demo', url, name: 'i52_snakewater_gc.dem' })
-
-    const fileBuffer = await axios
-      .get(url, {
-        responseType: 'arraybuffer',
-        onDownloadProgress: event => {
-          updateDownloadAction(url, {
-            progress: event.progress ? event.progress * 100 : 0,
-            size: event.total,
-          })
-        },
-      })
-      .then(res => res.data)
-
-    await parseDemoAction(fileBuffer)
-    goToTickAction(1000) // Skip to the juice
+    // Skip to the juice
+    const loaded = await loadUrlDemoAction({ url, name: 'i52_snakewater_gc.dem', tick: 1000 })
+    if (loaded) goToTickAction(loaded.tick)
   }
 
   const onClickMapName = async (mapName: string) => {
+    clearNotice()
     loadEmptySceneMapAction(mapName)
   }
 
@@ -168,6 +203,8 @@ export const AboutPanel = () => {
             {/* Spacer to make button look more balanced */}
             <div className="w-4" />
           </div>
+
+          <DemoLinkField />
 
           {/* Controls */}
 

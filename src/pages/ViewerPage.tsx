@@ -5,7 +5,7 @@ import { motion } from 'framer-motion'
 import { IoArrowForwardSharpIcon } from '@components/Misc/Icons'
 import { GlobalKeyHandler } from '@components/Misc/GlobalKeyHandler'
 import { DemoDropzone } from '@components/Misc/DemoDropzone'
-import { UrlDemoNotice } from '@components/Misc/UrlDemoNotice'
+import { LoadNotice } from '@components/Misc/LoadNotice'
 import { DemoDrawing } from '@components/Misc/DemoDrawing'
 import { ErrorBoundary, FailurePanel } from '@components/Misc/ErrorBoundary'
 import { DemoViewer } from '@components/DemoViewer'
@@ -94,7 +94,10 @@ const Viewer = () => {
                     </div>
 
                     <div>
-                      {download.name} ... {download.progress.toFixed(1)}%
+                      {download.name} ...{' '}
+                      {download.received
+                        ? `${(download.received / (1024 * 1024)).toFixed(1)}MB`
+                        : `${download.progress.toFixed(1)}%`}
                     </div>
                   </div>
                 </div>
@@ -116,8 +119,8 @@ const Viewer = () => {
         </motion.div>
       </div>
 
-      {/* Status for a demo requested via the URL */}
-      <UrlDemoNotice />
+      {/* A demo or map that does not load */}
+      <LoadNotice />
 
       {/* Camera tip panels overlays - hidden on mobile (keyboard shortcuts not relevant) */}
       {!isMobile && (

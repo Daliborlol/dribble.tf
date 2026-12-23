@@ -126,6 +126,16 @@ export type Download = {
   url: string
   progress: number
   size?: number
+  /** Bytes so far, only when the server does not say how large the file is */
+  received?: number
+}
+
+/** The load notice, see @utils/notice */
+export type Notice = {
+  state: 'status' | 'error'
+  title?: string
+  message: string
+  link?: { href: string; label: string }
 }
 
 export type MapVisibilityMetadata = {

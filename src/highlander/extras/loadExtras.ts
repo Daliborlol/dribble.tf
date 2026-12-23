@@ -6,6 +6,7 @@
 // running extras worker and makes any late message from it a no-op.
 
 import type { AsyncParser } from '@components/Analyse/Data/AsyncParser'
+import { pausedTicks } from '@components/Analyse/Data/Pauses'
 import { registerHlProbe } from '@highlander/debug'
 import { itemName, wearableDefs } from '@highlander/items'
 import { getState, useInstance } from '@zus/store'
@@ -86,7 +87,8 @@ export async function startHighlanderExtras(buffer: ArrayBuffer, parsedDemo: Asy
     const options = {
       startTick: parsedDemo.startTick,
       tickBase: parsedDemo.tickBase,
-      ticks: parsedDemo.ticks,
+      // the parser stores events by demo tick and drops those past the end; hydrate() moves them back
+      ticks: parsedDemo.ticks + pausedTicks(parsedDemo.pauses),
       intervalPerTick: parsedDemo.intervalPerTick,
       playerEntityIds: Array.from(parsedDemo.playerEntityIds()),
       groups: plan.groups,
@@ -157,7 +159,7 @@ export async function startHighlanderExtras(buffer: ArrayBuffer, parsedDemo: Asy
     worker.onmessageerror = () => fail('extras result could not be read')
 
     worker.postMessage(
-      { buffer, options, sceneOrigin: { ...parsedDemo.world.boundaryMin }, map: parsedDemo.header.map },
+      { buffer, options, sceneOrigin: { ...parsedDemo.world.boundaryMin }, pauses: parsedDemo.pauses, map: parsedDemo.header.map },
       [buffer]
     )
   } catch (error) {

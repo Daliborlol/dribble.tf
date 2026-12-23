@@ -1,6 +1,6 @@
 import axios from 'axios'
 
-import { downloadFileAction, openDemoFileAction } from '@zus/actions'
+import { beginDemoLoad, downloadFileAction, openDemoFileAction } from '@zus/actions'
 import { clearNotice, reportError, showStatus } from '@utils/notice'
 
 //
@@ -146,22 +146,25 @@ export const resolveUrlDemoAction = async (): Promise<UrlDemoRequest | null> => 
  * Phase 2 — download and parse. Must run after the viewer has mounted, so the existing
  * download progress overlay is on screen for what is often a 50MB+ transfer.
  *
- * Returns the tick to seek to, which the caller applies once the scene is up.
+ * Returns the tick to seek to, which the caller applies once the scene is up. Null when the load
+ * failed, or when the user picked another demo or map meanwhile.
  */
 export const loadUrlDemoAction = async (
   request: UrlDemoRequest
 ): Promise<{ tick: number } | null> => {
+  const load = beginDemoLoad()
   let fileBuffer: ArrayBuffer
   clearNotice()
 
   try {
-    fileBuffer = await downloadFileAction({ type: 'demo', url: request.url, name: request.name })
+    fileBuffer = await downloadFileAction({ type: 'demo', url: request.url, name: request.name }, load)
   } catch (error) {
+    if (load.aborted) return null
     console.error('[url-demo] failed to download demo', error)
     reportUrlDemoError(describeRequestError(error, request.url), request.demoId)
     return null
   }
 
-  const demo = await openDemoFileAction(fileBuffer)
+  const demo = await openDemoFileAction(fileBuffer, load)
   return demo ? { tick: request.tick } : null
 }

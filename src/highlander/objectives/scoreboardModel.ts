@@ -13,7 +13,7 @@
 //   classes played: class icons in order of first play, from the base meta cache (64-tick resolution)
 // The counts start at the last round start that reset the scores (matchRestarts), as the game's own totals do.
 // Columns whose source has no data in this demo hide (section 3.9). The rows are the players connected at the tick;
-// at the end of a demo, after everyone left the finished match, the players of the last tick that had any.
+// at the end of a demo, after players left the finished match, everyone who was there shortly before (rosterAt).
 
 import type { AsyncParser } from '@components/Analyse/Data/AsyncParser'
 import type { CachedPlayer } from '@components/Analyse/Data/PlayerCache'
@@ -293,6 +293,8 @@ export function damageAndHealsAt(demo: AsyncParser, x: HighlanderExtras, p: numb
 
 const ROSTER_STEP = 33
 const ROSTER_LOOKBACK = 66 * 300
+/** Playback ends on tick `ticks - 1`, drawn two ticks behind (DemoViewer's INTERP_DELAY_TICKS). */
+const ROSTER_END_TICKS = 3
 // Keyed by the demo, so a replaced demo (and the caches it holds) is never kept alive by this memo.
 const rosterMemo = new WeakMap<AsyncParser, { tick: number; rosterTick: number }>()
 
@@ -300,17 +302,17 @@ const connectedPlayersAt = (demo: AsyncParser, tick: number): CachedPlayer[] =>
   demo.getPlayersAtTick(tick).filter(p => p.connected && (p.teamId === 2 || p.teamId === 3))
 
 /**
- * The connected RED/BLU players at the tick. Where nobody is (the last ticks of a demo, after the players left the
- * finished match), the fullest roster of the five minutes before: the latest tick with the most connected players,
- * so the board still lists everyone who finished the match.
+ * The connected RED/BLU players at the tick. At the end of a demo, where most have left the finished match, and where
+ * nobody is connected, the fullest roster of the five minutes before: the latest tick with the most connected
+ * players, so the board still lists everyone who finished the match.
  */
 export function rosterAt(demo: AsyncParser, tick: number): { players: CachedPlayer[]; tick: number } {
   const players = connectedPlayersAt(demo, tick)
-  if (players.length > 0) return { players, tick }
+  if (players.length > 0 && tick < demo.ticks - ROSTER_END_TICKS) return { players, tick }
   const memo = rosterMemo.get(demo)
   if (memo && memo.tick === tick) return { players: connectedPlayersAt(demo, memo.rosterTick), tick: memo.rosterTick }
   let found = tick
-  let roster: CachedPlayer[] = []
+  let roster = players
   for (let t = tick - ROSTER_STEP; t >= Math.max(0, tick - ROSTER_LOOKBACK); t -= ROSTER_STEP) {
     const candidate = connectedPlayersAt(demo, t)
     if (candidate.length > roster.length) {

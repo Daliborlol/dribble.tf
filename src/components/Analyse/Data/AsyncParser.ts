@@ -4,6 +4,7 @@ import { getMapBoundaries } from '../MapBoundaries'
 import { PlayerCache, CachedPlayer } from './PlayerCache'
 import { BuildingCache, CachedBuilding } from './BuildingCache'
 import { ProjectileCache, CachedProjectile, ProjectileReader } from './ProjectileCache'
+import { PauseStep } from './Pauses'
 import { ChatEntry, Header, PlayerRef, Round, Vector, World } from './Types'
 import { POSITION_FIXED_SCALE } from './PositionEncoding'
 
@@ -144,7 +145,8 @@ export interface CachedDemo {
   ticks: number
   startTick: number // server tick of cache tick 0
   startDemoTick: number
-  tickBase: number // server tick = demo tick + tickBase
+  tickBase: number // server tick = demo tick + tickBase, until the first pause
+  pauses: PauseStep[] // deaths, rounds and chat are already moved by them
   positionScale: number
   chat: ChatEntry[]
   deaths: { [tick: string]: CachedDeath[] }
@@ -155,7 +157,7 @@ export interface CachedDemo {
   world: World
   nextMappedPlayer: number
   entityPlayerMap: Map<number, PlayerRef>
-  now: number
+  now: number // when the worker posted it, in epoch ms: comparable across threads
   perf?: ParserPerformanceStats
   fileBuffer?: ArrayBuffer // the input file, handed back by the worker
   parserFallback?: ParserFallbackInfo // set when the fallback parse replaced parser2
@@ -173,6 +175,7 @@ export class AsyncParser {
   startTick = 0
   startDemoTick = 0
   tickBase = 0
+  pauses: PauseStep[] = []
   positionScale = POSITION_FIXED_SCALE
   chat: ChatEntry[] = []
   deaths: { [tick: string]: CachedDeath[] } = {}
@@ -206,12 +209,14 @@ export class AsyncParser {
     this.progressCallback = progressCallback
   }
 
-  cache(): Promise<void> {
-    return this.getCachedData().then((cachedData: CachedDemo) => {
+  /** Aborting `signal` ends the parse: the worker goes with its wasm heap and the promise rejects. */
+  cache(signal?: AbortSignal): Promise<void> {
+    return this.getCachedData(signal).then((cachedData: CachedDemo) => {
       this.ticks = cachedData.ticks
       this.startTick = cachedData.startTick ?? 0
       this.startDemoTick = cachedData.startDemoTick ?? 0
       this.tickBase = cachedData.tickBase ?? 0
+      this.pauses = cachedData.pauses ?? []
       this.positionScale = cachedData.positionScale ?? POSITION_FIXED_SCALE
       this.fileBuffer = cachedData.fileBuffer
       cachedData.fileBuffer = undefined
@@ -255,8 +260,15 @@ export class AsyncParser {
     })
   }
 
-  getCachedData(): Promise<CachedDemo> {
-    return new Promise((resolve, reject) => {
+  getCachedData(signal?: AbortSignal): Promise<CachedDemo> {
+    let stop = () => {}
+    return new Promise<CachedDemo>((resolve, reject) => {
+      let running: Worker | undefined
+      stop = () => {
+        running?.terminate()
+        reject(signal?.reason)
+      }
+      signal?.addEventListener('abort', stop)
       // The progress shown so far. A pass after the first continues from it to 100, so the shown value never falls
       // back: on the delayed-start route parser2's pass reaches about 96 % before the fallback pass starts.
       let shown = 0
@@ -268,12 +280,14 @@ export class AsyncParser {
         const base = firstPass ? null : shown
         firstPass = false
         const worker = new Worker(new URL('./ParseWorker.ts', import.meta.url), { type: 'module' })
+        running = worker
         worker.postMessage(message, [message.buffer])
         worker.onerror = (event: ErrorEvent) => {
           reject(event.message || 'Demo parser worker failed.')
           worker.terminate()
         }
         worker.onmessage = (event: MessageEvent) => {
+          if (signal?.aborted) return
           const failed = event.data.fallbackFailed as { error: string } | undefined
           if (failed && message.fallback?.trigger === 'delayed-start') {
             // parser2's timeline of this demo exists, only late: load it instead of failing the whole load
@@ -303,6 +317,7 @@ export class AsyncParser {
             const request = event.data.fallbackRequest as ParserFallbackRequest
             const buffer = event.data.fileBuffer as ArrayBuffer
             void resolveFallbackBounds(request).then(where => {
+              if (signal?.aborted) return
               console.warn(
                 `[parser] ${request.reason} on ${request.map || 'this demo'}: parsing again with the fallback cache builder (${where.boundsSource} bounds)`
               )
@@ -335,7 +350,7 @@ export class AsyncParser {
 
           // Compute transfer time (worker posted at cachedData.now)
           if (cachedData.perf) {
-            cachedData.perf.transferMs = performance.now() - cachedData.now
+            cachedData.perf.transferMs = Math.max(0, performance.timeOrigin + performance.now() - cachedData.now)
           }
           if (fallbackFailure) cachedData.parserFallbackFailure = fallbackFailure
 
@@ -345,7 +360,8 @@ export class AsyncParser {
         }
       }
       run({ buffer: this.buffer })
-    })
+      // the signal outlives this parse, so it must not keep the parsed demo
+    }).finally(() => signal?.removeEventListener('abort', stop))
   }
 
   /** The demo file the base worker handed back. Returns it once, then forgets it. */
@@ -386,7 +402,7 @@ export class AsyncParser {
     }
 
     // fake teams in 1v1 ffa
-    if (players.length === 2 && players[0].teamId === 0 && players[0].teamId === 0) {
+    if (players.length === 2 && players[0].teamId === 0 && players[1].teamId === 0) {
       players[0].teamId = 2
       players[0].team = 'red'
       players[1].teamId = 3

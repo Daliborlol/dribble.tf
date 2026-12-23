@@ -12,10 +12,10 @@ import { getDemoBookmarksKey } from '@utils/bookmarks'
 // The demos opened last stay in this browser, so the About panel can open them again where playback was left. Nothing
 // is sent anywhere. The switch in Settings turns it off and deletes them.
 //
-// The list is the storage key 'recentDemos', latest first. The files are Blobs in an IndexedDB database of their own: a
+// The list is the storage key 'recentDemos', latest first. The files are in an IndexedDB database of their own: a
 // File goes from disk to disk and comes back as a handle. Not in Cache Storage, where Safari collects the whole body in
 // the page's memory to store it, and reads all of it to look an entry up (DOMCache::put and
-// CacheStorageDiskStore::readRecordsInternal in WebKit). A private Safari window cannot store Blobs: it keeps nothing.
+// CacheStorageDiskStore::readRecordsInternal in WebKit). A private Safari window cannot store files: it keeps nothing.
 //
 
 const MAX_RECENT_DEMOS = 5
@@ -42,7 +42,7 @@ export type RecentDemo = {
 }
 
 /** What a demo load knows about its file. */
-export type DemoSource = { name: string; demoId?: string; file?: Blob }
+export type DemoSource = { name: string; demoId?: string; file?: File }
 
 // Headless runs must neither store demos nor load a stored one in place of a request. ?recents=on is for testing this.
 const isAvailable = () =>
@@ -71,7 +71,7 @@ const forget = async (key: string) => {
 //
 
 /** Stores the file, at the cost of the oldest `others` when the quota asks for it. False when it cannot fit. */
-const storeFile = async (key: string, file: Blob, others: RecentDemo[]) => {
+const storeFile = async (key: string, file: File, others: RecentDemo[]) => {
   const { usage = 0, quota = Infinity } = (await navigator.storage?.estimate?.()) ?? {}
   const removable = others.reduce((sum, { bytes }) => sum + bytes, 0)
   let missing = usage + file.size + RESERVED_BYTES - quota
@@ -99,7 +99,7 @@ const storeFile = async (key: string, file: Blob, others: RecentDemo[]) => {
   }
 }
 
-const store = async (demo: RecentDemo, file?: Blob) => {
+const store = async (demo: RecentDemo, file?: File) => {
   // Another tab may have turned it off
   const settings = await readStored<StoreState['settings']>('settings')
   if (settings?.ui?.recentDemos === false) return
@@ -130,7 +130,8 @@ const store = async (demo: RecentDemo, file?: Blob) => {
 export const saveRecentDemo = async (demo: AsyncParser, source: DemoSource, buffer?: ArrayBuffer) => {
   if (!isEnabled()) return
   try {
-    const file = source.file ?? (buffer && new Blob([buffer]))
+    // Not a Blob: localForage turns one the browser refuses to store into a base64 string instead of failing
+    const file = source.file ?? (buffer && new File([buffer], source.name))
     const recent: RecentDemo = {
       key: getDemoBookmarksKey(demo),
       name: source.name,
@@ -194,7 +195,7 @@ export const listRecentDemos = async (): Promise<RecentDemo[]> => {
 /** A kept demo with its file, undefined when this browser has none (any more). */
 export const readRecentDemo = async (
   by: Pick<RecentDemo, 'key'> | { demoId: string }
-): Promise<{ recent: RecentDemo; file: Blob; buffer: ArrayBuffer } | undefined> => {
+): Promise<{ recent: RecentDemo; file: File; buffer: ArrayBuffer } | undefined> => {
   if (!isEnabled()) return undefined
   try {
     const recent = (await readList()).find(demo =>
@@ -202,7 +203,7 @@ export const readRecentDemo = async (
     )
     if (!recent) return undefined
 
-    const file = await files().getItem<Blob>(recent.key)
+    const file = await files().getItem<File>(recent.key)
     const buffer = await file?.arrayBuffer().catch(() => undefined)
     if (file && buffer?.byteLength === recent.bytes) return { recent, file, buffer }
 

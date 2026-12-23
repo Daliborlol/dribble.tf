@@ -18,6 +18,7 @@ import {
   CrosshairStyle,
   Download,
   DrawingActivation,
+  Notice,
   ParserStatus,
   SavedSetup,
   SavedSetupCamera,
@@ -57,6 +58,8 @@ export type InstanceState = {
     capture: () => SavedSetupCamera | null
     apply: (camera: SavedSetupCamera) => void
   }
+  notice?: Notice
+  setNotice: (notice?: Notice) => void
   setThreeScene: (threeScene: THREE.Scene) => void
   setParsedDemo: (parsedDemo: AsyncParser | undefined) => void
   setDrawingCanvas: (drawingCanvas: CanvasDraw) => void
@@ -124,6 +127,8 @@ const useInstance = create<InstanceState>()((set, get) => ({
     currentCluster: null,
   },
   setupCameraBridge: undefined,
+  notice: undefined,
+  setNotice: notice => set({ notice }),
   setThreeScene: (threeScene: THREE.Scene) => set({ threeScene }),
   setParsedDemo: (parsedDemo: AsyncParser | undefined) => set({ parsedDemo }),
   setDrawingCanvas: (drawingCanvas: CanvasDraw) => set({ drawingCanvas }),

@@ -1,6 +1,7 @@
 import React from 'react'
 
 import { ViewerPage } from '@pages/ViewerPage'
+import { LoadNotice } from '@components/Misc/LoadNotice'
 import {
   bootstrapSharedSetupFromHashAction,
   goToTickAction,
@@ -52,7 +53,7 @@ class App extends React.Component {
   //
 
   render() {
-    return this.state.isReady ? <ViewerPage /> : null
+    return this.state.isReady ? <ViewerPage /> : <LoadNotice />
   }
 }
 

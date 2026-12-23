@@ -124,6 +124,14 @@ export type Download = {
   received?: number
 }
 
+/** The load notice, see @utils/notice */
+export type Notice = {
+  state: 'status' | 'error'
+  title?: string
+  message: string
+  link?: { href: string; label: string }
+}
+
 export type MapVisibilityMetadata = {
   version: 2
   transform: 'gltf-to-source:x,-z,y'

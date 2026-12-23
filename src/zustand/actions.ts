@@ -10,6 +10,9 @@ import { PLAYBACK_SPEED_OPTIONS } from '@components/UI/PlaybackPanel'
 
 import { getSceneActors, parseMapBoundaries, translatePointBetweenBoundaryMins } from '@utils/scene'
 import { fetchMapWorldBounds } from '@utils/game'
+import { getMapFolder } from '@utils/mapAssets'
+import { isDemoFile } from '@utils/demoFile'
+import { clearNotice, reportError } from '@utils/notice'
 import {
   buildSetupShareUrl,
   cloneSetupCamera,
@@ -43,14 +46,37 @@ import { isMobile } from 'react-device-detect'
 
 export const onUploadDemoAction = async (files: File[]) => {
   const demoFile: File = files[0]
+  let fileBuffer: ArrayBuffer
 
-  const reader = new FileReader()
+  try {
+    fileBuffer = await demoFile.arrayBuffer()
+  } catch (error) {
+    console.error(error)
+    reportError(
+      "Couldn't load this demo",
+      `${demoFile.name} could not be read. It may have been moved, or it may still be being written.`
+    )
+    return
+  }
 
-  reader.readAsArrayBuffer(demoFile)
+  await openDemoFileAction(fileBuffer)
+}
 
-  reader.onload = function () {
-    const fileBuffer = reader.result as ArrayBuffer
-    parseDemoAction(fileBuffer)
+/**
+ * Opens a demo file from any source: a drop, the file picker, the sample button or a link. Resolves to
+ * undefined when it cannot be loaded, and the load notice then says why.
+ */
+export const openDemoFileAction = async (fileBuffer: ArrayBuffer) => {
+  if (!isDemoFile(fileBuffer)) {
+    reportError("Couldn't load this demo", 'The file is not a SourceTV demo (.dem).')
+    return undefined
+  }
+
+  try {
+    return await parseDemoAction(fileBuffer)
+  } catch (error) {
+    console.error(error) // parseDemoAction has set the notice
+    return undefined
   }
 }
 
@@ -62,6 +88,7 @@ export const parseDemoAction = async (fileBuffer: ArrayBuffer) => {
 
   try {
     dispatch({ type: 'PARSE_DEMO_INIT' })
+    clearNotice()
 
     const parsedDemo = new AsyncParser(fileBuffer, async progress => {
       dispatch({ type: 'PARSE_DEMO_PROGRESS', payload: progress })
@@ -70,7 +97,11 @@ export const parseDemoAction = async (fileBuffer: ArrayBuffer) => {
     try {
       await parsedDemo.cache()
     } catch (error) {
-      alert(`Unable to load demo. Please make sure it's a valid SourceTV .dem file.`)
+      const reason = error instanceof Error ? error.message : String(error)
+      reportError(
+        "Couldn't load this demo",
+        `The file could not be read (${reason}). Make sure it is a SourceTV .dem file. If it is, reload the page and try again.`
+      )
       throw error
     }
 
@@ -196,6 +227,11 @@ export const loadEmptySceneMapAction = async (mapName: string) => {
     // then merge with any hardcoded camera/control offsets
     const worldBounds = await fetchMapWorldBounds(mapName)
     const overrides = getMapBoundaries(mapName)
+    // A map without converted geometry has nothing to place: the default map's bounds only give the camera a start, and
+    // World reports the map as missing (MapNotice)
+    const defaultBoundaries = getMapFolder(mapName)
+      ? null
+      : getMapBoundaries(initialState.scene.map)
 
     const boundaries: MapBoundaries | null = worldBounds
       ? {
@@ -205,14 +241,15 @@ export const loadEmptySceneMapAction = async (mapName: string) => {
           cameraOffset:
             overrides?.cameraOffset ?? worldBounds.camera?.cameraOffset ?? FALLBACK_CAMERA_OFFSET,
         }
-      : overrides
+      : overrides ?? defaultBoundaries
     const mapKey = getMapBoundariesKey(mapName) ?? mapName
     const savedRtsCenter = getState().settings.scene.rtsCenters[mapKey]
     const rtsCenter = savedRtsCenter ?? overrides?.rtsCenter ?? worldBounds?.camera?.rtsCenter
     const boundariesWithCenter = rtsCenter && boundaries ? { ...boundaries, rtsCenter } : boundaries
 
     if (!boundariesWithCenter?.boundaryMin || !boundariesWithCenter?.boundaryMax) {
-      alert('Unable to load map. Could not determine map boundaries.')
+      // Every converted map has a conversion.json, so its request failed; other bounds would misplace the geometry
+      reportError("Couldn't load this map", `The data of ${mapName} did not load. Please try again.`)
       return
     }
 

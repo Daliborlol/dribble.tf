@@ -5,16 +5,16 @@ import * as Tooltip from '@radix-ui/react-tooltip'
 import { TogglePanel, TogglePanelButton } from '@components/UI/Shared/TogglePanel'
 import { TiInfoLargeIcon } from '@components/Misc/Icons'
 
-import { useStore } from '@zus/store'
+import { getState, useStore } from '@zus/store'
 import {
   toggleUIPanelAction,
-  parseDemoAction,
   onUploadDemoAction,
   goToTickAction,
   loadEmptySceneMapAction,
-  downloadFileAction,
 } from '@zus/actions'
 import { getAsset } from '@utils/misc'
+import { loadUrlDemoAction } from '@utils/embed'
+import { clearNotice } from '@utils/notice'
 import { MAP_NAME_SEARCH_MAP } from '@constants/mappings'
 
 //
@@ -52,18 +52,16 @@ export const AboutPanel = () => {
 
   const onClickSampleDemo = async () => {
     const url = getAsset('/samples/i52_snakewater_gc.dem')
+    const { downloads, parser } = getState()
+    if (downloads.get(url)?.status === 'loading' || parser.status === 'loading') return
 
-    const fileBuffer = await downloadFileAction({
-      type: 'demo',
-      url,
-      name: 'i52_snakewater_gc.dem',
-    })
-
-    await parseDemoAction(fileBuffer)
-    goToTickAction(1000) // Skip to the juice
+    // Skip to the juice
+    const loaded = await loadUrlDemoAction({ url, name: 'i52_snakewater_gc.dem', tick: 1000 })
+    if (loaded) goToTickAction(loaded.tick)
   }
 
   const onClickMapName = async (mapName: string) => {
+    clearNotice()
     loadEmptySceneMapAction(mapName)
   }
 

@@ -520,8 +520,11 @@ export class PropLodController {
         }
         mesh.geometry.setDrawRange(0, n)
         if (n > from) {
+          // three uploads an index only when its mesh draws, so earlier writes of a culled or hidden batch may still wait
+          let start = from
+          for (const pending of index.updateRanges) start = Math.min(start, pending.start)
           index.clearUpdateRanges()
-          index.addUpdateRange(from, n - from)
+          index.addUpdateRange(start, n - start)
           index.needsUpdate = true
         }
         mesh.userData.dribbleLodCount = n

@@ -12,9 +12,11 @@ export const IDLE_MS = 2500
 const ATTR = 'data-hl-idle'
 
 export const ControlsAutoHide = ({ target }: { target: RefObject<HTMLElement> }) => {
-  const enabled = useHlSetting<boolean>('enabled') === true && useHlSetting<boolean>('view.autoHideControls') === true
+  // Never behind &&: a hook that comes and goes with the Highlander switch breaks React's hook order (blank page)
+  const hlOn = useHlSetting<boolean>('enabled') === true
+  const autoHide = useHlSetting<boolean>('view.autoHideControls') === true
   const playing = useStore(state => state.playback.playing)
-  const active = enabled && playing
+  const active = hlOn && autoHide && playing
 
   useEffect(() => {
     const el = target.current
@@ -24,7 +26,9 @@ export const ControlsAutoHide = ({ target }: { target: RefObject<HTMLElement> })
       return
     }
     let timer: ReturnType<typeof setTimeout> | undefined
-    let overControls = false
+    // The click on Play came before these listeners, and a mouse left on the button sends no pointermove. Not on touch,
+    // where :hover stays on the element tapped last.
+    let overControls = window.matchMedia('(hover: hover)').matches && !!el.querySelector('.hl-autohide:hover')
     const hide = () => {
       if (!overControls) el.setAttribute(ATTR, '')
     }

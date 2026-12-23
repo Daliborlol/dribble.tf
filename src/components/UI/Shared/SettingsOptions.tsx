@@ -84,7 +84,7 @@ export const SliderOption = ({
     <Option label={label} keyCode={keyCode} leftClass="w-5/12" rightClass="w-7/12">
       <input
         type="range"
-        className="slider h-[2px] flex-1 cursor-pointer rounded-md bg-white/30 outline-offset-4 [-webkit-appearance:none]"
+        className="slider h-[2px] min-w-0 flex-1 cursor-pointer rounded-md bg-white/30 outline-offset-4 [-webkit-appearance:none]"
         value={val}
         onChange={({ target }) => callback(Number(target.value))}
         {...inputFields}

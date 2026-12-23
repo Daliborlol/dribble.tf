@@ -20,6 +20,8 @@ import { HUD_LAYOUT } from '@highlander/objectives/layout'
 export const KILLFEED_SQUEEZE_BELOW = 2 * (HUD_LAYOUT.bluLeft + HUD_LAYOUT.rowWidth + 8) + 320
 /** Space kept clear above the bottom edge for the FocusedPlayer card, the PlaybackPanel and its timeline. */
 export const BOTTOM_CONTROLS_CLEARANCE = 136
+/** The same on phones, where the FocusedPlayer card stands above the playback buttons, his respawn countdown on top. */
+export const MOBILE_BOTTOM_CONTROLS_CLEARANCE = 232
 /** On viewports shorter than this the player columns reach the bottom-right corner (and the playback controls). */
 export const SHORT_VIEWPORT = 500
 /** Right margin of the POV weapon HUD on a short wide viewport: left of the RED column, under the killfeed. */

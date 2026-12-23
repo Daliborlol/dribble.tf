@@ -33,7 +33,7 @@ import {
   type MedigunType,
 } from '@highlander/extras/getters'
 import { useExtras } from '@highlander/extras/hooks'
-import { sinceTick, trackIndexAt } from '@highlander/extras/track'
+import { sinceTick } from '@highlander/extras/track'
 import type { HighlanderExtras } from '@highlander/extras/types'
 import { itemInfo, itemName } from '@highlander/items'
 import { useMapMeta, type MapMeta } from '@highlander/map/mapMeta'

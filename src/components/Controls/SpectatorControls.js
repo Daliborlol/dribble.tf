@@ -143,6 +143,8 @@ export class SpectatorControls {
   enable() {
     if (!this.allowPointerLock) return null
     if (this.isEnabled()) return null
+    // iOS and iPadOS Safari have no Pointer Lock, and a throw here (inside a React effect) blanks the page
+    if (typeof this.domElement.requestPointerLock !== 'function') return null
     document.addEventListener('mousemove', this._processMouseMoveEvent)
     document.addEventListener('keydown', this._processKeyEvent)
     document.addEventListener('keyup', this._processKeyEvent)
@@ -169,7 +171,7 @@ export class SpectatorControls {
     this._keyState.prevPress = 0
     this._mouseState = { x: 0, y: 0 }
     this.camera.rotation.reorder('XYZ')
-    document.exitPointerLock()
+    document.exitPointerLock?.()
   }
   isEnabled() {
     return this.enabled
@@ -177,7 +179,7 @@ export class SpectatorControls {
   dispose() {
     this.unlisten()
     this.disable()
-    document.exitPointerLock()
+    document.exitPointerLock?.()
   }
   update(delta = 1) {
     if (!this.enabled) {

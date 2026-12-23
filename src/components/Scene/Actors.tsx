@@ -14,6 +14,7 @@ import { Vector } from '@components/Analyse/Data/Types'
 import { HealBeam } from '@components/Scene/HealBeam'
 import { motionSpan } from '@components/Scene/heldTicks'
 import { Nameplate } from '@components/Scene/Nameplate'
+import { ErrorBoundary } from '@components/Misc/ErrorBoundary'
 import { CachedPlayer } from '@components/Analyse/Data/PlayerCache'
 
 import { getState, subscribeSettings, useInstance, useStore, type InstanceState, type StoreState } from '@zus/store'
@@ -132,6 +133,35 @@ const cloneModel = (source: THREE.Object3D) => {
   return { object, materials }
 }
 
+const playerModelUrl = (classId: number, team: string) =>
+  getAsset(`/models/players/${CLASS_MAP[classId]}_${team}.glb`)
+
+const MODEL_RETRY_DELAYS = [3000, 10000, 30000]
+const placeholderGeometry = new THREE.BoxGeometry(28, 28, 72).translate(0, 0, 36)
+const placeholderMaterials: Record<string, THREE.Material> = {
+  red: new THREE.MeshLambertMaterial({ color: '#b8383b' }),
+  blue: new THREE.MeshLambertMaterial({ color: '#5885a2' }),
+}
+
+interface PlayerModelSlotProps {
+  team: string
+  classId: number
+  visible: boolean
+  children: React.ReactNode
+}
+
+/** Around one player's model: while it cannot be loaded a plain box stands in for him, and only for him. */
+const PlayerModelSlot = ({ team, classId, visible, children }: PlayerModelSlotProps) => (
+  <ErrorBoundary
+    name={`${CLASS_MAP[classId]} model`}
+    retryDelays={MODEL_RETRY_DELAYS}
+    onRetry={() => useGLTF.clear(playerModelUrl(classId, team))}
+    fallback={<mesh geometry={placeholderGeometry} material={placeholderMaterials[team]} visible={visible} />}
+  >
+    <Suspense fallback={null}>{children}</Suspense>
+  </ErrorBoundary>
+)
+
 export const PlayerModel = React.memo((props: PlayerModelProps) => {
   const { team, classId, visible, opacity = 1, tint = null, emissive = 0, weaponDef = -1, loadoutDefs = '', entityId = -1, scaleZ = 1 } = props
 
@@ -140,7 +170,7 @@ export const PlayerModel = React.memo((props: PlayerModelProps) => {
   // I tried doing that but dual materials wouldn't export from Blender.
   // The models have been hugely optimized by removing bones/animations and baking the pose,
   // so it's no longer as huge a deal. They're are also cached by the GLTF loader.
-  const modelUrl = getAsset(`/models/players/${CLASS_MAP[classId]}_${team}.glb`)
+  const modelUrl = playerModelUrl(classId, team)
   const gltf = useGLTF(modelUrl, true, false)
 
   const model = useMemo(() => cloneModel(gltf.scene), [gltf.scene])
@@ -622,10 +652,14 @@ export const Actor = React.memo(({ demo, entityId }: { demo: AsyncParser; entity
       {/* Player model */}
 
       <group name="playerBody" ref={bodyRef} scale={[1, 1, fx.scaleZ]}>
-        <Suspense fallback={null}>
+        <PlayerModelSlot
+          key={`${modelTeam}-${modelClassId}`}
+          team={modelTeam}
+          classId={modelClassId}
+          visible={alive && !isFocusedPOV && !fx.hidden}
+        >
           {modelTeam && modelClassId ? (
             <PlayerModel
-              key={`${modelTeam}-${modelClassId}`}
               visible={alive && !isFocusedPOV && !fx.hidden}
               team={modelTeam}
               classId={modelClassId}
@@ -638,7 +672,7 @@ export const Actor = React.memo(({ demo, entityId }: { demo: AsyncParser; entity
               scaleZ={fx.scaleZ}
             />
           ) : null}
-        </Suspense>
+        </PlayerModelSlot>
       </group>
 
       {/* Player aim */}

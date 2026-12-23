@@ -79,8 +79,17 @@ export const DemoDrawing = () => {
         )}
       >
         <motion.div
-          className="pointer-events-auto flex w-[min(420px,calc(100vw-2rem))] flex-col gap-4 rounded-2xl bg-[rgba(50,50,50,0.95)] px-6 pb-4 pt-5 text-white"
-          animate={enabled ? { opacity: 1, y: '-2rem' } : { opacity: 0, y: 100 }}
+          className={cn(
+            'flex w-[min(420px,calc(100vw-2rem))] flex-col gap-4 rounded-2xl bg-[rgba(50,50,50,0.95)] px-6 pb-4 pt-5 text-white',
+            // closed it still reaches over the round buttons, invisible
+            enabled ? 'pointer-events-auto' : 'pointer-events-none'
+          )}
+          aria-hidden={!enabled}
+          animate={
+            enabled
+              ? { opacity: 1, y: '-2rem', visibility: 'visible' }
+              : { opacity: 0, y: 100, transitionEnd: { visibility: 'hidden' } }
+          }
           transition={{ duration: 0.2 }}
           initial={false}
         >

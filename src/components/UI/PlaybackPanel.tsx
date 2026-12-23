@@ -635,7 +635,7 @@ const RoundButtons = React.memo(({ rounds, isMobile, onClickRound }: { rounds: T
           key={`jump-to-round-${index}`}
           className={cn(
             'relative mr-2 flex cursor-pointer items-center justify-center overflow-hidden rounded-full bg-pp-panel/40 text-sm hover:opacity-80 active:opacity-80',
-            isMobile ? 'h-8 w-8' : 'h-5 w-5',
+            isMobile ? 'h-8 w-8 shrink-0' : 'h-5 w-5',
             reached[index] === '1' && 'bg-white text-black'
           )}
           onClick={onClickRound.bind(null, round)}
@@ -763,15 +763,18 @@ export const PlaybackPanel = () => {
           <div className="mt-2 flex items-center justify-between">
             {/* Rounds (Jump to round) */}
 
-            <div className="flex items-center text-sm">
+            <div className="flex min-w-0 items-center text-sm">
               <div className="text-outline mr-2">Round</div>
 
-              <RoundButtons rounds={rounds} isMobile={isMobile} onClickRound={onClickRound} />
+              {/* On phones one line that scrolls sideways: the followed player's card stands right above this panel */}
+              <div className={cn('flex', isMobile && 'mr-2 overflow-x-auto [scrollbar-width:none]')}>
+                <RoundButtons rounds={rounds} isMobile={isMobile} onClickRound={onClickRound} />
+              </div>
             </div>
 
             {/* Duration (Current Time / Total Time) */}
 
-            <div className="text-outline text-sm">
+            <div className="text-outline shrink-0 text-sm">
               <DurationText maxTicks={maxTicks} />
             </div>
           </div>

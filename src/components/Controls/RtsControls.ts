@@ -13,8 +13,8 @@ import { isDrawnUnder } from '@utils/raycast'
  * - Dragging to pan keeps the ground you grabbed under the cursor, and zooming goes toward the
  *   cursor, the way map apps and RTS games do. Zooming in again at the closest distance goes on
  *   through a roof into the room below it.
- * - Mouse: left drag rotates, right or middle drag pans (Shift, Ctrl or Cmd swaps the two), the
- *   wheel zooms, double-click centres on that spot.
+ * - Mouse: left drag rotates, right or middle drag pans (Ctrl or Cmd swaps the two, and so does
+ *   Shift while no move key is down), the wheel zooms, double-click centres on that spot.
  * - Keys (while the canvas has focus): WASD pan, Q/E turn, Shift goes faster, R resets the view.
  * - Touch: one finger rotates; two fingers pinch to zoom and drag to pan.
  *
@@ -68,6 +68,8 @@ const MAX_GRAB_SPEED = 3
 const ROOM_HEIGHT = 72
 /** As close to straight above as a pose can be and still have a heading. */
 const STRAIGHT_ABOVE = 1e-6
+/** The mouse buttons' bits in PointerEvent.buttons, by PointerEvent.button. */
+const BUTTON_BITS = [1, 4, 2]
 
 const MOVE_KEYS = new Set(['w', 'a', 's', 'd', 'q', 'e'])
 
@@ -117,7 +119,9 @@ export class RtsControls extends THREE.EventDispatcher<{ change: object }> {
   /** The bounds, widened to the pose set last: a saved view may look at a point outside them. */
   private limits: THREE.Box2 | null = null
 
-  private drag: (Grab & { mode: 'rotate' | 'pan'; pointerId: number }) | null = null
+  private drag:
+    | (Grab & { mode: 'rotate' | 'pan'; pointerId: number; button: number; buttons: number })
+    | null = null
   private lastDownAt = -Infinity
   private touches = new Map<number, { x: number; y: number }>()
   private pinch: (ZoomGesture & Grab & { distance: number }) | null = null
@@ -310,7 +314,10 @@ export class RtsControls extends THREE.EventDispatcher<{ change: object }> {
   }
 
   private isInteracting() {
-    if (this.drag || this.touches.size > 0) return true
+    return !!this.drag || this.touches.size > 0 || this.isMoving()
+  }
+
+  private isMoving() {
     for (const key of this.keys) if (MOVE_KEYS.has(key)) return true
     return false
   }
@@ -601,13 +608,7 @@ export class RtsControls extends THREE.EventDispatcher<{ change: object }> {
       return
     }
 
-    if (this.drag) return
-    const swap = event.shiftKey || event.ctrlKey || event.metaKey
-    let mode: 'rotate' | 'pan'
-    if (event.button === 0) mode = swap ? 'pan' : 'rotate'
-    else if (event.button === 1 || event.button === 2) mode = swap ? 'rotate' : 'pan'
-    else return
-
+    if (this.drag || !BUTTON_BITS[event.button]) return
     event.preventDefault()
     this.domElement.focus({ preventScroll: true })
     // Keeps the drag going outside the canvas; it can throw for a pointer that is already gone.
@@ -615,10 +616,19 @@ export class RtsControls extends THREE.EventDispatcher<{ change: object }> {
       this.domElement.setPointerCapture(event.pointerId)
     } catch {}
 
-    if (mode === 'rotate') this.anchorToTurn()
+    this.startDrag(event, event.button)
+  }
+
+  private startDrag(event: PointerEvent, button: number) {
     const { pointerId, clientX: x, clientY: y } = event
+    // Shift swaps the buttons, but not in flight, where it is the boost
+    const swap = event.ctrlKey || event.metaKey || (event.shiftKey && !this.isMoving())
+    const mode = (button === 0 ? swap : !swap) ? 'pan' : 'rotate'
+    if (mode === 'rotate') this.anchorToTurn()
+
+    const buttons = event.buttons || BUTTON_BITS[button]
     const point = mode === 'pan' ? this.pickGround(x, y, this.goal) : null
-    this.drag = { mode, pointerId, x, y, point, depth: this.depthOf(point) }
+    this.drag = { mode, pointerId, button, buttons, x, y, point, depth: this.depthOf(point) }
   }
 
   private depthOf(point: THREE.Vector3 | null) {
@@ -647,7 +657,17 @@ export class RtsControls extends THREE.EventDispatcher<{ change: object }> {
 
     const { drag } = this
     if (!drag || drag.pointerId !== event.pointerId) return
-    const { clientX: x, clientY: y } = event
+    const { clientX: x, clientY: y, buttons } = event
+
+    // While a button is down, another one only sends a pointermove: the drag goes on with the one pressed last
+    if (buttons && buttons !== drag.buttons) {
+      const added = BUTTON_BITS.findIndex(bit => buttons & bit & ~drag.buttons)
+      const held = BUTTON_BITS.findIndex(bit => buttons & bit)
+      drag.buttons = buttons
+      if (added >= 0) return this.startDrag(event, added)
+      if (!(buttons & BUTTON_BITS[drag.button]) && held >= 0) return this.startDrag(event, held)
+    }
+
     if (drag.mode === 'pan') return this.panTo(drag, x, y)
     this.rotateBy(x - drag.x, y - drag.y)
     Object.assign(drag, { x, y })

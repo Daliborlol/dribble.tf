@@ -514,6 +514,9 @@ var RtsControls = function (object, domElement) {
   }
 
   function handleKeyDown(event) {
+    // Ctrl+D, Cmd+S and so on belong to the browser, and macOS sends no keyup for a letter released under Cmd
+    if (event.ctrlKey || event.metaKey || event.altKey) return
+
     let preventDefaultEvent = true
 
     switch (event.keyCode) {

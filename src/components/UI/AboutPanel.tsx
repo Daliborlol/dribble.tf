@@ -214,6 +214,9 @@ export const AboutPanel = () => {
             {[
               ['Left Mouse', 'Rotate camera'],
               ['Right Mouse / WASD', 'Pan camera'],
+              ['Mouse Wheel', 'Zoom to the cursor'],
+              ['Q / E', 'Turn camera'],
+              ['R', 'Back to the map overview'],
               ['1 / 2 / 3', 'Change camera modes'],
               ['F', 'Drawing tools'],
             ].map(([key, value]) => (

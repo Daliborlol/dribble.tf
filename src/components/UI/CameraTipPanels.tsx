@@ -178,10 +178,35 @@ export const RtsCameraTipPanel = () => {
           <kbd className="ml-1">D</kbd>
         </div>
 
-        <div className="flex">
+        <div className="mb-1 flex">
+          <span>Turn</span>
+          <div className="flex-1" />
+          <kbd className="ml-1">Q</kbd>
+          <kbd className="ml-1">E</kbd>
+        </div>
+
+        <div className="mb-1 flex">
+          <span>Boost</span>
+          <div className="flex-1" />
+          <kbd>Shift</kbd>
+        </div>
+
+        <div className="mb-1 flex">
           <span>Zoom</span>
           <div className="flex-1" />
           <kbd>Scroll</kbd>
+        </div>
+
+        <div className="mb-1 flex">
+          <span>Center on spot</span>
+          <div className="flex-1" />
+          <kbd>Double-click</kbd>
+        </div>
+
+        <div className="flex">
+          <span>Map overview</span>
+          <div className="flex-1" />
+          <kbd>R</kbd>
         </div>
       </motion.div>
     </motion.div>

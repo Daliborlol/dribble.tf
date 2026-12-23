@@ -123,7 +123,11 @@ export class RtsControls extends THREE.EventDispatcher<{ change: object }> {
   private pinch: (ZoomGesture & Grab & { distance: number }) | null = null
   private keys = new Set<string>()
   private wheel: (ZoomGesture & { time: number }) | null = null
-  private needsAnchor = false
+  /**
+   * When to move the orbit point to the ground at the centre of the view: once the view rests, or only before it is
+   * turned, which keeps a pose from setLookAt as it was given. Null while it is where it belongs.
+   */
+  private anchorAt: 'rest' | 'turn' | null = null
   /**
    * The distance that pan speeds go by: the radius of the last pose, as zoomed since. Not the radius now, which
    * changes with every roof that anchoring puts the orbit point on.
@@ -185,6 +189,7 @@ export class RtsControls extends THREE.EventDispatcher<{ change: object }> {
       },
       immediate
     )
+    this.anchorAt = 'turn'
   }
 
   /** Orbits `target` at `radius`, heading `theta` and angle `phi` from straight above. */
@@ -197,7 +202,7 @@ export class RtsControls extends THREE.EventDispatcher<{ change: object }> {
     else
       this.goal.theta +=
         2 * Math.PI * Math.round((this.current.theta - orbit.theta) / (2 * Math.PI))
-    this.needsAnchor = false
+    this.anchorAt = null
     this.panDepth = Math.max(this.goal.radius, MIN_PAN_DEPTH)
     // What these hold is in the old view: the next move would go back there
     this.drag = this.pinch = this.wheel = null
@@ -218,6 +223,7 @@ export class RtsControls extends THREE.EventDispatcher<{ change: object }> {
   /** Goes back to the view saveState() remembered. */
   reset(immediate = false) {
     this.setOrbit(cloneState(this.saved), immediate)
+    this.anchorAt = 'turn'
   }
 
   /** Moves the camera toward its goal; call once a frame with the frame's duration (seconds). */
@@ -237,10 +243,10 @@ export class RtsControls extends THREE.EventDispatcher<{ change: object }> {
 
     if (this.isSettled()) {
       copyState(current, goal)
-      if (this.needsAnchor && !this.isInteracting()) {
+      if (this.anchorAt === 'rest' && !this.isInteracting()) {
         this.anchor(goal)
         copyState(current, goal)
-        this.needsAnchor = false
+        this.anchorAt = null
       }
     }
 
@@ -349,11 +355,12 @@ export class RtsControls extends THREE.EventDispatcher<{ change: object }> {
     state.radius = distance
   }
 
-  /** Anchors both where the camera is and where it is heading, before a rotate. */
-  private anchorNow() {
+  /** Before a turn: anchors both where the camera is and where it is heading. */
+  private anchorToTurn() {
+    if (!this.anchorAt) return
     this.anchor(this.current)
     this.anchor(this.goal)
-    this.needsAnchor = false
+    this.anchorAt = null
     this.apply()
   }
 
@@ -455,7 +462,7 @@ export class RtsControls extends THREE.EventDispatcher<{ change: object }> {
     this.clampState(this.goal)
     step.subVectors(target, step)
     for (const hold of [this.drag, this.pinch, this.wheel]) hold?.point?.add(step)
-    this.needsAnchor = true
+    this.anchorAt = 'rest'
   }
 
   /**
@@ -509,7 +516,7 @@ export class RtsControls extends THREE.EventDispatcher<{ change: object }> {
       clamp(this.panDepth * scale, Math.min(depth, radius), Math.max(depth, radius)),
       MIN_PAN_DEPTH
     )
-    this.needsAnchor = true
+    this.anchorAt = 'rest'
   }
 
   private startZoom(x: number, y: number): ZoomGesture {
@@ -546,7 +553,7 @@ export class RtsControls extends THREE.EventDispatcher<{ change: object }> {
     const step = Math.min(passage.left, -Math.log(factor) * 2 * this.minDistance)
     this.goal.target.addScaledVector(passage.direction, step)
     passage.left -= step
-    this.needsAnchor = true
+    this.anchorAt = 'rest'
   }
 
   private applyKeys(dt: number) {
@@ -589,7 +596,7 @@ export class RtsControls extends THREE.EventDispatcher<{ change: object }> {
 
     if (event.pointerType === 'touch') {
       this.touches.set(event.pointerId, { x: event.clientX, y: event.clientY })
-      if (this.touches.size === 1) this.anchorNow()
+      if (this.touches.size === 1) this.anchorToTurn()
       if (this.touches.size === 2) this.startPinch()
       return
     }
@@ -608,7 +615,7 @@ export class RtsControls extends THREE.EventDispatcher<{ change: object }> {
       this.domElement.setPointerCapture(event.pointerId)
     } catch {}
 
-    if (mode === 'rotate') this.anchorNow()
+    if (mode === 'rotate') this.anchorToTurn()
     const { pointerId, clientX: x, clientY: y } = event
     const point = mode === 'pan' ? this.pickGround(x, y, this.goal) : null
     this.drag = { mode, pointerId, x, y, point, depth: this.depthOf(point) }
@@ -651,7 +658,8 @@ export class RtsControls extends THREE.EventDispatcher<{ change: object }> {
       if (!this.touches.delete(event.pointerId)) return
       this.pinch = null
       if (this.touches.size === 2) this.startPinch()
-      if (this.touches.size === 0) this.needsAnchor = true
+      // The finger that stays goes on turning the view
+      if (this.touches.size === 1) this.anchorToTurn()
       return
     }
 
@@ -660,7 +668,6 @@ export class RtsControls extends THREE.EventDispatcher<{ change: object }> {
       this.domElement.releasePointerCapture(event.pointerId)
     } catch {}
     this.drag = null
-    this.needsAnchor = true
   }
 
   private pinchPoints() {
@@ -717,7 +724,7 @@ export class RtsControls extends THREE.EventDispatcher<{ change: object }> {
     if (!point) return
     this.goal.target.copy(point)
     this.wheel = null
-    this.needsAnchor = true
+    this.anchorAt = 'rest'
   }
 
   private preventDefault = (event: Event) => event.preventDefault()
@@ -732,6 +739,7 @@ export class RtsControls extends THREE.EventDispatcher<{ change: object }> {
 
     const key = keycode(event)
     if (MOVE_KEYS.has(key)) {
+      if ((key === 'q' || key === 'e') && !event.repeat) this.anchorToTurn()
       this.keys.add(key)
       event.preventDefault()
     } else if (key === 'r' && !event.repeat) {

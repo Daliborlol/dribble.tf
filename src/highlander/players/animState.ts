@@ -4,6 +4,7 @@
 //
 // - Velocity: the base positions 2 ticks either side; the move_x/move_y pose parameters are its direction relative
 //   to the eye yaw (Source's yaw is counter-clockwise, so move_y = -sin) scaled by speed / the run's ground speed.
+//   Velocity and eye angles are blended from the tick to the next one, like the drawn position.
 // - Run cycle: the horizontal distance travelled since the first tick divided by the run clip's stride, so the feet
 //   stay planted at any speed. Distances are summed per block of 64 ticks and cached per demo and player.
 // - Crouch: the base duck bit, averaged over the last 0.2 s, the time TF2 fades a sequence change; air: the height's
@@ -133,6 +134,21 @@ function faded(now: (t: number) => boolean, tickF: number): number {
   return sum / FADE_TICKS
 }
 
+/** Horizontal velocity at tick t, 0 across teleports and respawns. */
+function velocityAt(demo: Demo, p: number, t: number, interval: number, out: { x: number; y: number }) {
+  const a = clampTick(demo, t - 2)
+  const b = clampTick(demo, t + 2)
+  const span = Math.max(1, b - a) * interval
+  out.x = (px(demo, p, b, 0) - px(demo, p, a, 0)) / span
+  out.y = (px(demo, p, b, 1) - px(demo, p, a, 1)) / span
+  if (Math.hypot(out.x, out.y) > 1500) out.x = out.y = 0
+}
+
+const _v0 = { x: 0, y: 0 }
+const _v1 = { x: 0, y: 0 }
+
+const noAngles = (v: { x: number; y: number; z: number }) => v.x === 0 && v.y === 0 && v.z === 0
+
 export interface AnimStateOptions {
   demo: Demo
   extras: HighlanderExtras | undefined
@@ -150,17 +166,26 @@ export function playerAnimInput(o: AnimStateOptions, out: PlayerAnimInput): Play
   const { demo, extras, p, tickF, item } = o
   const interval = demo.intervalPerTick || 0.015
   const t = clampTick(demo, Math.floor(tickF))
-  const a = clampTick(demo, t - 2)
-  const b = clampTick(demo, t + 2)
-  const span = Math.max(1, b - a) * interval
-  let vx = (px(demo, p, b, 0) - px(demo, p, a, 0)) / span
-  let vy = (px(demo, p, b, 1) - px(demo, p, a, 1)) / span
-  let speed = Math.hypot(vx, vy)
-  if (speed > 1500) { vx = 0; vy = 0; speed = 0 }
+  const next = clampTick(demo, t + 1)
+  let f = Math.min(1, Math.max(0, tickF - t))
+  if (f > 0 && jumped(demo, p, t)) f = 0
 
-  const angles = demo.playerCache.viewAnglesCache.getAngles(p, t)
-  const eyeYaw = (angles.y * Math.PI) / 180
-  out.pitch = Math.min(90, Math.max(-90, -angles.x))
+  velocityAt(demo, p, t, interval, _v0)
+  if (f > 0) {
+    velocityAt(demo, p, next, interval, _v1)
+    _v0.x += (_v1.x - _v0.x) * f
+    _v0.y += (_v1.y - _v0.y) * f
+  }
+  const speed = Math.hypot(_v0.x, _v0.y)
+
+  // all-zero angles are a missing sample, as in playerViewAt (combat/view.ts)
+  let a0 = demo.playerCache.viewAnglesCache.getAngles(p, t)
+  let a1 = f > 0 || noAngles(a0) ? demo.playerCache.viewAnglesCache.getAngles(p, next) : a0
+  if (noAngles(a0)) a0 = a1
+  if (noAngles(a1)) a1 = a0
+  const turn = ((((a1.y - a0.y) % 360) + 540) % 360) - 180
+  const eyeYaw = ((a0.y + turn * f) * Math.PI) / 180
+  out.pitch = Math.min(90, Math.max(-90, -(a0.x + (a1.x - a0.x) * f)))
 
   out.slot = playerSlot(item, o.weaponDef)
   const slot = item.anim.slots[out.slot]
@@ -168,7 +193,7 @@ export function playerAnimInput(o: AnimStateOptions, out: PlayerAnimInput): Play
   const run = (out.deployed ? slot?.deployed?.run : undefined) ?? slot?.run
   const groundSpeed = run?.speed && run.speed > 1 ? run.speed : 300
   const m = Math.min(1, speed / groundSpeed)
-  const rel = Math.atan2(vy, vx) - eyeYaw
+  const rel = Math.atan2(_v0.y, _v0.x) - eyeYaw
   out.moveX = speed > 1 ? Math.cos(rel) * m : 0
   out.moveY = speed > 1 ? -Math.sin(rel) * m : 0
   out.move = Math.min(1, speed / 40)

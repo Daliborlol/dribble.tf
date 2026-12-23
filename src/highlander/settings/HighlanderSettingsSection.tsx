@@ -295,6 +295,7 @@ export const HighlanderSettingsSection = () => {
           {toggle('- Objective markers', 'hud.timelineObjective')}
           {toggle('- Spy markers', 'hud.timelineSpy')}
           {toggle('- Engineer markers', 'hud.timelineEngineer')}
+          {toggle('- Rounds and kills', 'hud.timelineKills')}
         </div>
       )}
 

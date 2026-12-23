@@ -257,7 +257,8 @@ export const changeControlsModeAction = async (
       // but this action should not be called super frequently so we'll just let it slide.
       const tick = getState().playback.tick
       const demo = useInstance.getState().parsedDemo
-      let playersThisTick = demo!.getPlayersAtTick(tick)
+      if (!demo) return
+      let playersThisTick = demo.getPlayersAtTick(tick)
 
       let actors = getSceneActors(useInstance.getState().threeScene)
 
@@ -428,6 +429,8 @@ export const goToTickAction = async (tick: number) => {
 
 export const playbackJumpAction = async (direction: string) => {
   try {
+    if (!useInstance.getState().parsedDemo) return
+
     const PLAYBACK_JUMP_TICK_INCREMENT = 50
     const tick = getState().playback.tick
 
@@ -462,6 +465,8 @@ export const playbackJumpAction = async (direction: string) => {
 
 export const togglePlaybackAction = async (playing = undefined) => {
   try {
+    if (!useInstance.getState().parsedDemo) return
+
     // Use {playing} value if provided - otherwise use the inverse of current value
     const isPlaying = playing !== undefined ? playing : !getState().playback.playing
     const isAtEnd = getState().playback.maxTicks === getState().playback.tick
@@ -481,6 +486,8 @@ export const togglePlaybackAction = async (playing = undefined) => {
 
 export const changePlaySpeedAction = async (speed: 'faster' | 'slower' | number) => {
   try {
+    if (!useInstance.getState().parsedDemo) return
+
     // Provide the option to pass strings "faster" or "slower" as the {speed} param instead
     // which will simply cycle the options as defined in PlaybackPanel
     const currentSpeed = getState().playback.speed
@@ -1027,6 +1034,8 @@ export const redoStickersAction = async () => {
 
 export const toggleBookmarkAction = async (tick?: number) => {
   try {
+    if (!useInstance.getState().parsedDemo) return
+
     const currentTick = tick ?? getState().playback.tick
     const bookmarks = getState().bookmarks
 

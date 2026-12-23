@@ -1,4 +1,4 @@
-import React, { useLayoutEffect, useMemo, useRef, useState } from 'react'
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import * as Tooltip from '@radix-ui/react-tooltip'
 import * as Slider from '@radix-ui/react-slider'
 import { motion } from 'framer-motion'
@@ -33,10 +33,12 @@ import { TEAM_HUD } from '@highlander/constants'
 import { useExtras, useHlSetting } from '@highlander/extras/hooks'
 import { timelineStripStats } from '@highlander/hud/timeline'
 import { enabledTimelineMarkers, type TimelineMarker } from '@highlander/objectives/timelineModel'
-
-// Since parser only returns round ends (not round starts) we need to
-// account for the humiliation period before it resets
-const ROUND_HUMILIATION_BUFFER_TICKS = 300
+import {
+  timelineKills,
+  timelineRounds,
+  type TimelineKills,
+  type TimelineRound,
+} from '@highlander/objectives/timelineTrack'
 
 export const PLAYBACK_SPEED_OPTIONS = [
   { label: '3×', value: 3 },
@@ -47,9 +49,12 @@ export const PLAYBACK_SPEED_OPTIONS = [
 ]
 
 interface PlaybackActionProps {
-  content: React.ReactNode
+  /** As a function it gets a callback that closes the popup of a `mobileTooltipBypass` action */
+  content: React.ReactNode | ((close: () => void) => React.ReactNode)
   icon: React.ReactNode
   onClick?: () => void
+  /** Greyed out: before a demo is loaded there is nothing to play */
+  disabled?: boolean
   /**
    * Radix doesn't display tooltips on mobile, so we need a way to force show it
    * https://github.com/radix-ui/primitives/issues/1573
@@ -59,16 +64,41 @@ interface PlaybackActionProps {
 
 const PlaybackAction = (props: PlaybackActionProps) => {
   const [open, setOpen] = useState(false)
+  // Radix closes a tooltip as soon as the pointer leaves it, so the popup is pinned while its text field is in use.
+  // A ref, not state: Radix asks to close in the same event that unpins it.
+  const pinned = useRef(false)
+  const triggerRef = useRef<HTMLDivElement>(null)
 
-  let bypassProps = { root: {}, trigger: {} }
+  const close = () => {
+    pinned.current = false
+    setOpen(false)
+  }
+
+  let bypassProps = { root: {}, trigger: {}, content: {} }
 
   if (props.mobileTooltipBypass) {
     bypassProps = {
-      root: { open, onOpenChange: setOpen },
+      root: {
+        open,
+        onOpenChange: (next: boolean) => {
+          if (next || !pinned.current) setOpen(next)
+        },
+      },
       trigger: {
-        onClick: () => setOpen(prevOpen => !prevOpen),
-        onFocus: () => setTimeout(() => setOpen(true), 0),
-        onBlur: () => setOpen(false),
+        onClick: () => (pinned.current ? close() : setOpen(prevOpen => !prevOpen)),
+      },
+      content: {
+        onFocusCapture: (event: React.FocusEvent) => {
+          if (event.target instanceof HTMLInputElement) pinned.current = true
+        },
+        onEscapeKeyDown: () => {
+          pinned.current = false
+        },
+        onPointerDownOutside: (event: Event) => {
+          // The trigger's own click closes it
+          if (triggerRef.current?.contains(event.target as Node)) event.preventDefault()
+          else pinned.current = false
+        },
       },
     }
   }
@@ -78,19 +108,24 @@ const PlaybackAction = (props: PlaybackActionProps) => {
       <Tooltip.Root {...bypassProps.root}>
         <Tooltip.Trigger asChild {...bypassProps.trigger}>
           <div
+            ref={triggerRef}
             className={cn(
               'cursor-pointer opacity-80',
-              'transform transition-all hover:scale-125 hover:opacity-100 active:scale-110 active:opacity-100'
+              'transform transition-all hover:scale-125 hover:opacity-100 active:scale-110 active:opacity-100',
+              props.disabled && 'pointer-events-none opacity-30'
             )}
-            onClick={props.onClick}
+            aria-disabled={props.disabled || undefined}
+            onClick={props.disabled ? undefined : props.onClick}
           >
             {props.icon}
           </div>
         </Tooltip.Trigger>
 
         <Tooltip.Portal>
-          <Tooltip.Content sideOffset={5}>
-            <div className="rounded-lg bg-pp-panel/90 px-4 py-3">{props.content}</div>
+          <Tooltip.Content sideOffset={5} {...bypassProps.content}>
+            <div className="rounded-lg bg-pp-panel/90 px-4 py-3">
+              {typeof props.content === 'function' ? props.content(close) : props.content}
+            </div>
             <Tooltip.Arrow className="fill-pp-panel/90" />
           </Tooltip.Content>
         </Tooltip.Portal>
@@ -141,17 +176,18 @@ const TickText = ({ faded }: { faded: boolean }) => {
 
 interface PlaybackButtonsProps {
   isMobile: boolean
+  hasDemo: boolean
   playing: boolean
   speed: number
   maxTicks: number
-  forceShowPanel: boolean
+  faded: boolean
   stickersOpen: boolean
   stickerDragActive: boolean
   isBookmarked: boolean
 }
 
 const PlaybackButtons = React.memo((props: PlaybackButtonsProps) => {
-  const { isMobile, playing, speed, maxTicks, forceShowPanel, stickersOpen, stickerDragActive, isBookmarked } = props
+  const { isMobile, hasDemo, playing, speed, maxTicks, faded, stickersOpen, stickerDragActive, isBookmarked } = props
 
   const togglePlayback = () => {
     togglePlaybackAction()
@@ -177,9 +213,7 @@ const PlaybackButtons = React.memo((props: PlaybackButtonsProps) => {
       className={cn(
         'z-20 flex items-center justify-center rounded-full px-5 py-3 transition-all duration-500',
         isMobile ? 'gap-3' : 'gap-6',
-        playing && !forceShowPanel && !stickersOpen
-          ? 'scale-90 opacity-0 delay-700'
-          : 'bg-black/70 delay-0',
+        faded ? 'scale-90 opacity-0 delay-700' : 'bg-black/70 delay-0',
         'group-hover:scale-100 group-hover:bg-black/70 group-hover:opacity-100 group-hover:delay-0'
       )}
     >
@@ -187,16 +221,17 @@ const PlaybackButtons = React.memo((props: PlaybackButtonsProps) => {
 
       {!isMobile && (
         <PlaybackAction
+          disabled={!hasDemo}
           mobileTooltipBypass
           icon={
             <div className="-mr-1 flex min-w-11 select-none flex-col items-center text-center">
               <div className="text-xs leading-none">TICK</div>
               <div className="font-bold leading-none">
-                <TickText faded={playing && !forceShowPanel && !stickersOpen} />
+                <TickText faded={faded} />
               </div>
             </div>
           }
-          content={
+          content={close => (
             <div className="text-center">
               <div>Jump to tick</div>
               <form
@@ -204,9 +239,10 @@ const PlaybackButtons = React.memo((props: PlaybackButtonsProps) => {
                 onSubmit={(e: React.ChangeEvent<HTMLFormElement>) => {
                   e.preventDefault()
                   const tickEl = e.target.elements.namedItem('tick') as HTMLInputElement
-                  const newTick = Number(tickEl.value)
-                  if (isNaN(newTick)) return
+                  const newTick = tickEl.valueAsNumber
+                  if (isNaN(newTick)) return // an empty field
                   goToTick(Math.round(newTick))
+                  close()
                 }}
               >
                 <input
@@ -228,13 +264,14 @@ const PlaybackButtons = React.memo((props: PlaybackButtonsProps) => {
                 <div className="font-bold">{maxTicks}</div>
               </div>
             </div>
-          }
+          )}
         />
       )}
 
       {/* Jump to start action */}
 
       <PlaybackAction
+        disabled={!hasDemo}
         icon={<AiFillFastForwardIcon width="1.75rem" height="1.75rem" className="rotate-180" />}
         content={<div>Jump to start</div>}
         onClick={goToTick.bind(null, 1)}
@@ -243,6 +280,7 @@ const PlaybackButtons = React.memo((props: PlaybackButtonsProps) => {
       {/* Seek back action */}
 
       <PlaybackAction
+        disabled={!hasDemo}
         icon={<AiFillStepForwardIcon width="1.75rem" height="1.75rem" className="rotate-180" />}
         content={
           <div className="grid grid-cols-[auto,auto] gap-x-4 gap-y-1">
@@ -259,6 +297,7 @@ const PlaybackButtons = React.memo((props: PlaybackButtonsProps) => {
       {/* Toggle play / pause action */}
 
       <PlaybackAction
+        disabled={!hasDemo}
         icon={
           playing ? (
             <IoMdPauseIcon width="1.75rem" height="1.75rem" />
@@ -277,6 +316,7 @@ const PlaybackButtons = React.memo((props: PlaybackButtonsProps) => {
       {/* Seek forward action */}
 
       <PlaybackAction
+        disabled={!hasDemo}
         icon={<AiFillStepForwardIcon width="1.75rem" height="1.75rem" />}
         content={
           <div className="grid grid-cols-[auto,auto] gap-x-4 gap-y-1">
@@ -293,6 +333,7 @@ const PlaybackButtons = React.memo((props: PlaybackButtonsProps) => {
       {/* Jump to end action */}
 
       <PlaybackAction
+        disabled={!hasDemo}
         icon={<AiFillFastForwardIcon width="1.75rem" height="1.75rem" />}
         content={<div>Jump to end</div>}
         onClick={goToTick.bind(null, maxTicks)}
@@ -302,6 +343,7 @@ const PlaybackButtons = React.memo((props: PlaybackButtonsProps) => {
 
       {!isMobile && (
         <PlaybackAction
+          disabled={!hasDemo}
           mobileTooltipBypass
           icon={
             <div className="select-none rounded-3xl bg-white/90 px-2 text-sm text-black">
@@ -350,6 +392,7 @@ const PlaybackButtons = React.memo((props: PlaybackButtonsProps) => {
       {/* Toggle bookmark action */}
 
       <PlaybackAction
+        disabled={!hasDemo}
         icon={
           isBookmarked ? (
             <BsBookmarkFillIcon width="1.25rem" height="1.25rem" className="text-amber-400" />
@@ -397,7 +440,14 @@ const PlaybackButtons = React.memo((props: PlaybackButtonsProps) => {
 // The timeline's position (react-perf). The bar's edges snap to whole pixels, so while playing the slider only needs a
 // new value when the edge lands on another pixel, a few times a second at most on a long demo. While paused it follows
 // every tick, so stepping and dragging behave as they always did.
-const TimelineSlider = React.memo(({ maxTicks, isMobile, onSeek }: { maxTicks: number; isMobile: boolean; onSeek: (tick: number) => void }) => {
+interface TimelineSliderProps {
+  maxTicks: number
+  isMobile: boolean
+  layers: TimelineLayers | null
+  onSeek: (tick: number) => void
+}
+
+const TimelineSlider = React.memo(({ maxTicks, isMobile, layers, onSeek }: TimelineSliderProps) => {
   const root = useRef<HTMLSpanElement | null>(null)
   const width = useRef(0)
   useLayoutEffect(() => {
@@ -410,19 +460,27 @@ const TimelineSlider = React.memo(({ maxTicks, isMobile, onSeek }: { maxTicks: n
     observer.observe(element)
     return () => observer.disconnect()
   }, [])
+  // While playing the held value is half a tick off: Radix drops a click that lands on the value it was given, and the
+  // held value stays the same for seconds in slow motion. Clicks are whole ticks, so they always differ from it.
   const held = useRef(1)
   const value = useStore(state => {
     const { tick, playing } = state.playback
-    if (playing && width.current > 0 && maxTicks > 1) {
+    if (!playing) return (held.current = tick)
+    if (width.current > 0 && maxTicks > 1 && !Number.isInteger(held.current)) {
       const pixel = (t: number) => Math.round(((t - 1) / (maxTicks - 1)) * width.current)
       if (pixel(tick) === pixel(held.current)) return held.current
     }
-    return (held.current = tick)
+    return (held.current = tick + 0.5)
   })
   return (
     <Slider.Root
       ref={root}
-      className="relative flex w-full cursor-pointer select-none items-center"
+      className={cn(
+        'relative flex w-full cursor-pointer touch-none select-none items-center',
+        // The bar is thin: an invisible, taller hit area around it, which moves nothing
+        'before:absolute before:inset-x-0 before:content-[""]',
+        isMobile ? 'before:-bottom-[6px] before:-top-[12px]' : 'before:-inset-y-1'
+      )}
       min={1}
       max={maxTicks}
       value={[value]}
@@ -430,13 +488,129 @@ const TimelineSlider = React.memo(({ maxTicks, isMobile, onSeek }: { maxTicks: n
       onValueChange={([next]) => onSeek(next)}
     >
       <Slider.Track
-        className={cn('relative grow rounded-full bg-pp-panel/30', isMobile ? 'h-3' : 'h-2')}
+        className={cn(
+          'relative grow rounded-full',
+          layers ? 'bg-pp-panel/60' : 'bg-pp-panel/30',
+          isMobile ? 'h-3' : 'h-2'
+        )}
       >
-        <Slider.Range className="absolute h-full rounded-full bg-white" />
+        {layers && <RoundTints rounds={layers.rounds} maxTicks={maxTicks} />}
+        <Slider.Range
+          className={
+            layers
+              ? 'absolute h-full rounded-l-full bg-white/25 after:absolute after:-inset-y-[3px] after:right-0 after:w-[2px] after:bg-white after:content-[""]'
+              : 'absolute h-full rounded-full bg-white'
+          }
+        />
+        {layers && <KillTicks kills={layers.kills} maxTicks={maxTicks} />}
       </Slider.Track>
     </Slider.Root>
   )
 })
+
+// The match on the track (`hud.timelineKills`): each round tinted by its winner under the played part, and over it a
+// tick per kill, RED's in the upper half and BLU's in the lower. One path per team, drawn once per demo, extras and
+// setting; nothing here follows the playhead.
+interface TimelineLayers {
+  rounds: TimelineRound[]
+  kills: TimelineKills
+}
+
+const RoundTints = React.memo(({ rounds, maxTicks }: { rounds: TimelineRound[]; maxTicks: number }) => {
+  const percent = (tick: number) => ((Math.min(maxTicks, tick) - 1) / (maxTicks - 1)) * 100
+  return (
+    <div className="pointer-events-none absolute inset-0 overflow-hidden rounded-full" aria-hidden>
+      {rounds.map(round => (
+        <div
+          key={round.tick}
+          className={cn(
+            'absolute inset-y-0 bg-white/10',
+            round.winningTeam === 'red' && 'bg-pp-killfeed-text-red/30',
+            round.winningTeam === 'blue' && 'bg-pp-killfeed-text-blue/30'
+          )}
+          style={{
+            left: `${percent(round.tick)}%`,
+            width: `${Math.max(0, percent(round.endTick) - percent(round.tick))}%`,
+          }}
+        />
+      ))}
+    </div>
+  )
+})
+
+const KillTicks = React.memo(({ kills, maxTicks }: { kills: TimelineKills; maxTicks: number }) => {
+  const path = (ticks: number[], from: number) =>
+    ticks.map(tick => `M${(((tick - 1) / (maxTicks - 1)) * 1000).toFixed(2)} ${from}v1`).join('')
+  const stroke = { fill: 'none', strokeWidth: 1.5, vectorEffect: 'non-scaling-stroke' } as const
+  return (
+    <svg
+      className="pointer-events-none absolute inset-0 h-full w-full rounded-full"
+      viewBox="0 0 1000 2"
+      preserveAspectRatio="none"
+      aria-hidden
+    >
+      <path className="stroke-pp-killfeed-text-red" d={path(kills.red, 0)} {...stroke} />
+      <path className="stroke-pp-killfeed-text-blue" d={path(kills.blue, 1)} {...stroke} />
+    </svg>
+  )
+})
+
+/** What the track shows, or null for the plain bar (Highlander or the setting off, no demo, phones) */
+const useTimelineLayers = (rounds: TimelineRound[], show: boolean): TimelineLayers | null => {
+  const enabled = useHlSetting<boolean>('enabled')
+  const markers = useHlSetting<boolean>('hud.timelineMarkers')
+  const kills = useHlSetting<boolean>('hud.timelineKills')
+  const medic = useHlSetting<boolean>('hud.timelineMedic')
+  const spy = useHlSetting<boolean>('hud.timelineSpy')
+  const x = useExtras()
+  const demo = useInstance(state => state.parsedDemo)
+  const on = show && enabled && markers && kills
+  return useMemo(
+    () => (on && demo ? { rounds, kills: timelineKills(demo, x, { medic, spy }) } : null),
+    [on, demo, x, rounds, medic, spy]
+  )
+}
+
+/** Time and tick under the mouse, over the timeline. Its own component: it renders on every move over the bar. */
+const TimelineHover = ({
+  containerRef,
+  maxTicks,
+}: {
+  containerRef: React.RefObject<HTMLDivElement>
+  maxTicks: number
+}) => {
+  const [hover, setHover] = useState<{ x: number; tick: number } | null>(null)
+
+  useEffect(() => {
+    const container = containerRef.current
+    if (!container) return
+    const onMove = (event: PointerEvent) => {
+      if (event.pointerType !== 'mouse') return
+      const rect = container.getBoundingClientRect()
+      const fraction = Math.min(Math.max((event.clientX - rect.left) / rect.width, 0), 1)
+      setHover({ x: fraction * rect.width, tick: Math.round(1 + fraction * (maxTicks - 1)) })
+    }
+    const onLeave = () => setHover(null)
+    container.addEventListener('pointermove', onMove)
+    container.addEventListener('pointerleave', onLeave)
+    return () => {
+      container.removeEventListener('pointermove', onMove)
+      container.removeEventListener('pointerleave', onLeave)
+    }
+  }, [containerRef, maxTicks])
+
+  if (!hover) return null
+  return (
+    <div
+      className="pointer-events-none absolute bottom-[calc(50%+26px)] z-30 -translate-x-1/2 whitespace-nowrap rounded bg-black/85 px-1.5 text-xs tabular-nums"
+      style={{ left: hover.x }}
+      aria-hidden
+    >
+      {getDurationFromTicks(hover.tick).formatted}
+      <span className="ml-1.5 opacity-60">{hover.tick}</span>
+    </div>
+  )
+}
 
 const DurationText = React.memo(({ maxTicks }: { maxTicks: number }) => {
   const now = useStore(state => getDurationFromTicks(state.playback.tick).formatted)
@@ -447,9 +621,7 @@ const DurationText = React.memo(({ maxTicks }: { maxTicks: number }) => {
   )
 })
 
-interface RoundInfo { tick: number; winningTeam: string; duration?: number }
-
-const RoundButtons = React.memo(({ rounds, isMobile, onClickRound }: { rounds: RoundInfo[]; isMobile: boolean; onClickRound: (round: RoundInfo) => void }) => {
+const RoundButtons = React.memo(({ rounds, isMobile, onClickRound }: { rounds: TimelineRound[]; isMobile: boolean; onClickRound: (round: TimelineRound) => void }) => {
   // One bit per round, whether it has been reached: this row renders when the playhead crosses a round
   const reached = useStore(state => {
     let bits = ''
@@ -483,7 +655,7 @@ const RoundButtons = React.memo(({ rounds, isMobile, onClickRound }: { rounds: R
   )
 })
 
-const onClickRound = async (round: RoundInfo) => {
+const onClickRound = async (round: TimelineRound) => {
   await goToTickAction(round.tick)
   focusMainCanvas()
 }
@@ -506,31 +678,24 @@ export const PlaybackPanel = () => {
   const stickersOpen = useStore(state => state.drawing.stickersPanelOpen)
   const isMobile = useIsMobile()
 
-  const rounds = useMemo(() => {
-    const result = [
-      {
-        tick: ROUND_HUMILIATION_BUFFER_TICKS,
-        winningTeam: parsedDemo?.rounds[0]?.winner || 'none',
-        duration: parsedDemo?.rounds[0]?.length,
-      },
-    ]
+  const hasDemo = !!parsedDemo
+  // Touch has no hover to bring the faded buttons back with, and a tap would press them blind: there they stay
+  const touch = window.matchMedia('(hover: none), (pointer: coarse)').matches
+  const faded = playing && !forceShowPanel && !stickersOpen && !touch
 
-    // The last round is always the end of the demo, so we can ignore it
-    parsedDemo?.rounds?.slice(0, -1).forEach((round, index) => {
-      result.push({
-        tick: round.endTick + ROUND_HUMILIATION_BUFFER_TICKS,
-        winningTeam: parsedDemo?.rounds[index + 1]?.winner || 'none',
-        duration: parsedDemo?.rounds[index + 1]?.length,
-      })
-    })
-
-    return result
-  }, [parsedDemo?.rounds])
+  const extras = useExtras()
+  const highlander = useHlSetting<boolean>('enabled')
+  const rounds = useMemo(
+    () => (parsedDemo ? timelineRounds(parsedDemo, highlander ? extras : undefined) : []),
+    [parsedDemo, highlander, extras]
+  )
+  const layers = useTimelineLayers(rounds, !isMobile && maxTicks > 1)
+  const timelineRef = useRef<HTMLDivElement>(null)
 
   return (
     <div className={cn('group relative m-4 max-w-full rounded-2xl px-6 py-2')}>
       {lastEventHistory && (
-        <div className={cn('transition-all', playing ? '-mb-16 delay-700 group-hover:mb-0' : '')}>
+        <div className={cn('transition-all', playing && !touch ? '-mb-16 delay-700 group-hover:mb-0' : '')}>
           <motion.div
             className="pointer-events-none inline-block rounded-3xl bg-black/70 p-2"
             initial={{ opacity: 1, y: 4 }}
@@ -561,24 +726,27 @@ export const PlaybackPanel = () => {
 
         <PlaybackButtons
           isMobile={isMobile}
+          hasDemo={hasDemo}
           playing={playing}
           speed={speed}
           maxTicks={maxTicks}
-          forceShowPanel={!!forceShowPanel}
+          faded={faded}
           stickersOpen={stickersOpen}
           stickerDragActive={stickerDragActive}
           isBookmarked={isBookmarked}
         />
       </div>
 
-      <div className="-ml-[5%] mt-3 w-[110%]">
+      <div className={cn('-ml-[5%] mt-3 w-[110%]', !hasDemo && 'pointer-events-none opacity-40')}>
         {/* Timeline slider */}
 
-        <div className="relative">
-          <TimelineSlider maxTicks={maxTicks} isMobile={isMobile} onSeek={seekFromPanel} />
+        <div className="relative" ref={timelineRef}>
+          <TimelineSlider maxTicks={maxTicks} isMobile={isMobile} layers={layers} onSeek={seekFromPanel} />
 
           {/* Highlander timeline markers ([ and ] step through them) */}
           {!isMobile && <HlTimelineMarkers maxTicks={maxTicks} />}
+
+          {!isMobile && hasDemo && <TimelineHover containerRef={timelineRef} maxTicks={maxTicks} />}
 
           {/* Bookmark markers */}
           {bookmarks.map(bookmarkTick => (
@@ -591,21 +759,25 @@ export const PlaybackPanel = () => {
           ))}
         </div>
 
-        <div className="mt-2 flex items-center justify-between">
-          {/* Rounds (Jump to round) */}
+        {hasDemo ? (
+          <div className="mt-2 flex items-center justify-between">
+            {/* Rounds (Jump to round) */}
 
-          <div className="flex items-center text-sm">
-            <div className="text-outline mr-2">Round</div>
+            <div className="flex items-center text-sm">
+              <div className="text-outline mr-2">Round</div>
 
-            <RoundButtons rounds={rounds} isMobile={isMobile} onClickRound={onClickRound} />
+              <RoundButtons rounds={rounds} isMobile={isMobile} onClickRound={onClickRound} />
+            </div>
+
+            {/* Duration (Current Time / Total Time) */}
+
+            <div className="text-outline text-sm">
+              <DurationText maxTicks={maxTicks} />
+            </div>
           </div>
-
-          {/* Duration (Current Time / Total Time) */}
-
-          <div className="text-outline text-sm">
-            <DurationText maxTicks={maxTicks} />
-          </div>
-        </div>
+        ) : (
+          <div className="text-outline mt-2 text-center text-sm">No demo loaded</div>
+        )}
       </div>
     </div>
   )

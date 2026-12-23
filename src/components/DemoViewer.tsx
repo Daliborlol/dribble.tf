@@ -55,7 +55,7 @@ import {
   playbackJumpAction,
   setSceneRtsCenterAction,
 } from '@zus/actions'
-import { isPerfLoggingEnabled, readJsHeapMemoryMb } from '@utils/misc'
+import { isPerfLoggingEnabled, isTouchScreen, readJsHeapMemoryMb } from '@utils/misc'
 import { useIsMobile } from '@utils/hooks'
 import { cn } from '@utils/styling'
 import { ControlsMode, DrawingTool, SavedSetupCamera } from '@constants/types'
@@ -472,18 +472,18 @@ const MapCenterMarker = () => {
   )
 }
 
-// Double-tap seek for mobile (YouTube-style)
+// Double-tap seek for phones and tablets (YouTube-style)
 const DOUBLE_TAP_SEEK_TICKS = 50
 const DOUBLE_TAP_TIMEOUT = 300
 const TAP_MAX_MS = 350
 
 const DoubleTapSeek = memo(() => {
-  const isMobile = useIsMobile()
+  const active = useIsMobile() || isTouchScreen()
   const [ripple, setRipple] = useState<{ side: 'left' | 'right'; key: number } | null>(null)
 
   // The taps are read from the window: a layer over the scene would take the camera's touches
   useEffect(() => {
-    if (!isMobile) return
+    if (!active) return
     let start: { x: number; y: number; time: number } | null = null
     let last: { side: 'left' | 'right'; time: number } | null = null
 
@@ -525,9 +525,9 @@ const DoubleTapSeek = memo(() => {
       window.removeEventListener('pointerdown', onPointerDown)
       window.removeEventListener('pointerup', onPointerUp)
     }
-  }, [isMobile])
+  }, [active])
 
-  if (!isMobile) return null
+  if (!active) return null
 
   return (
     <div className="ui-layer pointer-events-none z-10">

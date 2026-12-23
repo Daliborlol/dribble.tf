@@ -6,19 +6,26 @@ import path from 'node:path'
 import crypto from 'node:crypto'
 import { spawnSync } from 'node:child_process'
 
-/** `.<name>.partial` next to the target, fsynced, then renamed over it. */
-export function writeFileAtomic(target, data) {
+/** Fills `.<name>.partial` next to `target` with `fill(partial)`, fsyncs it and renames it over `target`. */
+function replaceVia(target, fill) {
   const dir = path.dirname(target)
   fs.mkdirSync(dir, { recursive: true })
   const partial = path.join(dir, `.${path.basename(target)}.partial`)
-  const fd = fs.openSync(partial, 'w')
   try {
-    fs.writeSync(fd, typeof data === 'string' ? Buffer.from(data, 'utf8') : data)
-    fs.fsyncSync(fd)
-  } finally {
-    fs.closeSync(fd)
+    fill(partial)
+    const fd = fs.openSync(partial, 'r+')
+    try { fs.fsyncSync(fd) } finally { fs.closeSync(fd) }
+    fs.renameSync(partial, target)
+  } catch (error) {
+    fs.rmSync(partial, { force: true })
+    throw error
   }
-  fs.renameSync(partial, target)
+}
+
+/** Replaces `target` atomically. Throws (disk full) before the rename, so the old file stays whole. */
+export function writeFileAtomic(target, data) {
+  // writeFileSync writes until every byte is out; a single writeSync may stop short on a full disk without an error.
+  replaceVia(target, partial => fs.writeFileSync(partial, data))
 }
 
 /** Moves `from` over `to` atomically: a rename on one filesystem, else copy to `.partial` + rename. */
@@ -28,12 +35,7 @@ export function moveFileAtomic(from, to) {
     fs.renameSync(from, to)
   } catch (error) {
     if (error.code !== 'EXDEV') throw error
-    const partial = path.join(path.dirname(to), `.${path.basename(to)}.partial`)
-    fs.copyFileSync(from, partial)
-    const fd = fs.openSync(partial, 'r+')
-    fs.fsyncSync(fd)
-    fs.closeSync(fd)
-    fs.renameSync(partial, to)
+    replaceVia(to, partial => fs.copyFileSync(from, partial))
     fs.rmSync(from)
   }
 }

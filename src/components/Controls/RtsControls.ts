@@ -58,6 +58,8 @@ const SMOOTHING_RATE = 12
 const WHEEL_PICK_MS = 300
 /** The free height behind a surface that makes it a roof to zoom through, not a floor. */
 const ROOM_HEIGHT = 72
+/** As close to straight above as a pose can be and still have a heading. */
+const STRAIGHT_ABOVE = 1e-6
 
 const MOVE_KEYS = new Set(['w', 'a', 's', 'd', 'q', 'e'])
 
@@ -93,6 +95,7 @@ export class RtsControls extends THREE.EventDispatcher<{ change: object }> {
 
   minDistance = 100
   maxDistance = 10000
+  /** Turning stops here. setLookAt can go straight above, where a share link would lose the heading to its rounding. */
   minPolarAngle = 0.01
   maxPolarAngle = Math.PI / 2.25
 
@@ -126,6 +129,7 @@ export class RtsControls extends THREE.EventDispatcher<{ change: object }> {
   private treesReady = false
   private scratchCamera = new THREE.PerspectiveCamera()
   private lastTarget = new THREE.Vector3(NaN, NaN, NaN)
+  private lastTheta = NaN
 
   constructor(object: THREE.PerspectiveCamera, domElement: HTMLElement, scene?: THREE.Object3D) {
     super()
@@ -168,7 +172,8 @@ export class RtsControls extends THREE.EventDispatcher<{ change: object }> {
       {
         target,
         radius,
-        theta: Math.atan2(offset.y, offset.x),
+        // Exactly above there is no heading: north is up then, as in every share link made from straight above
+        theta: offset.x || offset.y ? Math.atan2(offset.y, offset.x) : -Math.PI / 2,
         phi: Math.acos(clamp(offset.z / radius, -1, 1)),
       },
       immediate
@@ -270,7 +275,7 @@ export class RtsControls extends THREE.EventDispatcher<{ change: object }> {
 
   private clampState(state: OrbitState) {
     state.radius = clamp(state.radius, this.minDistance, this.maxDistance)
-    state.phi = clamp(state.phi, this.minPolarAngle, this.maxPolarAngle)
+    state.phi = clamp(state.phi, STRAIGHT_ABOVE, this.maxPolarAngle)
     if (this.limits) {
       const { min, max } = this.limits
       state.target.x = clamp(state.target.x, min.x, max.x)
@@ -299,7 +304,8 @@ export class RtsControls extends THREE.EventDispatcher<{ change: object }> {
     const position = this.positionOf(this.current)
     if (
       position.distanceToSquared(this.object.position) < 1e-8 &&
-      this.current.target.distanceToSquared(this.lastTarget) < 1e-8
+      this.current.target.distanceToSquared(this.lastTarget) < 1e-8 &&
+      this.current.theta === this.lastTheta
     ) {
       return false
     }
@@ -310,6 +316,7 @@ export class RtsControls extends THREE.EventDispatcher<{ change: object }> {
     this.object.updateMatrixWorld()
     this.target.copy(this.current.target)
     this.lastTarget.copy(this.current.target)
+    this.lastTheta = this.current.theta
     this.dispatchEvent({ type: 'change' })
     return true
   }
@@ -520,7 +527,10 @@ export class RtsControls extends THREE.EventDispatcher<{ change: object }> {
       this.needsAnchor = true
     }
 
-    if (turn) this.goal.theta += turn * KEY_TURN_PER_SECOND * this.rotateSpeed * boost * dt
+    if (turn) {
+      this.goal.theta += turn * KEY_TURN_PER_SECOND * this.rotateSpeed * boost * dt
+      this.goal.phi = Math.max(this.goal.phi, this.minPolarAngle)
+    }
   }
 
   //

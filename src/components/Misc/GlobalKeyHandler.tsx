@@ -1,7 +1,7 @@
 import { useRef, useCallback } from 'react'
 import keycode from 'keycode'
 
-import { useStore, useInstance } from '@zus/store'
+import { getState, useStore, useInstance } from '@zus/store'
 import {
   clearStickersAction,
   deleteSelectedStickerAction,
@@ -15,6 +15,7 @@ import {
 import { DrawingTool } from '@constants/types'
 
 import { useEventListener } from '@utils/hooks'
+import { focusMainCanvasIfIdle } from '@utils/misc'
 
 // Inputs that take no text; they keep the focus after a click, e.g. in the settings
 const NON_TEXT_INPUT_TYPES = ['checkbox', 'radio', 'range', 'button', 'submit', 'file']
@@ -29,6 +30,12 @@ function isTextEntryTarget(target: EventTarget | null) {
       'textarea, select, [contenteditable="true"], [contenteditable="plaintext-only"]'
     )
   )
+}
+
+// The clicked toolbar button still has the focus; let go of it, or Space would open the panel again
+const popPanel = () => {
+  if (document.activeElement instanceof HTMLButtonElement) document.activeElement.blur()
+  popUIPanelAction()
 }
 
 /**
@@ -58,7 +65,7 @@ export const GlobalKeyHandler = () => {
             if (mapCenterPickerActive) {
               toggleMapCenterPickerAction(false)
             } else if (activePanels.length > 0) {
-              popUIPanelAction()
+              popPanel()
             } else if (drawing.enabled) {
               // Also support dismissing the drawing UI by using Esc key
               toggleUIDrawingAction(false)
@@ -70,7 +77,7 @@ export const GlobalKeyHandler = () => {
           case 'f':
             if (event.repeat) break
             isDrawKeyHeld.current = true
-            popUIPanelAction()
+            if (activePanels.length > 0) popPanel()
             toggleUIDrawingAction()
             break
 
@@ -125,9 +132,23 @@ export const GlobalKeyHandler = () => {
     [releaseDrawKey]
   )
 
+  // A click on the HUD leaves the focus on the page or on the clicked button, where Space would press the button again.
+  // Give the keyboard back to the canvas, unless the click was in a panel that is still open afterwards.
+  const onPointerUp = useCallback((event: PointerEvent) => {
+    const inPanel = event.target instanceof Element && !!event.target.closest('[data-toggle-panel]')
+
+    // the click follows the pointerup within the same task
+    setTimeout(() => {
+      if (inPanel && getState().ui.activePanels.length > 0) return
+      if (document.activeElement instanceof HTMLButtonElement) document.activeElement.blur()
+      focusMainCanvasIfIdle()
+    })
+  }, [])
+
   useEventListener('keydown', canvasKeyDown, window)
   useEventListener('keyup', canvasKeyUp, window)
   useEventListener('blur', releaseDrawKey, window) // the keyup of a held F is lost with the window's focus
+  useEventListener('pointerup', onPointerUp, window)
 
   return null
 }

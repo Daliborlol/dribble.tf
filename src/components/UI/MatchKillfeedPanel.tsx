@@ -15,6 +15,7 @@ import {
   AnnotatedMatchKillEvent,
 } from '@utils/matchEvents'
 import { getDurationFromTicks } from '@utils/parser'
+import { focusMainCanvas } from '@utils/misc'
 import { cn } from '@utils/styling'
 
 import type { AsyncParser } from '@components/Analyse/Data/AsyncParser'
@@ -111,6 +112,7 @@ export const MatchKillfeedPanel = React.memo(() => {
       const bufferTicks = Math.round(killfeedSeekBuffer * tickRate)
       goToTickAction(Math.max(1, tick - bufferTicks))
       if (entityId) jumpToPlayerPOVCamera(entityId)
+      focusMainCanvas()
     },
     [killfeedSeekBuffer, tickRate]
   )

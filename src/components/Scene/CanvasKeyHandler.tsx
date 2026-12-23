@@ -1,4 +1,4 @@
-import { useCallback } from 'react'
+import { useCallback, useEffect } from 'react'
 import keycode from 'keycode'
 import { get } from 'lodash'
 import { isMobile } from 'react-device-detect'
@@ -189,6 +189,11 @@ export const CanvasKeyHandler = () => {
     if (keycode(event) === 'tab') useInstance.getState().setScoreboardOpen(false)
   }, [])
   const closeScoreboard = useCallback(() => useInstance.getState().setScoreboardOpen(false), [])
+
+  // The canvas gets the focus from code (focusMainCanvas), which would draw the browser's focus ring around the view
+  useEffect(() => {
+    gl.domElement.style.outline = 'none'
+  }, [gl])
 
   useEventListener('keydown', canvasKeyDown, gl.domElement)
   useEventListener('keyup', closeScoreboardOnTabUp, window)

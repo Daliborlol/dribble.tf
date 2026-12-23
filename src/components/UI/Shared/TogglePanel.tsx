@@ -1,7 +1,10 @@
+import { useEffect, useRef } from 'react'
 import { motion } from 'framer-motion'
 
+import { getState } from '@zus/store'
 import { cn } from '@utils/styling'
 import { useIsMobile } from '@utils/hooks'
+import { focusMainCanvasIfIdle } from '@utils/misc'
 
 export interface TogglePanelProps {
   isOpen: boolean
@@ -22,6 +25,19 @@ export const TogglePanel = (props: TogglePanelProps) => {
   } = props
 
   const isMobile = useIsMobile()
+  const panelRef = useRef<HTMLDivElement>(null)
+  const wasOpen = useRef(isOpen)
+
+  // A closed panel gives the keyboard back to the canvas, whatever closed it
+  useEffect(() => {
+    const hasClosed = wasOpen.current && !isOpen
+    wasOpen.current = isOpen
+    if (!hasClosed || getState().ui.activePanels.length > 0) return
+
+    const focused = document.activeElement
+    if (focused instanceof HTMLElement && panelRef.current?.contains(focused)) focused.blur()
+    focusMainCanvasIfIdle()
+  }, [isOpen])
 
   if (isMobile) {
     return (
@@ -37,6 +53,8 @@ export const TogglePanel = (props: TogglePanelProps) => {
 
         {/* Bottom sheet */}
         <motion.div
+          ref={panelRef}
+          data-toggle-panel
           className={cn(
             'fixed inset-x-0 bottom-0 z-50 max-h-[85vh] overflow-y-auto rounded-t-3xl bg-pp-panel/95',
             className
@@ -90,6 +108,8 @@ export const TogglePanel = (props: TogglePanelProps) => {
 
   return (
     <motion.div
+      ref={panelRef}
+      data-toggle-panel
       animate={
         isOpen
           ? { display: 'block', opacity: 1, x: 0, transitionEnd: { display: 'block' } }

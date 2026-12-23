@@ -9,6 +9,7 @@ import { PLAYBACK_SPEED_OPTIONS } from '@components/UI/PlaybackPanel'
 
 import { getSceneActors, parseMapBoundaries, translatePointBetweenBoundaryMins } from '@utils/scene'
 import { fetchMapWorldBounds } from '@utils/game'
+import { focusMainCanvasIfIdle } from '@utils/misc'
 import {
   buildSetupShareUrl,
   cloneSetupCamera,
@@ -184,6 +185,8 @@ export const loadSceneFromDemoAction = async (parsedDemo: AsyncParser) => {
         },
       },
     })
+
+    if (getState().ui.activePanels.length === 0) focusMainCanvasIfIdle()
   } catch (error) {
     console.error(error)
   }

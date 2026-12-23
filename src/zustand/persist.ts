@@ -12,19 +12,44 @@ const enqueue = <T>(task: () => Promise<T>): Promise<T> => {
   return result
 }
 
-/** The stored value, null when there is none. Rejects when the storage cannot be read. */
-export const readStored = <T>(key: string): Promise<T | null> =>
-  enqueue(() => localForage.getItem<T>(key))
+type Change = (stored: any) => any
 
-/** Applies `change` to the stored value and resolves with the result. A failed read rejects and writes nothing. */
-export const updateStored = <T>(key: string, change: (stored: T | null) => T): Promise<T> =>
-  enqueue(async () => {
+// Changes by key that storage does not hold: their write is still to come, or it failed (a full disk). Reads include
+// them, so they last for the session, and the next write that works stores them too.
+const unsaved = new Map<string, Change[]>()
+
+const unsavedOf = (key: string) => {
+  if (!unsaved.has(key)) unsaved.set(key, [])
+  return unsaved.get(key)!
+}
+
+const withUnsaved = <T>(key: string, stored: T, count?: number): T =>
+  unsavedOf(key)
+    .slice(0, count)
+    .reduce((value, change) => change(value), stored)
+
+/** The stored value with the unsaved changes, null when there is none. Rejects when the storage cannot be read. */
+export const readStored = <T>(key: string): Promise<T | null> =>
+  enqueue(async () => withUnsaved(key, await localForage.getItem<T>(key)))
+
+/**
+ * Applies `change` to the stored value and resolves with the result, including later changes that wait for their write.
+ * Rejects when the storage cannot be read (nothing is written then) or written; the change stays unsaved.
+ */
+export const updateStored = <T>(key: string, change: (stored: T | null) => T): Promise<T> => {
+  unsavedOf(key).push(change)
+  return enqueue(async () => {
     let next!: T
     const update = async () => {
-      next = change(await localForage.getItem<T>(key))
+      const stored = await localForage.getItem<T>(key)
+      // Those before it are the ones that failed, those after it have their own write
+      const count = unsavedOf(key).indexOf(change) + 1
+      next = withUnsaved(key, stored, count) as T
       await localForage.setItem(key, next)
+      unsavedOf(key).splice(0, count)
     }
     // Locks need a secure context (https or localhost); without them two tabs can still race within milliseconds
     await (navigator.locks ? navigator.locks.request(`dribble:${key}`, update) : update())
-    return next
+    return withUnsaved(key, next)
   })
+}

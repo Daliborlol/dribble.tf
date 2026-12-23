@@ -642,23 +642,16 @@ export const loadSetupsAction = async () => {
   }
 }
 
-let pendingSetupWrites = 0
-
 /** Stores one change to the setups, then shows the stored list, which may hold setups saved in other tabs. */
 const persistSetups = async (change: (setups: SavedSetup[]) => SavedSetup[]) => {
-  pendingSetupWrites++
   try {
     const stored = await updateStored<SavedSetup[]>('setups', stored =>
       change(Array.isArray(stored) ? stored.filter(Boolean) : [])
     )
-    // An earlier write's list lacks the changes made since, which are on screen already
-    if (pendingSetupWrites === 1) {
-      dispatch({ type: 'LOAD_SETUPS', payload: normalizeStoredSetups(stored) })
-    }
+    dispatch({ type: 'LOAD_SETUPS', payload: normalizeStoredSetups(stored) })
   } catch (error) {
     console.error(error)
-  } finally {
-    pendingSetupWrites--
+    addEventHistoryAction('setupsNotStored', 'Setups could not be stored in this browser')
   }
 }
 

@@ -160,7 +160,12 @@ export const loadUrlDemoAction = async (
   clearNotice()
 
   // A demos.tf file never changes, unlike the one behind another link
-  const kept = request.demoId ? await readRecentDemo({ demoId: request.demoId }) : undefined
+  const kept = request.demoId
+    ? await readRecentDemo({ demoId: request.demoId }).catch(error => {
+        console.error(error)
+        return undefined
+      })
+    : undefined
   if (load.aborted) return null
 
   try {

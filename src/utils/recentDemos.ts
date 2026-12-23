@@ -192,25 +192,27 @@ export const listRecentDemos = async (): Promise<RecentDemo[]> => {
   }
 }
 
-/** A kept demo with its file, undefined when this browser has none (any more). */
+/** A kept demo with its file, undefined when this browser has none (any more). Rejects when the file cannot be read. */
 export const readRecentDemo = async (
   by: Pick<RecentDemo, 'key'> | { demoId: string }
 ): Promise<{ recent: RecentDemo; file: File; buffer: ArrayBuffer } | undefined> => {
   if (!isEnabled()) return undefined
+  const recent = (await readList()).find(demo =>
+    'key' in by ? demo.key === by.key : demo.demoId === by.demoId
+  )
+  if (!recent) return undefined
+
+  const file = await files().getItem<File>(recent.key)
+  let buffer: ArrayBuffer | undefined
   try {
-    const recent = (await readList()).find(demo =>
-      'key' in by ? demo.key === by.key : demo.demoId === by.demoId
-    )
-    if (!recent) return undefined
-
-    const file = await files().getItem<File>(recent.key)
-    const buffer = await file?.arrayBuffer().catch(() => undefined)
-    if (file && buffer?.byteLength === recent.bytes) return { recent, file, buffer }
-
-    await locked(() => forget(recent.key))
+    buffer = await file?.arrayBuffer()
   } catch (error) {
-    console.error(error)
+    // Any other error may pass, such as a phone out of memory for the moment: the copy stays
+    if ((error as Error)?.name !== 'NotFoundError') throw error
   }
+  if (file && buffer?.byteLength === recent.bytes) return { recent, file, buffer }
+
+  await locked(() => forget(recent.key))
   return undefined
 }
 

@@ -100,7 +100,18 @@ export const openRecentDemoAction = async (key: string) => {
   const load = beginDemoLoad()
   clearNotice()
 
-  const kept = await readRecentDemo({ key })
+  let kept: Awaited<ReturnType<typeof readRecentDemo>>
+  try {
+    kept = await readRecentDemo({ key })
+  } catch (error) {
+    if (load.aborted) return
+    console.error(error)
+    reportError(
+      "Couldn't load this demo",
+      "This browser's copy of the file could not be read. Try again, or reload the page first."
+    )
+    return
+  }
   if (load.aborted) return
   if (!kept) {
     reportError(

@@ -33,10 +33,7 @@ import { TEAM_HUD } from '@highlander/constants'
 import { useExtras, useHlSetting } from '@highlander/extras/hooks'
 import { timelineStripStats } from '@highlander/hud/timeline'
 import { enabledTimelineMarkers, type TimelineMarker } from '@highlander/objectives/timelineModel'
-
-// Since parser only returns round ends (not round starts) we need to
-// account for the humiliation period before it resets
-const ROUND_HUMILIATION_BUFFER_TICKS = 300
+import { timelineRounds, type TimelineRound } from '@highlander/objectives/timelineTrack'
 
 export const PLAYBACK_SPEED_OPTIONS = [
   { label: '3×', value: 3 },
@@ -496,9 +493,7 @@ const DurationText = React.memo(({ maxTicks }: { maxTicks: number }) => {
   )
 })
 
-interface RoundInfo { tick: number; winningTeam: string; duration?: number }
-
-const RoundButtons = React.memo(({ rounds, isMobile, onClickRound }: { rounds: RoundInfo[]; isMobile: boolean; onClickRound: (round: RoundInfo) => void }) => {
+const RoundButtons = React.memo(({ rounds, isMobile, onClickRound }: { rounds: TimelineRound[]; isMobile: boolean; onClickRound: (round: TimelineRound) => void }) => {
   // One bit per round, whether it has been reached: this row renders when the playhead crosses a round
   const reached = useStore(state => {
     let bits = ''
@@ -532,7 +527,7 @@ const RoundButtons = React.memo(({ rounds, isMobile, onClickRound }: { rounds: R
   )
 })
 
-const onClickRound = async (round: RoundInfo) => {
+const onClickRound = async (round: TimelineRound) => {
   await goToTickAction(round.tick)
   focusMainCanvas()
 }
@@ -560,26 +555,12 @@ export const PlaybackPanel = () => {
   const touch = window.matchMedia('(hover: none), (pointer: coarse)').matches
   const faded = playing && !forceShowPanel && !stickersOpen && !touch
 
-  const rounds = useMemo(() => {
-    const result = [
-      {
-        tick: ROUND_HUMILIATION_BUFFER_TICKS,
-        winningTeam: parsedDemo?.rounds[0]?.winner || 'none',
-        duration: parsedDemo?.rounds[0]?.length,
-      },
-    ]
-
-    // The last round is always the end of the demo, so we can ignore it
-    parsedDemo?.rounds?.slice(0, -1).forEach((round, index) => {
-      result.push({
-        tick: round.endTick + ROUND_HUMILIATION_BUFFER_TICKS,
-        winningTeam: parsedDemo?.rounds[index + 1]?.winner || 'none',
-        duration: parsedDemo?.rounds[index + 1]?.length,
-      })
-    })
-
-    return result
-  }, [parsedDemo?.rounds])
+  const extras = useExtras()
+  const highlander = useHlSetting<boolean>('enabled')
+  const rounds = useMemo(
+    () => (parsedDemo ? timelineRounds(parsedDemo, highlander ? extras : undefined) : []),
+    [parsedDemo, highlander, extras]
+  )
 
   return (
     <div className={cn('group relative m-4 max-w-full rounded-2xl px-6 py-2')}>

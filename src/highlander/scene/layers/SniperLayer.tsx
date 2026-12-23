@@ -26,7 +26,6 @@ import { trackIndexAt } from '@highlander/extras/track'
 import type { HighlanderExtras } from '@highlander/extras/types'
 import { entityIdOfPlayer, getPovSubject } from '@highlander/pov/subject'
 import { getActor } from '@highlander/scene/actorRegistry'
-import { getEyeHeight } from '@highlander/scene/eyeHeight'
 import { radialTexture } from '@highlander/scene/viewmodel/textures'
 
 const MAX_DOTS = 12
@@ -205,9 +204,8 @@ export const SniperLayer = React.memo(() => {
         slot.beam.visible = false
         continue
       }
-      const classId = demo.playerCache.metaCache.getMeta(dot.owner, tick).classId
       _eye.copy(actor.group.position)
-      _eye.z += getEyeHeight(ownerEntity, classId, tick)
+      _eye.z += actor.aim.position.z
       const p = slot.beamPositions
       p[0] = _eye.x; p[1] = _eye.y; p[2] = _eye.z
       p[3] = dot.x; p[4] = dot.y; p[5] = dot.z

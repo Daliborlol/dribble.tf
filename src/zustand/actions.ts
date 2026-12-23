@@ -13,7 +13,7 @@ import { fetchMapWorldBounds } from '@utils/game'
 import { focusMainCanvasIfIdle } from '@utils/misc'
 import { SavedBookmarks, changeSavedBookmarks, getDemoBookmarksKey } from '@utils/bookmarks'
 import { getMapFolder } from '@utils/mapAssets'
-import { isDemoFile, readDemoMap } from '@utils/demoFile'
+import { DEMO_HEADER_LENGTH, isDemoFile, readDemoMap } from '@utils/demoFile'
 import { clearNotice, reportError } from '@utils/notice'
 import {
   buildSetupShareUrl,
@@ -56,6 +56,12 @@ import { isMobile } from 'react-device-detect'
 let demoLoad: AbortController | undefined
 let mapRequest = 0
 
+// A pick can take a while to start: a dropped file on a slow disk must be read first, a setup link waits for the page.
+// Each pick is therefore numbered when the user makes it, and lastPick is the newest one that started.
+let picks = 0
+let lastPick = 0
+let sharedSetupPick = 0
+
 /** Stops the demo load in progress: its download, its parse worker and everything it would still do. */
 const cancelDemoLoad = () => {
   if (!demoLoad) return
@@ -68,24 +74,37 @@ const cancelDemoLoad = () => {
 }
 
 /** Starts a demo load and stops the older one. Pass the signal to the download and to parseDemoAction. */
-export const beginDemoLoad = (): AbortSignal => {
+export const beginDemoLoad = (pick = ++picks): AbortSignal => {
+  lastPick = pick
   cancelDemoLoad()
   mapRequest++ // a map still waiting for its bounds was picked earlier
   demoLoad = new AbortController()
   return demoLoad.signal
 }
 
+const reportNoDemoFile = (name = 'The file') =>
+  reportError("Couldn't open this file", `${name} is not a SourceTV demo (.dem).`)
+
 export const onUploadDemoAction = async (files: File[]) => {
   const demoFile: File = files[0]
-  const load = beginDemoLoad()
+  const pick = ++picks
+  let load: AbortSignal | undefined
   let fileBuffer: ArrayBuffer
+  clearNotice()
 
   try {
+    // The header first: a file that is no demo or cannot be read must not stop a load in progress
+    const header = await demoFile.slice(0, DEMO_HEADER_LENGTH).arrayBuffer()
+    if (pick < lastPick) return
+    if (!isDemoFile(header)) return reportNoDemoFile(demoFile.name)
+
+    load = beginDemoLoad(pick)
     fileBuffer = await demoFile.arrayBuffer()
   } catch (error) {
+    if (load?.aborted) return
     console.error(error)
     reportError(
-      "Couldn't load this demo",
+      "Couldn't open this file",
       `${demoFile.name} could not be read. It may have been moved, or it may still be being written.`
     )
     return
@@ -103,7 +122,7 @@ export const openDemoFileAction = async (fileBuffer: ArrayBuffer, load: AbortSig
   if (load.aborted) return undefined
 
   if (!isDemoFile(fileBuffer)) {
-    reportError("Couldn't load this demo", 'The file is not a SourceTV demo (.dem).')
+    reportNoDemoFile()
     return undefined
   }
 
@@ -111,7 +130,7 @@ export const openDemoFileAction = async (fileBuffer: ArrayBuffer, load: AbortSig
   // stays on screen until the new one has parsed. This map change belongs to the demo load and must not cancel it.
   const map = readDemoMap(fileBuffer)
   if (map && map !== getState().scene.map && !useInstance.getState().parsedDemo) {
-    await loadEmptySceneMapAction(map, { keepDemoLoad: true })
+    await loadEmptySceneMapAction(map, { keepDemoLoad: true, quiet: true })
   }
 
   try {
@@ -133,7 +152,6 @@ export const parseDemoAction = async (fileBuffer: ArrayBuffer, load: AbortSignal
 
   try {
     dispatch({ type: 'PARSE_DEMO_INIT' })
-    clearNotice()
 
     const parsedDemo = new AsyncParser(fileBuffer, async progress => {
       dispatch({ type: 'PARSE_DEMO_PROGRESS', payload: progress })
@@ -276,10 +294,17 @@ export const loadSceneFromDemoAction = async (parsedDemo: AsyncParser, load?: Ab
   }
 }
 
-/** Shows a map without a demo. `keepDemoLoad`: a map nobody picked (a setup link's) lets a demo load go on. */
-export const loadEmptySceneMapAction = async (mapName: string, { keepDemoLoad = false } = {}) => {
+/**
+ * Shows a map without a demo. `keepDemoLoad`: a map that is not the user's last pick lets a demo load go on. `quiet`:
+ * no notice when the map's data does not load, because the demo load asks for it again.
+ */
+export const loadEmptySceneMapAction = async (
+  mapName: string,
+  { keepDemoLoad = false, quiet = false } = {}
+) => {
   try {
     const request = ++mapRequest
+    if (!keepDemoLoad) lastPick = ++picks
     // Try to get world bounds from conversion.json (derived from BSP),
     // then merge with any hardcoded camera/control offsets
     const worldBounds = await fetchMapWorldBounds(mapName)
@@ -307,6 +332,7 @@ export const loadEmptySceneMapAction = async (mapName: string, { keepDemoLoad = 
 
     if (!boundariesWithCenter?.boundaryMin || !boundariesWithCenter?.boundaryMax) {
       // Every converted map has a conversion.json, so its request failed; other bounds would misplace the geometry
+      if (quiet) return
       reportError(
         "Couldn't load this map",
         `The data of ${mapName} did not load. Try again, or reload the page.`
@@ -800,6 +826,7 @@ export const bootstrapSharedSetupFromHashAction = async () => {
       return null
     }
 
+    sharedSetupPick = ++picks
     dispatch({ type: 'SET_PENDING_SHARED_SETUP', payload: setup })
     dispatch({ type: 'SET_SETUP_DRAFT_NAME', payload: setup.name })
     // The link may be opened while any panel is open, and two open panels cover each other
@@ -948,18 +975,23 @@ export const applySetupAction = async (
 
     const currentMap = getState().scene.map
     const parsedDemo = useInstance.getState().parsedDemo
+    // The page's own URL can name a setup and a demo: the setup shows while the demo loads
+    const keepDemoLoad = options.fromShared && sharedSetupPick < lastPick
 
     if (parsedDemo || currentMap !== setup.map) {
-      await loadEmptySceneMapAction(setup.map, { keepDemoLoad: options.fromShared })
+      await loadEmptySceneMapAction(setup.map, { keepDemoLoad })
 
       // Not loaded: the scene on screen is still the one from before, and the setup does not belong on it
       if (useInstance.getState().parsedDemo || getState().scene.map !== setup.map) {
         dispatch({ type: 'CLEAR_PENDING_SHARED_SETUP' })
         return false
       }
-    } else if (!options.fromShared) {
-      cancelDemoLoad()
+    } else {
       mapRequest++
+      if (!keepDemoLoad) {
+        lastPick = ++picks
+        cancelDemoLoad()
+      }
     }
 
     const { camera, stickers } = getSetupInScene(setup, getState().scene.bounds.min)
@@ -1256,7 +1288,7 @@ export const clearBookmarksAction = async () => {
   try {
     dispatch({ type: 'CLEAR_BOOKMARKS' })
     persistBookmarks(() => [])
-    addEventHistoryAction('clearBookmarks')
+    addEventHistoryAction('clearBookmarks', 'Bookmarks cleared')
   } catch (error) {
     console.error(error)
   }

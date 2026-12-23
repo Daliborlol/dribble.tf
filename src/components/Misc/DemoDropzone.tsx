@@ -24,7 +24,7 @@ export const DemoDropzone = () => {
     onDropRejected: rejections => {
       const demos = rejections.map(({ file }) => file).filter(({ name }) => /\.dem$/i.test(name))
       if (demos.length === 1) onUploadDemoAction(demos)
-      else reportError("Couldn't load this demo", 'Drop one .dem file at a time.')
+      else reportError("Couldn't open these files", 'Drop one .dem file at a time.')
     },
   })
 

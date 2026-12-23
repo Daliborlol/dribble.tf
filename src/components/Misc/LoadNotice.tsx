@@ -10,7 +10,7 @@ export const LoadNotice = () => {
   if (!notice) return null
 
   return (
-    <div className="ui-layer top-24 items-start justify-center px-4">
+    <div className="ui-layer top-32 items-start justify-center px-4">
       <motion.div
         initial={{ opacity: 0, y: -8 }}
         animate={{ opacity: 1, y: 0 }}

@@ -16,6 +16,7 @@ import { DrawingTool } from '@constants/types'
 
 import { useEventListener } from '@utils/hooks'
 import { focusMainCanvasIfIdle } from '@utils/misc'
+import { clearNotice } from '@utils/notice'
 
 // Inputs that take no text; they keep the focus after a click, e.g. in the settings
 const NON_TEXT_INPUT_TYPES = ['checkbox', 'radio', 'range', 'button', 'submit', 'file']
@@ -71,6 +72,8 @@ export const GlobalKeyHandler = () => {
               toggleUIDrawingAction(false)
             } else if (drawing.stickersPanelOpen) {
               setStickersPanelOpenAction(false)
+            } else if (useInstance.getState().notice?.state === 'error') {
+              clearNotice()
             }
             break
 

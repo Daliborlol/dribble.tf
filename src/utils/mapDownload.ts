@@ -41,6 +41,7 @@ export function loadMapModel(folder: string, url: string, name: string): Promise
     listed = true
     // Content-Length is the size on the wire, so a compressed response passes 100 % before its end
     if (total) updateDownloadAction(url, { progress: Math.min(99, (loaded / total) * 100), size: total })
+    else updateDownloadAction(url, { progress: 0, received: loaded })
   })
   const download: MapModelDownload = { folder, url, controller, bytes }
   current = download

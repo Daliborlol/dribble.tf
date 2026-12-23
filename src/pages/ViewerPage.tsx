@@ -137,11 +137,9 @@ const Viewer = () => {
       </div>
 
       {/* Dropzone overlay */}
-      {parser.status !== 'loading' && (
-        <div className="ui-layer">
-          <DemoDropzone />
-        </div>
-      )}
+      <div className="ui-layer">
+        <DemoDropzone />
+      </div>
     </div>
   )
 }

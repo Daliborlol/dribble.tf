@@ -1,11 +1,11 @@
-import React, { useEffect, useState } from 'react'
+import React, { useEffect, useRef, useState } from 'react'
 import { useDropzone } from 'react-dropzone'
 import * as Tooltip from '@radix-ui/react-tooltip'
 
 import { TogglePanel, TogglePanelButton } from '@components/UI/Shared/TogglePanel'
 import { TiInfoLargeIcon } from '@components/Misc/Icons'
 
-import { getState, useStore } from '@zus/store'
+import { useStore } from '@zus/store'
 import {
   toggleUIPanelAction,
   onUploadDemoAction,
@@ -85,6 +85,8 @@ export const AboutPanel = () => {
     multiple: false,
   })
 
+  const sampleLoading = useRef(false)
+
   const toggleUIPanel = () => {
     toggleUIPanelAction('Settings', false)
     toggleUIPanelAction('MatchKillfeed', false)
@@ -98,12 +100,13 @@ export const AboutPanel = () => {
   }
 
   const onClickSampleDemo = async () => {
-    const url = getAsset('/samples/i52_snakewater_gc.dem')
-    const { downloads, parser } = getState()
-    if (downloads.get(url)?.status === 'loading' || parser.status === 'loading') return
+    if (sampleLoading.current) return
+    sampleLoading.current = true
 
     // Skip to the juice
+    const url = getAsset('/samples/i52_snakewater_gc.dem')
     const loaded = await loadUrlDemoAction({ url, name: 'i52_snakewater_gc.dem', tick: 1000 })
+    sampleLoading.current = false
     if (loaded) goToTickAction(loaded.tick)
   }
 

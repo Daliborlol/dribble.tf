@@ -1,6 +1,7 @@
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import { pipeline } from 'node:stream'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 
 import { defineConfig, type Plugin } from 'vite'
@@ -68,9 +69,8 @@ function assetPackPlugin(): Plugin {
     res.setHeader('Content-Length', String(stat.size))
     res.setHeader('Cache-Control', 'no-cache')
     if (req.method === 'HEAD') return void res.end()
-    const stream = fs.createReadStream(file)
-    stream.on('error', () => res.destroy())
-    stream.pipe(res)
+    // Unlike pipe(), pipeline() closes the file when the browser aborts the download
+    pipeline(fs.createReadStream(file), res, () => {})
   }
   // The raw request URL, checked before connect strips the prefix: '/tf2-assets/../x' must stay a 404.
   const guard = (req: IncomingMessage, res: ServerResponse, next: () => void) => {

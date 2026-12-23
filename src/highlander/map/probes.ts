@@ -33,8 +33,10 @@ registerHlProbe('map.status', () => {
       if (!parent.visible) visible = false
     }
     if (visible) visibleMeshes += 1
-    const material = mesh.material as THREE.Material
-    if (material?.name) materials.add(material.name)
+    const own = Array.isArray(mesh.material) ? mesh.material : [mesh.material]
+    own.forEach(material => {
+      if (material?.name) materials.add(material.name)
+    })
   })
   const fog = instance.threeScene?.fog as THREE.Fog | null | undefined
   const lights = instance.threeScene?.getObjectByName('lights')

@@ -7,7 +7,7 @@
 
 import type { AsyncParser } from '@components/Analyse/Data/AsyncParser'
 import { KILL_ICON_ALIASES } from '@constants/killIconAliases'
-import { DEATH_FLAG } from '@highlander/extras/enums'
+import { DEATH_FLAG, isHeadshot } from '@highlander/extras/enums'
 import type { HighlanderExtras } from '@highlander/extras/types'
 import { deathIndex, lowerBoundOf } from '@highlander/objectives/deaths'
 import { prettyPointName } from '@highlander/objectives/format'
@@ -69,7 +69,7 @@ export interface KillfeedLine {
   iconName: string
   /** 2 crit, 1 mini-crit */
   crit: number
-  /** customKill 1 / 2 of the matched kill event */
+  /** customKill of the matched kill event: isHeadshot / 2 */
   headshot: boolean
   backstab: boolean
   /** "HS" text badge: a headshot whose weapon has no headshot icon */
@@ -127,7 +127,7 @@ export function killfeedModel(demo: AsyncParser, x: HighlanderExtras | undefined
     const icon = weaponIcon(d.weapon)
     let url = icon.url
     let hsBadge = false
-    if (kill?.customKill === 1) {
+    if (isHeadshot(kill?.customKill)) {
       const hs = headshotIcon(icon.name)
       if (hs) url = hs
       else hsBadge = true
@@ -146,7 +146,7 @@ export function killfeedModel(demo: AsyncParser, x: HighlanderExtras | undefined
       icon: url,
       iconName: icon.name,
       crit: kill?.critType ?? 0,
-      headshot: kill?.customKill === 1,
+      headshot: isHeadshot(kill?.customKill),
       backstab: kill?.customKill === 2,
       hsBadge,
       dom: (flags & DEATH_FLAG.DOMINATION) !== 0,

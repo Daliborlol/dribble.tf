@@ -9,7 +9,7 @@
 import { itemKind } from '../items'
 import { ITEM_RESPAWN_SECONDS, ITEM_RESPAWN_SLACK_SECONDS } from '../mapdyn/constants'
 
-import { BLD, condSet, COND, HL } from './enums'
+import { BLD, condSet, COND, HL, isHeadshot } from './enums'
 import { medicCallTicks, medigunAt, type MedigunType } from './getters'
 import type { HighlanderExtras, HlEvent, Track } from './types'
 
@@ -329,9 +329,8 @@ function rowsFor(x: HighlanderExtras, kind: FindKind, opts: FindOptions, limit: 
       return eventsOf(x, 'kill').filter(e => e.feign).map(e => ({ tick: e.tick, player: player(e.victim), note: e.weapon }))
     case 'backstab':
     case 'headshot': {
-      const custom = kind === 'backstab' ? 2 : 1
       return eventsOf(x, 'kill')
-        .filter(e => !e.feign && e.customKill === custom)
+        .filter(e => !e.feign && (kind === 'backstab' ? e.customKill === 2 : isHeadshot(e.customKill)))
         .map(e => ({ tick: e.tick, player: player(e.attacker), note: `victim ${e.victim}` }))
     }
     case 'banner':

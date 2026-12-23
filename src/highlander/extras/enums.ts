@@ -95,6 +95,8 @@ export const MOVER = { DOOR: 0, ROTATING: 1, TRACK_TRAIN: 2, BRUSH: 3, PHYS_PROP
 export const PICKUP = { HEALTH: 0, AMMO: 1, SMALL: 0, MEDIUM: 1, LARGE: 2 } as const
 export const DROP = { AMMO_PACK: 0, GIB: 1, WEAPON: 2 } as const
 export const ENEMY = { NONE: 0, PLAYER: 1, BUILDING: 2, OTHER: 3 } as const
+/** customKill of a headshot: 1, or 51 for the Hitman's Heatmaker, which decapitates (tf_shareddefs.h IsHeadshot). */
+export const isHeadshot = (customKill: number | undefined): boolean => customKill === 1 || customKill === 51
 export const DEATH_FLAG = { DOMINATION: 0x1, ASSISTER_DOMINATION: 0x2, REVENGE: 0x4, ASSISTER_REVENGE: 0x8, FIRST_BLOOD: 0x10, FEIGN_DEATH: 0x20, INTERRUPTED: 0x40, GIBBED: 0x80, PURGATORY: 0x100, MINIBOSS: 0x200, AUSTRALIUM: 0x400 } as const
 
 /** ETFWeaponType, index = m_iWeaponID (TEFireBullets, TETFExplosion, player_hurt weaponid). */

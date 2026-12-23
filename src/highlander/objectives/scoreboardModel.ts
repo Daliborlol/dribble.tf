@@ -7,7 +7,7 @@
 //   DMG scoring.damage when the player's local tables reached the demo, else resource.damage
 //   HEAL scoring.heals, else resource.healing
 //   UB  uberDeployed events of that medic (HL.UBER rising edges on medics when the demo has no such events)
-//   BS / HS  kill events with customKill 2 / 1, not feign
+//   BS / HS  kill events with customKill 2 / a headshot, not feign
 //   CAP scoring.caps, else captured events listing the player
 //   BLD destroyed events with that attacker; a removed sapper is no building there, as on TF2's scoreboard
 //   classes played: class icons in order of first play, from the base meta cache (64-tick resolution)
@@ -18,7 +18,7 @@ import type { AsyncParser } from '@components/Analyse/Data/AsyncParser'
 import type { CachedPlayer } from '@components/Analyse/Data/PlayerCache'
 import { CLASS_ORDER_MAP } from '@constants/mappings'
 import { hasLocalTables, scoringAt } from '@highlander/extras/getters'
-import { BUILDING_TYPE, HL } from '@highlander/extras/enums'
+import { BUILDING_TYPE, HL, isHeadshot } from '@highlander/extras/enums'
 import { trackIndexAt } from '@highlander/extras/track'
 import type { HighlanderExtras } from '@highlander/extras/types'
 
@@ -93,7 +93,7 @@ export function scoreIndex(demo: AsyncParser, x?: HighlanderExtras): ScoreIndex 
         if (valid(e.assister, n)) index.assists[e.assister].push(e.tick)
         if (valid(e.attacker, n) && e.attacker !== e.victim) {
           if (e.customKill === 2) index.backstabs[e.attacker].push(e.tick)
-          else if (e.customKill === 1) index.headshots[e.attacker].push(e.tick)
+          else if (isHeadshot(e.customKill)) index.headshots[e.attacker].push(e.tick)
         }
       }
     } else {

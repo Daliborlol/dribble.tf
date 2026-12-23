@@ -21,9 +21,15 @@ const NEUTRAL_FILL = '#5a5a5a'
 const teamColor = (team: number) => (team === 2 ? TEAM_HUD.red : team === 3 ? TEAM_HUD.blue : NEUTRAL_FILL)
 const SHADOW = '[text-shadow:0_1px_2px_rgb(0_0_0_/_0.85)]'
 
-// The clocks and the timer draw their `text`; their raw `seconds` change on every hudTick
-const noSeconds = (key: string, value: unknown) => (key === 'seconds' ? undefined : value)
-const sameView = (a: ObjectiveView | null, b: ObjectiveView | null) => a === b || JSON.stringify(a, noSeconds) === JSON.stringify(b, noSeconds)
+// Raw values change on every hudTick; these are drawn coarser: the clocks and the timer as their `text`, the
+// countdowns in whole seconds, the bars to a hundredth of a percent
+const asDrawn = (key: string, value: unknown) => {
+  if (key === 'tick' || key === 'seconds') return undefined
+  if (typeof value !== 'number') return value
+  if (key === 'unlockIn' || key === 'recedeIn') return Math.ceil(value)
+  return key === 'progress' ? value.toFixed(4) : value
+}
+const sameView = (a: ObjectiveView | null, b: ObjectiveView | null) => a === b || JSON.stringify(a, asDrawn) === JSON.stringify(b, asDrawn)
 
 export const ObjectiveHud = React.memo(() => {
   const on = useHlSetting<boolean>('hud.objective')

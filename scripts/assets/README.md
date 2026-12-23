@@ -60,7 +60,8 @@ Run big builds under the shared lock (`flock <lock> ...`, called directly) and c
   with a warning.
 - A map without its BSP keeps the entry, the files and the textures an earlier build of the same VPKs gave it, with
   `--force` too, and so does the payload cart of `models/list.mjs`, which comes out of a BSP. The log says `missing;
-  kept the previous entry`. Only a map that has nothing in the pack is left out.
+  kept the previous entry`. Only a map that has nothing in the pack is left out. The props of the maps a build does
+  make never replace a texture that the world of such a map, or of one `--maps` leaves out, draws with.
 
 ## Layout and manifest
 

@@ -153,7 +153,7 @@ const EXPORT_HASH = sourcesHash([path.resolve(HERE, '..', 'lib', 'texture-export
  * Exports every texture of `textureList` ({ key: { lookup, source: 'pak' | 'vpk', alpha, cutoff } }) as a texture
  * item, reusing items with the same input key. Returns { textures, stats, unsupported }.
  */
-async function exportTextures(ctx, { folder, textureList, pakDir, options, written, reuseWritten = false, otherOptions = null }) {
+async function exportTextures(ctx, { folder, textureList, pakDir, options, written, reuseWritten = false, otherOptions = null, keptWorldTextures = null }) {
   const exportHash = EXPORT_HASH
   const pak = indexDir(pakDir)
   const textures = []
@@ -169,19 +169,22 @@ async function exportTextures(ctx, { folder, textureList, pakDir, options, writt
     const itemKey = keyFor(options)
     const existing = ctx.manifest.items[key]
     const files = existing ? [existing.file, existing.webp].filter(Boolean) : []
+    const inPack = existing?.kind === 'texture' && !written.has(key) && files.every(f => ctx.hasPackFile(f))
     // Props keep an item an earlier build made from the same VTF for a world (2048 against their 512), so a build of
     // some maps never downgrades a texture other maps' entries share (incremental `--maps <one>`). Never the other
     // way round: a world texture that only props have used so far is exported once more, with the world's caps.
     const otherFits = otherOptions && otherOptions.textureMax >= options.textureMax && otherOptions.webpMax >= options.webpMax
-    const otherKey = otherFits && existing?.kind === 'texture' && !written.has(key) ? keyFor(otherOptions) : null
-    if (otherKey && existing.inputKey === otherKey && files.every(f => ctx.hasPackFile(f))) {
+    const madeForOther = inPack && !ctx.options.force && otherFits && existing.inputKey === keyFor(otherOptions)
+    // `keptWorldTextures` (props): what the worlds of map entries this run keeps draw with. Such an item stays whatever
+    // made it, --force included: those worlds are not exported now, nor by later builds that find the entry unchanged.
+    if (madeForOther || (inPack && keptWorldTextures?.has(key))) {
       textures.push(key)
       gpuBytes += textureGpuBytes(existing)
       reused++
       continue
     }
     // `reuseWritten` (props): a key the world of some map wrote in this build keeps the world's item.
-    if (existing?.kind === 'texture' && ((reuseWritten && written.has(key)) || (existing.inputKey === itemKey && (written.has(key) || files.every(f => ctx.hasPackFile(f)))))) {
+    if (existing?.kind === 'texture' && ((reuseWritten && written.has(key)) || (existing.inputKey === itemKey && (written.has(key) || (inPack && !ctx.options.force))))) {
       textures.push(key)
       gpuBytes += textureGpuBytes(existing)
       reused++
@@ -308,6 +311,30 @@ export async function run(ctx) {
 
   const report = { maps: {}, built: [], kept: [], skipped: [] }
   const written = new Set() // texture keys this run wrote
+  const bspPathOf = info => path.join(ctx.options.bspDir, `${info.mapName}.bsp`)
+  // The entries this run keeps as they are: folders --maps leaves out and folders whose BSP is missing. A missing BSP
+  // says nothing against what an earlier build made from it (and --prune would delete those files).
+  const keptEntries = new Map(Object.entries(ctx.manifest.maps).filter(([folder]) => !ctx.options.maps.includes(folder)))
+  for (const folder of ctx.options.maps) {
+    const info = ctx.publicMapInfo(folder)
+    if ((info.worldOnly === true && !worldOptions) || fs.existsSync(bspPathOf(info))) continue
+    const built = ctx.manifest.maps[folder] ?? (ctx.previous?.builtFrom.fingerprint === ctx.fingerprint ? ctx.previous.maps?.[folder] : null)
+    if (built && Object.values(built.files ?? {}).every(f => ctx.hasPackFile(f))) keptEntries.set(folder, built)
+  }
+  // They still need their texture items, which a --force run of this stage does not carry over; take them from the
+  // previous manifest while their files are in the pack. Before the first map is built, so its props find them.
+  const keptWorldTextures = new Set()
+  for (const entry of keptEntries.values()) {
+    for (const key of entry.textures ?? []) keptWorldTextures.add(key)
+    for (const key of [...(entry.textures ?? []), ...(entry.propTextures ?? [])]) {
+      for (const k of [key, `${key}@webp`]) {
+        const old = ctx.previous?.items?.[k]
+        if (ctx.manifest.items[k] || !old || old.kind !== 'texture' || !ctx.hasPackFile(old.file)) continue
+        const { stage: _stage, ...item } = old
+        ctx.addItem(k, item)
+      }
+    }
+  }
   for (const folder of ctx.options.maps) {
     const info = ctx.publicMapInfo(folder)
     // PACK_WORLD_ONLY_MAPS (koth_product_final): the public folder keeps an older textured GLB; the pack entry
@@ -320,13 +347,11 @@ export async function run(ctx) {
       report.skipped.push({ folder, reason: 'mapTextures off' })
       continue
     }
-    const bspPath = path.join(ctx.options.bspDir, `${info.mapName}.bsp`)
+    const bspPath = bspPathOf(info)
     if (!fs.existsSync(bspPath)) {
-      // A missing BSP says nothing against what an earlier build made from it (and --prune would delete those files).
-      const built = ctx.manifest.maps[folder] ?? (ctx.previous?.builtFrom.fingerprint === ctx.fingerprint ? ctx.previous.maps?.[folder] : null)
-      if (built && Object.values(built.files ?? {}).every(f => ctx.hasPackFile(f))) {
+      if (keptEntries.has(folder)) {
         ctx.log(`${folder}: ${bspPath} missing; kept the previous entry`)
-        ctx.setMap(folder, built)
+        ctx.setMap(folder, keptEntries.get(folder))
         report.kept.push(folder)
         continue
       }
@@ -419,7 +444,7 @@ export async function run(ctx) {
     // Prop textures after the world's, so a key both use keeps the world item (its larger cap).
     const propTextureList = { ...(result.textures ?? {}), ...(pakResult?.textures ?? {}), ...(skyResult?.textures ?? {}) }
     const propTextures = options.textured && Object.keys(propTextureList).length
-      ? await exportTextures(ctx, { folder, textureList: propTextureList, pakDir: path.join(tmp, 'pak'), options, written, reuseWritten: true, otherOptions: worldOptions })
+      ? await exportTextures(ctx, { folder, textureList: propTextureList, pakDir: path.join(tmp, 'pak'), options, written, reuseWritten: true, otherOptions: worldOptions, keptWorldTextures })
       : null
     if (propTextures) ctx.log(`${folder}: prop textures ${propTextures.stats.textures} (${propTextures.stats.texturesWritten} written, ${propTextures.stats.texturesReused} reused, ${propTextures.stats.texturesUnsupported} unsupported), ${(propTextures.stats.textureGpuBytes / 1048576).toFixed(1)} MB GPU`)
     if (world) ctx.log(`${folder}: textured world, ${world.stats.textures} textures (${world.stats.texturesWritten} written, ${world.stats.texturesReused} reused, ${world.stats.texturesUnsupported} unsupported), ${(world.stats.textureGpuBytes / 1048576).toFixed(1)} MB GPU, ${(worldMs / 1000).toFixed(1)} s`)
@@ -456,18 +481,6 @@ export async function run(ctx) {
     report.built.push(folder)
     ctx.log(`${folder}: props-stock.glb ${(result.stats.bytes / 1048576).toFixed(2)} MB, ${result.stats.instances} instances of ${result.stats.models} models` +
       `${result.stats.excludedModels.length ? `, ${result.stats.excludedModels.length} models excluded (winding)` : ''}, ${result.stats.missing} missing, ${(ms / 1000).toFixed(1)} s`)
-  }
-  // Map entries this run kept (not selected, or unchanged) still need their texture items, which a --force run of
-  // this stage does not carry over; take them from the previous manifest while their files are in the pack.
-  for (const entry of Object.values(ctx.manifest.maps)) {
-    for (const key of [...(entry.textures ?? []), ...(entry.propTextures ?? [])]) {
-      for (const k of [key, `${key}@webp`]) {
-        const old = ctx.previous?.items?.[k]
-        if (ctx.manifest.items[k] || !old || old.kind !== 'texture' || !ctx.hasPackFile(old.file)) continue
-        const { stage: _stage, ...item } = old
-        ctx.addItem(k, item)
-      }
-    }
   }
   return report
 }

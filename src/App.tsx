@@ -11,6 +11,7 @@ import {
 } from '@zus/actions'
 import { getState } from '@zus/store'
 import { loadUrlDemoAction, resolveUrlDemoAction } from '@utils/embed'
+import { openPastedMatchLink } from '@utils/matchLink'
 
 class App extends React.Component {
   state = {
@@ -22,6 +23,8 @@ class App extends React.Component {
   //
 
   async componentDidMount() {
+    window.addEventListener('paste', openPastedMatchLink)
+
     await loadSettingsAction()
     await loadSetupsAction()
     const sharedSetup = await bootstrapSharedSetupFromHashAction()
@@ -46,6 +49,10 @@ class App extends React.Component {
     window.addEventListener('contextmenu', event => {
       event.preventDefault()
     })
+  }
+
+  componentWillUnmount() {
+    window.removeEventListener('paste', openPastedMatchLink)
   }
 
   //

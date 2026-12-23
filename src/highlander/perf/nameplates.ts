@@ -343,6 +343,7 @@ export function nameplateExtraEqual(a: NameplateExtra | undefined, b: NameplateE
     a.opacity !== b.opacity ||
     a.pinned !== b.pinned ||
     a.nameOverride !== b.nameOverride ||
+    a.maxHealth !== b.maxHealth ||
     a.healthOverride !== b.healthOverride ||
     a.classOverride !== b.classOverride ||
     a.teamOverride !== b.teamOverride

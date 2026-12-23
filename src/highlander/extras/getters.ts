@@ -263,6 +263,14 @@ export function eyeZAt(x: HighlanderExtras, p: number, tick: number): number | n
   return z
 }
 
+/** CTFPlayer::GetMaxHealth with the player's items (Gunslinger 150, Kunai 70), overheal not included; null when unknown. */
+export function maxHealthAt(x: HighlanderExtras, p: number, tick: number): number | null {
+  if (!x.meta.available.resource) return null
+  const t = x.players.resource
+  const i = trackIndexAt(t, p, tick)
+  return i >= 0 && t.maxHealth[i] > 0 ? t.maxHealth[i] : null
+}
+
 /** Null when alive or unknown. Seconds until m_flNextRespawnTime, never below 0. */
 export function respawnSecondsAt(x: HighlanderExtras, p: number, tickF: number): number | null {
   const t = x.players.resource

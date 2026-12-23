@@ -25,6 +25,7 @@ import {
   hasLocalTables,
   itemChargeAt,
   loadoutAt,
+  maxHealthAt,
   medigunAt,
   miscAt,
   respawnSecondsAt,
@@ -236,12 +237,7 @@ function badgesOf(x: HighlanderExtras, p: number, classId: number, alive: boolea
 // ─── rows ──────────────────────────────────────────────────────────────────────
 
 function maxHealthOf(x: HighlanderExtras | undefined, p: number, classId: number, tick: number): number {
-  if (x && x.meta.available.resource) {
-    const t = x.players.resource
-    const i = trackIndexAt(t, p, tick)
-    if (i >= 0 && t.maxHealth[i] > 0) return t.maxHealth[i]
-  }
-  return HEALTH_MAP[classId] ?? 100
+  return (x ? maxHealthAt(x, p, tick) : null) ?? HEALTH_MAP[classId] ?? 100
 }
 
 function titleOf(demo: AsyncParser, x: HighlanderExtras | undefined, p: number, name: string, tick: number): string {

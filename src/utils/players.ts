@@ -12,12 +12,12 @@ export const sortPlayersByClassId = (a: CachedPlayer, b: CachedPlayer) => {
 }
 
 /*
- * Return health information for a given class.
+ * Return health information for a given class, or for a known maximum (items can change it).
  */
 
-export const parseClassHealth = (classId: number, health: number) => {
+export const parseClassHealth = (classId: number, health: number, maxHealth?: number | null) => {
   const current = health
-  const max = HEALTH_MAP[classId] || 100
+  const max = maxHealth || HEALTH_MAP[classId] || 100
   const ratio = current / max
   const percentage = ratio * 100
 

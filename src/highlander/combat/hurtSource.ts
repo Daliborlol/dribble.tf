@@ -2,8 +2,9 @@
 //
 // `player_hurt` names the attacker and the weapon he holds at that tick, not what hit: a rocket lands seconds after the
 // shot, and an engineer's sentry shoots while he holds a wrench. So the source is looked up in the tracks:
-// - the attacker's projectile that went on the tick of the hit near the victim: where he launched it, or where he
-//   reflected it. Stickies lie where they were put, so theirs is the middle of the ones that went off;
+// - the attacker's projectile, or his sentry's rocket, that went on the tick of the hit near the victim: where it was
+//   launched, or where he reflected it. Stickies lie where they were put, so theirs is the middle of the ones that went
+//   off;
 // - the attacker's sentry whose shot of that tick ended at the victim;
 // - else the attacker himself, where he stood at the hit.
 // Afterburn and bleeding have no direction (TF2 leaves DMG_BURN out of its damage indicator too).
@@ -51,6 +52,12 @@ function indexOf(x: HighlanderExtras): SourceIndex {
   return index
 }
 
+/** Who launched projectile j. A sentry's rocket has no owner of its own in the extras, only its sentry. */
+function launcherOf(x: HighlanderExtras, j: number): number {
+  const sentry = x.projectiles.sentry[j]
+  return sentry < x.buildings.count ? x.buildings.builder[sentry] : x.projectiles.owner[j]
+}
+
 function projectileSource(x: HighlanderExtras, index: SourceIndex, attacker: number, tick: number, mx: number, my: number, mz: number): HurtSource | null {
   const pj = x.projectiles
   let nearest = -1, nearestDistance = PROJECTILE_RADIUS
@@ -59,7 +66,7 @@ function projectileSource(x: HighlanderExtras, index: SourceIndex, attacker: num
     const j = index.order[k]
     if (pj.posCount[j] === 0) continue
     const deflect = deflectIndexAt(x, j, tick)
-    if ((deflect >= 0 ? pj.deflects.owner[deflect] : pj.owner[j]) !== attacker) continue
+    if ((deflect >= 0 ? pj.deflects.owner[deflect] : launcherOf(x, j)) !== attacker) continue
     const i = (pj.posStart[j] + pj.posCount[j] - 1) * 3
     const px = pj.pos[i], py = pj.pos[i + 1], pz = pj.pos[i + 2]
     const distance = Math.hypot(px - mx, py - my, pz - mz)

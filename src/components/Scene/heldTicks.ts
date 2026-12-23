@@ -11,14 +11,20 @@ const MAX_HOLD = 4
 
 const wrap = (degrees: number) => Math.abs((((degrees % 360) + 540) % 360) - 180)
 
-/** How far player p moved and turned from tick t - 1 to t; 0 when none of his commands ran. */
-function stepOf(demo: AsyncParser, p: number, t: number): number {
-  const { positionCache, viewAnglesCache } = demo.playerCache
+/** How far player p moved from tick t - 1 to t. */
+function moveOf(demo: AsyncParser, p: number, t: number): number {
+  const { positionCache } = demo.playerCache
   const a = positionCache.getPosition(p, t - 1)
   const b = positionCache.getPosition(p, t)
+  return Math.hypot(b.x - a.x, b.y - a.y, b.z - a.z)
+}
+
+/** How far player p moved and turned from tick t - 1 to t; 0 when none of his commands ran. */
+function stepOf(demo: AsyncParser, p: number, t: number): number {
+  const { viewAnglesCache } = demo.playerCache
   const c = viewAnglesCache.getAngles(p, t - 1)
   const d = viewAnglesCache.getAngles(p, t)
-  return Math.hypot(b.x - a.x, b.y - a.y, b.z - a.z) + wrap(d.x - c.x) + wrap(d.y - c.y)
+  return moveOf(demo, p, t) + wrap(d.x - c.x) + wrap(d.y - c.y)
 }
 
 interface Hold {
@@ -36,6 +42,8 @@ function holdAt(demo: AsyncParser, p: number, tick: number): Hold {
   while (last - tick <= MAX_HOLD && held(last + 1)) last++
   if (last === first) return { first, last, at: tick }
   if (last - first >= MAX_HOLD) return { first, last, at: -1 }
+  // Somebody who only turns may simply have stopped: his view stays exact, or the end of a flick would come late
+  if (moveOf(demo, p, first) === 0 && moveOf(demo, p, last + 1) === 0) return { first, last, at: -1 }
   return { first, last, at: stepOf(demo, p, last + 1) >= stepOf(demo, p, first) ? first : last }
 }
 

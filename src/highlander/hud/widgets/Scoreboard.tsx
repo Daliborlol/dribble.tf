@@ -1,12 +1,15 @@
 // Tab scoreboard (contract section 5 F5, setting hud.scoreboard): a centred 760 px overlay while Tab is held
-// (scoreboardOpen, S0 key handler). Two team tables side by side, rows sorted by class order then name, with
+// (scoreboardOpen, S0 key handler), or after a click on the objective HUD until a click on it, the board or Esc.
+// Two team tables, side by side or stacked on phones, rows sorted by class order then name, with
 // the current class icon. Values at hudTick from the snapshot's scoreboard (objectives/scoreboardModel.ts);
 // columns without data in this demo hide.
 
-import React from 'react'
+import React, { useEffect } from 'react'
 
 import { ClassIcon } from '@components/UI/ClassIcon'
 import { useInstance } from '@zus/store'
+import { useIsMobile } from '@utils/hooks'
+import { focusMainCanvas } from '@utils/misc'
 import { cn } from '@utils/styling'
 import { TEAM_HUD } from '@highlander/constants'
 import { useHlSetting } from '@highlander/extras/hooks'
@@ -25,9 +28,26 @@ export const Scoreboard = React.memo(() => {
   return <OpenScoreboard />
 })
 
+const closeScoreboard = () => {
+  useInstance.getState().setScoreboardOpen(false)
+  focusMainCanvas()
+}
+
 // Follows the hudTick only while it is open
 const OpenScoreboard = () => {
   const snap = useHudSnapshot()
+
+  useEffect(() => {
+    // In the capture phase, so that Esc closes the board and not also a side panel (GlobalKeyHandler)
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') return
+      event.stopPropagation()
+      closeScoreboard()
+    }
+    window.addEventListener('keydown', onKeyDown, true)
+    return () => window.removeEventListener('keydown', onKeyDown, true)
+  }, [])
+
   if (!snap) return null
   return <ScoreboardBox board={snap.scoreboard()} header={snap.objective?.header ?? null} />
 }
@@ -70,14 +90,16 @@ function footerText(board: ScoreboardView): string {
 }
 
 const ScoreboardBox = React.memo(({ board, header }: { board: ScoreboardView; header: HeaderView | null }) => {
+  const isMobile = useIsMobile()
   const columns = COLUMNS.filter(c => c.key === 'kills' || c.key === 'assists' || c.key === 'deaths' || board.columns[c.key as keyof ScoreColumns])
   return (
     <div
       data-hl-layout="scoreboard"
-      className="pointer-events-auto flex select-none flex-col gap-2 rounded-xl bg-pp-panel/95 p-3 text-white shadow-2xl"
-      style={{ width: SCOREBOARD_WIDTH, maxWidth: 'calc(100vw - 16px)' }}
+      className="pointer-events-auto flex select-none flex-col gap-2 overflow-auto rounded-xl bg-pp-panel/95 p-3 text-white shadow-2xl"
+      style={{ width: SCOREBOARD_WIDTH, maxWidth: 'calc(100vw - 16px)', maxHeight: 'calc(100% - 16px)' }}
+      onClick={closeScoreboard}
     >
-      <div className="flex gap-2">
+      <div className={cn('flex shrink-0 gap-2', isMobile && 'flex-col')}>
         {board.teams.map(team => (
           <TeamTable key={team.team} team={team.team} rows={team.rows} columns={columns} header={header} />
         ))}

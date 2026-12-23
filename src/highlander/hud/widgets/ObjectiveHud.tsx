@@ -3,11 +3,14 @@
 //   2. the mode content: KOTH clocks around the point, the payload bar, control point icons or tug of war bars
 //   3. one line of text: the stopwatch line, the KOTH unlock countdown or the cart rollback warning
 // Every value comes from the HUD snapshot (ObjectiveView); this component calls no getter. On mobile it shrinks
-// to the timer and the progress at 0.75 scale.
+// to the timer and the progress at 0.75 scale. A click or tap on it opens and closes the scoreboard.
 
 import React from 'react'
 
+import { useInstance } from '@zus/store'
 import { useIsMobile } from '@utils/hooks'
+import { focusMainCanvas } from '@utils/misc'
+import { cn } from '@utils/styling'
 import { TEAM_HUD } from '@highlander/constants'
 import { useHlSetting } from '@highlander/extras/hooks'
 import { useHudSelect } from '@highlander/hud/hudSnapshot'
@@ -21,20 +24,33 @@ const NEUTRAL_FILL = '#5a5a5a'
 const teamColor = (team: number) => (team === 2 ? TEAM_HUD.red : team === 3 ? TEAM_HUD.blue : NEUTRAL_FILL)
 const SHADOW = '[text-shadow:0_1px_2px_rgb(0_0_0_/_0.85)]'
 
-// The clocks and the timer draw their `text`; their raw `seconds` change on every hudTick
-const noSeconds = (key: string, value: unknown) => (key === 'seconds' ? undefined : value)
-const sameView = (a: ObjectiveView | null, b: ObjectiveView | null) => a === b || JSON.stringify(a, noSeconds) === JSON.stringify(b, noSeconds)
+// Raw values change on every hudTick; these are drawn coarser: the clocks and the timer as their `text`, the
+// countdowns in whole seconds, the bars to a hundredth of a percent
+const asDrawn = (key: string, value: unknown) => {
+  if (key === 'tick' || key === 'seconds') return undefined
+  if (typeof value !== 'number') return value
+  if (key === 'unlockIn' || key === 'recedeIn') return Math.ceil(value)
+  return key === 'progress' ? value.toFixed(4) : value
+}
+const sameView = (a: ObjectiveView | null, b: ObjectiveView | null) => a === b || JSON.stringify(a, asDrawn) === JSON.stringify(b, asDrawn)
+
+const toggleScoreboard = () => {
+  const { scoreboardOpen, setScoreboardOpen } = useInstance.getState()
+  setScoreboardOpen(!scoreboardOpen)
+  focusMainCanvas()
+}
 
 export const ObjectiveHud = React.memo(() => {
   const on = useHlSetting<boolean>('hud.objective')
+  const scoreboard = useHlSetting<boolean>('hud.scoreboard')
   const isMobile = useIsMobile()
   // The view holds display values (timer text, percentages): an equal view draws the same
   const view = useHudSelect(snap => snap?.objective ?? null, sameView)
   if (!on || !view || (view.mode === 'none' && !view.timer)) return null
-  return <ObjectiveHudView view={view} mobile={isMobile} />
+  return <ObjectiveHudView view={view} mobile={isMobile} scoreboard={scoreboard} />
 })
 
-const ObjectiveHudView = React.memo(({ view, mobile }: { view: ObjectiveView; mobile: boolean }) => {
+const ObjectiveHudView = React.memo(({ view, mobile, scoreboard }: { view: ObjectiveView; mobile: boolean; scoreboard: boolean }) => {
   const timer = <TimerText view={view} />
   const stopwatch = view.header.stopwatch
   // KOTH has no round timer: its centre slot shows the unlock countdown or OVERTIME
@@ -78,6 +94,8 @@ const ObjectiveHudView = React.memo(({ view, mobile }: { view: ObjectiveView; mo
       <TowRow tow={view.tow} />
     ) : null
 
+  const click = scoreboard ? { onClick: toggleScoreboard, title: 'Scoreboard (Tab)' } : undefined
+
   if (mobile) {
     // below the mobile toolbar row: the timer and the progress only, at 0.75 scale
     const progress =
@@ -104,7 +122,8 @@ const ObjectiveHudView = React.memo(({ view, mobile }: { view: ObjectiveView; mo
     return (
       <div
         data-hl-layout="objective"
-        className="flex origin-top scale-75 flex-col items-center rounded-lg px-2 py-1"
+        {...click}
+        className={cn('flex origin-top scale-75 flex-col items-center rounded-lg px-2 py-1', scoreboard && 'cursor-pointer')}
         style={{ marginTop: HUD_LAYOUT.mobileObjectiveTop, background: 'rgb(18 18 18 / 0.97)' }}
       >
         {progress}
@@ -115,7 +134,8 @@ const ObjectiveHudView = React.memo(({ view, mobile }: { view: ObjectiveView; mo
   return (
     <div
       data-hl-layout="objective"
-      className="flex select-none flex-col items-center gap-[1px] overflow-hidden rounded-lg px-[8px] py-[2px]"
+      {...click}
+      className={cn('flex select-none flex-col items-center gap-[1px] overflow-hidden rounded-lg px-[8px] py-[2px]', scoreboard && 'cursor-pointer')}
       style={{
         marginTop: HUD_LAYOUT.objectiveTop,
         width: HUD_LAYOUT.objectiveWidth,

@@ -91,6 +91,9 @@ export function itemSlot(def: number, classId: number): string {
   return (className && raw.cs?.[className]) || raw.s
 }
 
+/** Seconds to a full sticky charge: 4 times stickybomb_charge_rate, which only the Quickiebomb Launcher sets (0.3). */
+export const stickyChargeSeconds = (def: number): number => (def === 1150 ? 1.2 : 4)
+
 /** items.json `i`: kill icon basename in src/assets/kill_icons/. */
 export function killIconFor(def: number): string | undefined {
   return rawItem(def)?.i

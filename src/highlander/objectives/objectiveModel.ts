@@ -122,7 +122,7 @@ export interface ObjectiveView {
   mode: ObjectiveMode
   timer: TimerView | null
   overtime: boolean
-  /** OVERTIME flashes every 33 ticks */
+  /** OVERTIME flashes every 33 ticks; false outside overtime */
   overtimeOn: boolean
   koth: { blu: ClockView | null; red: ClockView | null; point: PointView | null } | null
   payload: PayloadView | null
@@ -388,7 +388,7 @@ export function objectiveViewAt(x: HighlanderExtras, meta: MapMeta | null | unde
     mode,
     timer: rules && available.timers ? timerViewAt(x, rules.hudTimer, (flags & RULES.IN_SETUP) !== 0, tick) : null,
     overtime,
-    overtimeOn: Math.floor(tick / 33) % 2 === 0,
+    overtimeOn: overtime && Math.floor(tick / 33) % 2 === 0,
     koth: null,
     payload: null,
     points: null,

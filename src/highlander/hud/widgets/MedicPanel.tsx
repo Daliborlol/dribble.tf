@@ -8,7 +8,7 @@
 // the 232 px row.
 //
 // Seconds left while releasing: charge x 8 for stock, Kritzkrieg and Quick-Fix. The Vaccinator shows its ready
-// charges (25 % each), the selected resist, and 3 s from the onset of its resist uber while it runs.
+// charges (25 % each), the selected resist, and 3 s from the newest pop that still protects him.
 
 import React from 'react'
 

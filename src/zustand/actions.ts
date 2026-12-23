@@ -159,6 +159,7 @@ export const loadSceneFromDemoAction = async (parsedDemo: AsyncParser) => {
     useInstance.getState().setFocusedObject(undefined)
     useInstance.getState().setLastFocusedPOV(undefined)
     useInstance.getState().setMapCenterPickerActive(false)
+    useInstance.getState().setScoreboardOpen(false)
 
     dispatch({
       type: 'LOAD_SCENE_FROM_PARSER',
@@ -224,6 +225,7 @@ export const loadEmptySceneMapAction = async (mapName: string) => {
     useInstance.getState().setFocusedObject(undefined)
     useInstance.getState().setLastFocusedPOV(undefined)
     useInstance.getState().setMapCenterPickerActive(false)
+    useInstance.getState().setScoreboardOpen(false)
 
     dispatch({
       type: 'LOAD_SCENE_FROM_PARSER',

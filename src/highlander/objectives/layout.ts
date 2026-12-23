@@ -30,10 +30,11 @@ export const HUD_LAYOUT = {
   /**
    * mobile (below 768 px): the reduced objective HUD sits below the toolbar row (top 60), the killfeed below it
    * (top 104); the banner moves down 32 px to clear the objective HUD, and while it shows the killfeed goes below
-   * it
+   * it; the map notice comes below the killfeed's three lines
    */
   mobileObjectiveTop: 60,
   mobileKillfeedTop: 104,
+  mobileNoticeTop: 104 + 3 * (30 + 2) + 4,
   mobileBannerShift: 32,
   mobileKillfeedBelowBanner: 84 + 32 + 56 + 8,
 } as const

@@ -18,6 +18,7 @@ import { getDurationFromTicks } from '@utils/parser'
 import { cn } from '@utils/styling'
 
 import type { AsyncParser } from '@components/Analyse/Data/AsyncParser'
+import { isHeadshot } from '@highlander/extras/enums'
 import { useExtras, useHlSetting } from '@highlander/extras/hooks'
 import type { HighlanderExtras } from '@highlander/extras/types'
 import { backstabIcon, headshotIcon, weaponIcon } from '@highlander/hud/killfeedModel'
@@ -303,7 +304,7 @@ const KillRow = React.memo(({ event, timestamp, onSeek, onFilter }: KillRowProps
   const icon = weaponIcon(weapon)
   let iconUrl = icon.url
   let hsBadge = false
-  if (event.customKill === 1) {
+  if (isHeadshot(event.customKill)) {
     const hs = headshotIcon(icon.name)
     if (hs) iconUrl = hs
     else hsBadge = true

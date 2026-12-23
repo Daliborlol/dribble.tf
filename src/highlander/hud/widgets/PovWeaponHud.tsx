@@ -32,7 +32,7 @@ import {
 import { useExtras, useHlSetting } from '@highlander/extras/hooks'
 import { trackIndexAt } from '@highlander/extras/track'
 import type { HighlanderExtras } from '@highlander/extras/types'
-import { itemKind, itemName, itemSlot } from '@highlander/items'
+import { itemKind, itemName, itemSlot, stickyChargeSeconds } from '@highlander/items'
 import { getPovSubject, usePovSubject, type PovSubject } from '@highlander/pov/subject'
 
 type Team = 'red' | 'blue'
@@ -58,6 +58,13 @@ export interface WeaponHudModel {
 }
 
 const GUN_KINDS = new Set(['rocket_launcher', 'shotgun', 'scattergun', 'pistol', 'revolver', 'smg', 'sniper_rifle', 'bow', 'minigun', 'flamethrower', 'grenade_launcher', 'sticky_launcher', 'syringe_gun', 'crossbow', 'other'])
+/** They shoot the engineer's metal (mod_use_metal_ammo_type): Widowmaker, Short Circuit */
+const METAL_AMMO_DEFS = new Set([527, 528])
+/**
+ * They shoot no ammo at all (energy_weapon_no_ammo): Cow Mangler 5000, Righteous Bison, Pomson 6000, Manmelter.
+ * Their m_iClip1 still reads a constant 20.
+ */
+const NO_AMMO_DEFS = new Set([441, 442, 588, 595])
 const RESIST = ['Bullet', 'Blast', 'Fire']
 const TEAM_NAME: Record<number, string> = { 2: 'RED', 3: 'BLU' }
 const BANNER_DEFS = new Set([129, 226, 354, 1001])
@@ -154,13 +161,15 @@ export function weaponHudAt(x: HighlanderExtras, demo: AsyncParser, subject: Pov
   const misc = miscAt(x, p, tick)
   if (weapon) {
     const slot = itemSlot(weapon.def, classId)
-    const gun = GUN_KINDS.has(weapon.kind)
-    const reserve = gun && ammo ? (slot === 'primary' ? ammo.primary : slot === 'secondary' ? ammo.secondary : null) : null
+    const noAmmo = NO_AMMO_DEFS.has(weapon.def)
+    const gun = GUN_KINDS.has(weapon.kind) && !noAmmo
+    const pool = METAL_AMMO_DEFS.has(weapon.def) ? 'metal' : slot === 'primary' || slot === 'secondary' ? slot : null
+    const reserve = gun && ammo && pool ? ammo[pool] : null
     const name = classId === 9 && weapon.cls === 'CTFWeaponBuilder' ? builderLabel(x, p, tick, !!misc?.carrying) : weapon.name
-    model.weapon = { name, clip: ws && ws.clip >= 0 ? ws.clip : null, reserve }
+    model.weapon = { name, clip: !noAmmo && ws && ws.clip >= 0 ? ws.clip : null, reserve }
     if (ws?.chargeTick != null && (weapon.kind === 'bow' || weapon.kind === 'sticky_launcher')) {
       const seconds = (tick - ws.chargeTick) * x.meta.intervalPerTick
-      const pct = Math.min(1, Math.max(0, seconds / (weapon.kind === 'bow' ? 1 : 4)))
+      const pct = Math.min(1, Math.max(0, seconds / (weapon.kind === 'bow' ? 1 : stickyChargeSeconds(weapon.def))))
       model.charge = { label: weapon.kind === 'bow' ? 'Draw' : 'Charge', pct }
     }
   }

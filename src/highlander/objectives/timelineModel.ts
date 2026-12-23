@@ -11,7 +11,7 @@ import type { HighlanderExtras } from '@highlander/extras/types'
 
 import { deathIndex } from './deaths'
 import { prettyPointName } from './format'
-import { teamOfAt } from './scoreboardModel'
+import { scoreIndex, teamOfAt } from './scoreboardModel'
 import { eventsOf, teamNameAt } from './stopwatch'
 
 /** Playback tick = cache tick + 2 (DemoViewer INTERP_DELAY_TICKS). */
@@ -68,12 +68,15 @@ export function timelineMarkers(demo: AsyncParser, x: HighlanderExtras): Timelin
   }
 
   // medic
-  for (const e of eventsOf(x, 'uberDeployed')) {
-    const type = medigunAt(x, e.medic, e.tick)?.type ?? 'medigun'
-    const team = teamOfAt(demo, e.medic, e.tick)
-    const target = e.target >= 0 && e.target !== NONE_U8 ? ` on ${nameOf(demo, e.target)}` : ''
-    add(e.tick, 'medic', 'uber', team, `${MEDIGUN_NAMES[type] ?? 'Uber'}: ${nameOf(demo, e.medic)}${target}`)
+  const addUber = (tick: number, medic: number, target: number) => {
+    const type = medigunAt(x, medic, tick)?.type ?? 'medigun'
+    const on = target >= 0 && target !== NONE_U8 ? ` on ${nameOf(demo, target)}` : ''
+    add(tick, 'medic', 'uber', teamOfAt(demo, medic, tick), `${MEDIGUN_NAMES[type] ?? 'Uber'}: ${nameOf(demo, medic)}${on}`)
   }
+  const deployed = eventsOf(x, 'uberDeployed')
+  for (const e of deployed) addUber(e.tick, e.medic, e.target)
+  // demos without player_chargedeployed: the pops the scoreboard counts, whose patient is unknown
+  if (deployed.length === 0) scoreIndex(demo, x).ubers.forEach((ticks, p) => ticks.forEach(tick => addUber(tick, p, NONE_U8)))
   for (const e of eventsOf(x, 'medicDeath')) {
     if (!e.charged) continue
     add(e.tick, 'medic', 'drop', teamOfAt(demo, e.medic, e.tick), `Medic drop: ${nameOf(demo, e.medic)} (killed by ${nameOf(demo, e.attacker)})`)

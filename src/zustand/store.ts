@@ -91,7 +91,7 @@ export type InstanceState = {
   setPovCameraOverride: (camera?: THREE.Camera) => void
   scopeActive: boolean                      // F4 ScopeOverlay visible; the base Crosshair hides while true
   setScopeActive: (active: boolean) => void
-  scoreboardOpen: boolean                   // Tab held (S0 key handler); F5 Scoreboard shows while true
+  scoreboardOpen: boolean                   // Tab held (S0 key handler) or a click on the objective HUD; F5 Scoreboard shows while true
   setScoreboardOpen: (open: boolean) => void
   mapNodes?: Map<number, THREE.Object3D>    // M1: brush-entity parent nodes by bspModelIndex
   setMapNodes: (nodes?: Map<number, THREE.Object3D>) => void

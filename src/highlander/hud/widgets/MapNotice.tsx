@@ -1,6 +1,6 @@
 // Map geometry notices (contract section 4.5 item 6). Top left, beside the toolbar buttons, where it
-// clears the player panels, the killfeed and the objective HUD. A timer only fades the notice out; D12
-// covers demo visuals, not notices.
+// clears the player panels, the killfeed and the objective HUD; on phones, where the toolbar is a row along the
+// top, centred below all of these. A timer only fades the notice out; D12 covers demo visuals, not notices.
 //
 //   mapStatus missing   "Map geometry for <map> is not available; players and objectives still play."
 //   mapStatus error     "Map geometry for <map> failed to load; players and objectives still play."
@@ -11,6 +11,9 @@
 import React, { useEffect, useState } from 'react'
 
 import { useInstance, useStore } from '@zus/store'
+import { useIsMobile } from '@utils/hooks'
+import { cn } from '@utils/styling'
+import { HUD_LAYOUT } from '@highlander/objectives/layout'
 
 const MESSAGE_MS = 8000
 const FADE = 'opacity 400ms ease'
@@ -34,6 +37,7 @@ export const MapNotice = React.memo(() => {
   const state = useInstance(s => s.mapStatus.state)
   const folder = useInstance(s => s.mapStatus.folder)
   const demoId = useInstance(s => demoLoadId(s.parsedDemo))
+  const isMobile = useIsMobile()
 
   const message =
     state === 'missing'
@@ -59,10 +63,14 @@ export const MapNotice = React.memo(() => {
   if (!message) return null
 
   return (
-    <div className="ui-layer pointer-events-none items-start justify-start">
+    <div className={cn('ui-layer pointer-events-none items-start', isMobile ? 'justify-center' : 'justify-start')}>
       <div
-        className="ml-16 mt-4 flex max-w-[28rem] select-none items-start gap-2 rounded bg-pp-panel/80 px-2 py-1 text-xs"
+        className={cn(
+          'flex select-none items-start gap-2 rounded bg-pp-panel/80 px-2 py-1',
+          isMobile ? 'mx-2 text-[11px] leading-[14px]' : 'ml-16 mt-4 max-w-[28rem] text-xs'
+        )}
         style={{
+          marginTop: isMobile ? HUD_LAYOUT.mobileNoticeTop : undefined,
           opacity: visible ? 1 : 0,
           transition: FADE,
           pointerEvents: visible ? 'auto' : 'none',

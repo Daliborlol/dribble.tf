@@ -9,7 +9,7 @@
 import { itemKind } from '../items'
 import { ITEM_RESPAWN_SECONDS, ITEM_RESPAWN_SLACK_SECONDS } from '../mapdyn/constants'
 
-import { BLD, condSet, COND, HL } from './enums'
+import { BLD, condSet, COND, HL, isHeadshot } from './enums'
 import { medicCallTicks, medigunAt, type MedigunType } from './getters'
 import type { HighlanderExtras, HlEvent, Track } from './types'
 
@@ -183,8 +183,23 @@ function condEdges(x: HighlanderExtras, bit: number): Row[] {
   return rows
 }
 
+/** Ticks where a player died (feigns left out) or spawned. Both clear his conditions: a cloak that ends there is no decloak. */
+function lifeEdges(x: HighlanderExtras): Map<number, number[]> {
+  const out = new Map<number, number[]>()
+  const add = (p: number, tick: number) => {
+    const list = out.get(p)
+    if (list) list.push(tick)
+    else out.set(p, [tick])
+  }
+  for (const e of eventsOf(x, 'kill')) if (!e.feign) add(e.victim, e.tick)
+  for (const e of eventsOf(x, 'spawn')) add(e.player, e.tick)
+  return out
+}
+
 function cloakRows(x: HighlanderExtras, falling: boolean): Row[] {
   const rows: Row[] = []
+  const edges = falling ? lifeEdges(x) : null
+  const slack = Math.max(1, x.meta.snapshotInterval)
   const flags = x.derived.flags
   const cond = x.players.cond
   for (let p = 0; p < keyCountOf(cond); p++) {
@@ -195,7 +210,7 @@ function cloakRows(x: HighlanderExtras, falling: boolean): Row[] {
       if (now && !cloaked) {
         feignOnset = (flags[i] & HL.FEIGN) !== 0
         if (!falling) rows.push({ tick: cond.ticks[i], player: p, ...(feignOnset ? { note: 'feign' } : {}) })
-      } else if (!now && cloaked && falling) {
+      } else if (!now && cloaked && edges && !edges.get(p)?.some(t => Math.abs(t - cond.ticks[i]) <= slack)) {
         rows.push({ tick: cond.ticks[i], player: p, ...(feignOnset ? { note: 'feign' } : {}) })
       }
       cloaked = now
@@ -329,9 +344,8 @@ function rowsFor(x: HighlanderExtras, kind: FindKind, opts: FindOptions, limit: 
       return eventsOf(x, 'kill').filter(e => e.feign).map(e => ({ tick: e.tick, player: player(e.victim), note: e.weapon }))
     case 'backstab':
     case 'headshot': {
-      const custom = kind === 'backstab' ? 2 : 1
       return eventsOf(x, 'kill')
-        .filter(e => !e.feign && e.customKill === custom)
+        .filter(e => !e.feign && (kind === 'backstab' ? e.customKill === 2 : isHeadshot(e.customKill)))
         .map(e => ({ tick: e.tick, player: player(e.attacker), note: `victim ${e.victim}` }))
     }
     case 'banner':

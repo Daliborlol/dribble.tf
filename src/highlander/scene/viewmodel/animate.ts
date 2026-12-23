@@ -2,6 +2,7 @@
 // paused frame, a seek and playback through the same tick all draw the same pose (D12). Times are in ticks.
 
 import { HL, MINIGUN_STATE, FLAME_STATE } from '@highlander/extras/enums'
+import { stickyChargeSeconds } from '@highlander/items'
 
 import type { ViewmodelInput } from './provider'
 
@@ -234,7 +235,7 @@ export function computePose(input: ViewmodelInput, kind: string, opts: { kick: [
     }
     case 'sticky_launcher': {
       const chargeTick = ws?.chargeTick ?? null
-      if (chargeTick !== null) pose.pull = clamp01(((t - chargeTick) * interval) / 4.0)
+      if (chargeTick !== null) pose.pull = clamp01(((t - chargeTick) * interval) / stickyChargeSeconds(input.weaponDef))
       break
     }
     case 'grenade_launcher': {

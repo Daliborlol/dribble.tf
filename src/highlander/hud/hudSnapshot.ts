@@ -16,33 +16,32 @@ import { getState, useInstance, type StoreState } from '@zus/store'
 import { renderTickOf, useStoreValue } from '@utils/tickData'
 import { buildingsOf } from '@highlander/buildings/model'
 import { HUD_TICK_STEP } from '@highlander/constants'
-import { HL } from '@highlander/extras/enums'
+import { COND, condSet, HL, PROJ, ROUND_STATE } from '@highlander/extras/enums'
 import {
   cloakMeterAt,
   disguiseAt,
   flagsAt,
-  flagSince,
   hasLocalTables,
   itemChargeAt,
   loadoutAt,
   medigunAt,
   miscAt,
   respawnSecondsAt,
-  scoringAt,
+  rulesAt,
   sniperChargeAt,
   type MedigunType,
 } from '@highlander/extras/getters'
 import { useExtras } from '@highlander/extras/hooks'
-import { trackIndexAt } from '@highlander/extras/track'
+import { sinceTick, trackIndexAt } from '@highlander/extras/track'
 import type { HighlanderExtras } from '@highlander/extras/types'
 import { itemInfo, itemName } from '@highlander/items'
 import { useMapMeta, type MapMeta } from '@highlander/map/mapMeta'
 import { bannerAt, type BannerView } from '@highlander/objectives/banner'
 import { countAtOrBefore } from '@highlander/objectives/deaths'
 import { formatK } from '@highlander/objectives/format'
-import { stopwatchIndex } from '@highlander/objectives/stopwatch'
+import { eventsOf, stopwatchIndex } from '@highlander/objectives/stopwatch'
 import { objectiveModeOf, objectiveViewAt, type ObjectiveView } from '@highlander/objectives/objectiveModel'
-import { kadAt, scoreboardAt, scoreIndex, type ScoreboardView } from '@highlander/objectives/scoreboardModel'
+import { damageAndHealsAt, kadAt, scoreboardAt, scoreIndex, type ScoreboardView } from '@highlander/objectives/scoreboardModel'
 
 // ─── types ─────────────────────────────────────────────────────────────────────
 
@@ -140,7 +139,7 @@ const TYPE_LETTER: Record<MedigunType, string> = { medigun: 'U', kritzkrieg: 'K'
 const TYPE_NAME: Record<MedigunType, string> = { medigun: 'Medi Gun', kritzkrieg: 'Kritzkrieg', quickfix: 'Quick-Fix', vaccinator: 'Vaccinator' }
 /** set_buff_type of banners (1..3), the Phlogistinator (5) and the Hitman's Heatmaker (6); 4 is the B.A.S.E. Jumper */
 const RAGE_BUFF_TYPES = new Set([1, 2, 3, 5, 6])
-const BALL_BATS = new Set(['tf_weapon_bat_wood', 'tf_weapon_bat_giftwrap'])
+const GAS_PASSER_DEF = 1180
 const UBER_RELEASE_SECONDS = 8 // weapon_medigun_chargerelease_rate
 const VACC_RESIST_SECONDS = 3 // weapon_vaccinator_resist_duration
 
@@ -154,6 +153,77 @@ function condGlyphs(f: number): CondGlyph[] {
   if (f & HL.JARATED) out.push('jarate')
   if (f & HL.MILKED) out.push('milk')
   return out
+}
+
+/**
+ * The items with an effect bar, by the projectile they throw: seconds to the next jar, cleaver or ball
+ * (InternalGetEffectBarRechargeTime; the Wrap Assassin's effectbar_recharge_rate is 0.75).
+ */
+const THROWN: Record<number, { itemClass: string; seconds: number }> = {
+  [PROJ.JARATE]: { itemClass: 'tf_weapon_jar', seconds: 20.1 },
+  [PROJ.MILK]: { itemClass: 'tf_weapon_jar_milk', seconds: 20.1 },
+  [PROJ.CLEAVER]: { itemClass: 'tf_weapon_cleaver', seconds: 5.1 },
+  [PROJ.STUN_BALL]: { itemClass: 'tf_weapon_bat_wood', seconds: 10 },
+  [PROJ.ORNAMENT]: { itemClass: 'tf_weapon_bat_giftwrap', seconds: 7.5 },
+}
+const THROWN_MAX_SECONDS = 20.1
+
+interface ThrowIndex {
+  /** projectile instances per thrower, sorted by creation tick */
+  throws: Map<number, { ticks: number[]; rows: number[] }>
+  spawns: Map<number, number[]>
+}
+const throwCache = new WeakMap<HighlanderExtras, ThrowIndex>()
+
+function throwIndexOf(x: HighlanderExtras): ThrowIndex {
+  let index = throwCache.get(x)
+  if (index) return index
+  index = { throws: new Map(), spawns: new Map() }
+  const pj = x.projectiles
+  const rows: number[] = []
+  for (let j = 0; j < pj.count; j++) if (THROWN[pj.kind[j]]) rows.push(j)
+  rows.sort((a, b) => pj.created[a] - pj.created[b])
+  for (const j of rows) {
+    let list = index.throws.get(pj.owner[j])
+    if (!list) index.throws.set(pj.owner[j], (list = { ticks: [], rows: [] }))
+    list.ticks.push(pj.created[j])
+    list.rows.push(j)
+  }
+  for (const e of eventsOf(x, 'spawn')) {
+    const list = index.spawns.get(e.player)
+    if (list) list.push(e.tick)
+    else index.spawns.set(e.player, [e.tick])
+  }
+  throwCache.set(x, index)
+  return index
+}
+
+/**
+ * Recharge of the player's newest thrown jar, cleaver or ball that is not back yet, 0..99, or null.
+ *
+ * TF2 times it with m_flEffectBarRegenTime, which the extras do not carry (m_flItemChargeMeter stays 100 for these
+ * items), so it counts from the throw. The game ends some recharges early where the data shows nothing: a resupply
+ * locker, extinguishing a teammate with a jar, a long cleaver hit.
+ */
+function thrownRechargeAt(x: HighlanderExtras, p: number, loadout: number[], tick: number): number | null {
+  const index = throwIndexOf(x)
+  const list = index.throws.get(p)
+  if (!list) return null
+  const spawns = index.spawns.get(p) ?? []
+  const nSpawns = countAtOrBefore(spawns, tick)
+  const spawned = nSpawns > 0 ? spawns[nSpawns - 1] : -1
+  const pj = x.projectiles
+  for (let i = countAtOrBefore(list.ticks, tick) - 1; i >= 0; i--) {
+    const elapsed = (tick - list.ticks[i]) * x.meta.intervalPerTick
+    if (elapsed >= THROWN_MAX_SECONDS || list.ticks[i] < spawned) return null
+    const j = list.rows[i]
+    const { itemClass, seconds } = THROWN[pj.kind[j]]
+    if (elapsed >= seconds || !loadout.some(def => itemInfo(def)?.itemClass === itemClass)) continue
+    // A ball lies around for 15 s: gone before that, a scout picked it up, nearly always the one who hit it
+    if (pj.kind[j] === PROJ.STUN_BALL && pj.deleted[j] <= tick) continue
+    return Math.floor((elapsed / seconds) * 100)
+  }
+  return null
 }
 
 function badgesOf(x: HighlanderExtras, p: number, classId: number, alive: boolean, tick: number, baseCharge: number | null): HudBadges {
@@ -213,22 +283,19 @@ function badgesOf(x: HighlanderExtras, p: number, classId: number, alive: boolea
 
   if (a.loadout && (classId === 2 || classId === 3 || classId === 4 || classId === 7 || classId === 1 || classId === 8)) {
     const loadout = loadoutAt(x, p, tick)
-    let rage = false, shield = false, jar = false, ball = false
+    let rage = false, shield = false
     for (const def of loadout) {
       const info = itemInfo(def)
       if (!info) continue
       if (info.buffType !== undefined && RAGE_BUFF_TYPES.has(info.buffType)) rage = true
       if (info.kind === 'shield') shield = true
-      if (info.kind === 'jar') jar = true
-      if (info.kind === 'melee_blunt' && info.weaponMode === 1 && BALL_BATS.has(info.itemClass)) ball = true
     }
     if (rage && misc && local && misc.rage > 0) badges.rage = misc.rage
     if (shield && misc) badges.shield = misc.charge
-    if ((jar || ball) && a.itemCharge && local) {
-      const charge = itemChargeAt(x, p, tick)
-      const value = charge ? (jar ? charge.secondary : charge.melee) : 100
+    if (loadout.includes(GAS_PASSER_DEF)) {
+      const value = a.itemCharge && local ? itemChargeAt(x, p, tick)?.secondary ?? 100 : 100
       if (value < 100) badges.throwable = value
-    }
+    } else badges.throwable = thrownRechargeAt(x, p, loadout, tick)
   }
   return badges
 }
@@ -251,17 +318,8 @@ function titleOf(demo: AsyncParser, x: HighlanderExtras | undefined, p: number, 
     if (names.length) lines.push(names.join(', '))
   }
   const kad = kadAt(demo, x, p, tick)
-  let damage: number | null = null
-  if (x) {
-    const scoring = x.meta.available.scoring && hasLocalTables(x, p) ? scoringAt(x, p, tick) : null
-    if (scoring) damage = scoring.damage
-    else if (x.meta.available.resource) {
-      const t = x.players.resource
-      const i = trackIndexAt(t, p, tick)
-      if (i >= 0) damage = t.damage[i]
-    }
-  }
-  lines.push(`K ${kad.kills} A ${kad.assists} D ${kad.deaths}${damage !== null ? `, ${formatK(damage)} damage` : ''}`)
+  const totals = x ? damageAndHealsAt(demo, x, p, tick) : null
+  lines.push(`K ${kad.kills} A ${kad.assists} D ${kad.deaths}${totals ? `, ${formatK(totals.damage)} damage` : ''}`)
   return lines.join('\n')
 }
 
@@ -281,7 +339,28 @@ export function hudRowTitleNow(row: HudRow): string {
 
 // ─── medic panel ───────────────────────────────────────────────────────────────
 
-function medicRowOf(x: HighlanderExtras | undefined, row: HudRow, baseCharge: number | null, tick: number): MedicRow {
+const RESIST_UBERS = [COND.MEDIGUN_UBER_BULLET_RESIST, COND.MEDIGUN_UBER_BLAST_RESIST, COND.MEDIGUN_UBER_FIRE_RESIST]
+
+/**
+ * Tick of the newest Vaccinator pop that still protects the medic. Pops overlap: another resist has its own cond, and
+ * the same resist again (for a new patient) renews his 3 s without a change in the conds, so the pops count as well.
+ */
+function vaccPopTick(demo: AsyncParser, x: HighlanderExtras, p: number, tick: number): number {
+  const c = x.players.cond
+  let start = -1
+  for (const cond of RESIST_UBERS) {
+    start = Math.max(start, sinceTick(c, p, tick, i => condSet(c.w0[i], c.w1[i], c.w2[i], c.w3[i], c.w4[i], cond), 1024) ?? -1)
+  }
+  const index = scoreIndex(demo, x)
+  if (index.sources.ubers !== 'cond') {
+    const pops = index.ubers[p] ?? []
+    const n = countAtOrBefore(pops, tick)
+    if (n > 0) start = Math.max(start, pops[n - 1])
+  }
+  return start < 0 ? tick : start
+}
+
+function medicRowOf(demo: AsyncParser, x: HighlanderExtras | undefined, row: HudRow, baseCharge: number | null, tick: number): MedicRow {
   const out: MedicRow = {
     entityId: row.entityId,
     name: row.name,
@@ -317,9 +396,8 @@ function medicRowOf(x: HighlanderExtras | undefined, row: HudRow, baseCharge: nu
     out.vacc = { charges: Math.floor(m.charge * 4 + 1e-6), resist: m.resist }
     const f = x!.meta.available.cond ? flagsAt(x!, row.p, tick) : 0
     if (f & HL.VACC_UBER) {
-      const onset = flagSince(x!, row.p, tick, HL.VACC_UBER) ?? tick
       out.state = 'ACTIVE'
-      out.secondsLeft = Math.max(0, VACC_RESIST_SECONDS - (tick - onset) * x!.meta.intervalPerTick)
+      out.secondsLeft = Math.max(0, VACC_RESIST_SECONDS - (tick - vaccPopTick(demo, x!, row.p, tick)) * x!.meta.intervalPerTick)
     } else out.state = out.vacc.charges > 0 ? 'READY' : 'BUILDING'
   } else if (m && m.releasing) {
     out.state = 'ACTIVE'
@@ -362,6 +440,11 @@ export function computeHudSnapshot(
   const prevRows = new Map<number, { row: HudRow; sig: string }>()
   if (prev) for (const r of [...prev.rows.blue, ...prev.rows.red]) prevRows.set(r.entityId, { row: r, sig: rowSig(r) })
 
+  // Nobody respawns between a round win and the restart (CTeamplayRoundBasedRules::CheckRespawnWaves does not run
+  // then), but m_flNextRespawnTime keeps its wave time. The base value, the tick the player is really alive again,
+  // counts to the restart, and is null after the last win.
+  const roundWon = !!x && rulesAt(x, tick)?.roundState === ROUND_STATE.TEAM_WIN
+
   const blue: HudRow[] = []
   const red: HudRow[] = []
   const baseCharges = new Map<number, number | null>()
@@ -372,8 +455,8 @@ export function computeHudSnapshot(
     const alive = player.health > 0
     let respawn: number | null = null
     if (!alive) {
-      const seconds = x && x.meta.available.resource ? respawnSecondsAt(x, p, tick) : null
-      if (seconds !== null) respawn = Math.ceil(seconds - 1e-6)
+      const seconds = x && !roundWon && x.meta.available.resource ? respawnSecondsAt(x, p, tick) : null
+      if (seconds !== null && seconds > 0) respawn = Math.ceil(seconds - 1e-6)
       else if (player.respawnTick != null) respawn = Math.max(0, Math.ceil((player.respawnTick - tick) * ipt))
     }
     baseCharges.set(entityId, player.chargeLevel)
@@ -403,7 +486,7 @@ export function computeHudSnapshot(
       .filter(r => r.classId === 5)
       .sort((a, b) => Number(b.alive) - Number(a.alive))
       .slice(0, 2)
-      .map(r => medicRowOf(x, r, baseCharges.get(r.entityId) ?? null, tick))
+      .map(r => medicRowOf(demo, x, r, baseCharges.get(r.entityId) ?? null, tick))
   const medics = { blue: medicsOf(blue), red: medicsOf(red) }
   const keepMedics = (rows: MedicRow[], old: MedicRow[] | undefined): MedicRow[] =>
     old && old.length === rows.length && rows.every((r, i) => medicSig(r) === medicSig(old[i])) ? old : rows

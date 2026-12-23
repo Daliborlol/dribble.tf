@@ -4,21 +4,22 @@
 //   K   base deaths with that killer, minus suicides and (with extras kill events) feigns
 //   A   kill events with that assister, not feign (base death assisters without extras)
 //   D   base deaths of that victim, minus feigns when extras kill events mark them
-//   DMG scoring.damage when the player's local tables reached the demo, else resource.damage
-//   HEAL scoring.heals, else resource.healing
-//   UB  uberDeployed events of that medic (HL.UBER rising edges on medics when the demo has no such events)
-//   BS / HS  kill events with customKill 2 / 1, not feign
+//   DMG scoring.damage when the player's local tables reached the demo, else resource.damage summed over the rounds
+//   HEAL scoring.heals, else resource.healing summed over the rounds
+//   UB  uberDeployed events of that medic (from his medigun's charge release when the demo has no such events)
+//   BS / HS  kill events with customKill 2 / a headshot, not feign
 //   CAP scoring.caps, else captured events listing the player
-//   BLD destroyed events with that attacker
+//   BLD destroyed events with that attacker; a removed sapper is no building there, as on TF2's scoreboard
 //   classes played: class icons in order of first play, from the base meta cache (64-tick resolution)
+// The counts start at the last round start that reset the scores (matchRestarts), as the game's own totals do.
 // Columns whose source has no data in this demo hide (section 3.9). The rows are the players connected at the tick;
 // at the end of a demo, after everyone left the finished match, the players of the last tick that had any.
 
 import type { AsyncParser } from '@components/Analyse/Data/AsyncParser'
 import type { CachedPlayer } from '@components/Analyse/Data/PlayerCache'
 import { CLASS_ORDER_MAP } from '@constants/mappings'
-import { hasLocalTables, scoringAt } from '@highlander/extras/getters'
-import { HL } from '@highlander/extras/enums'
+import { flagsAt, hasLocalTables, medigunTypeOf, scoringAt } from '@highlander/extras/getters'
+import { BUILDING_TYPE, HL, isHeadshot } from '@highlander/extras/enums'
 import { trackIndexAt } from '@highlander/extras/track'
 import type { HighlanderExtras } from '@highlander/extras/types'
 
@@ -37,9 +38,11 @@ export interface ScoreIndex {
   caps: number[][]
   destroyed: number[][]
   classes: { tick: number; cls: number }[][]
+  /** round starts that reset the scores; the lists above also hold the ticks before them */
+  restarts: number[]
   sources: {
     assists: 'events' | 'base'
-    ubers: 'events' | 'cond' | 'none'
+    ubers: 'events' | 'medigun' | 'cond' | 'none'
     killDetails: boolean
     caps: 'events' | 'none'
     destroyed: boolean
@@ -49,12 +52,48 @@ export interface ScoreIndex {
 const cache = new WeakMap<AsyncParser, { x: HighlanderExtras | undefined; index: ScoreIndex }>()
 
 const NONE_U8 = 255
+const NONE_U16 = 65535
 const valid = (p: number, n: number) => p >= 0 && p !== NONE_U8 && p < n
 
 export function teamOfAt(demo: AsyncParser, p: number, tick: number): number {
   if (p < 0) return 0
   return demo.playerCache.metaCache.getMeta(p, Math.max(0, Math.min(tick, demo.ticks - 1))).teamId
 }
+
+/** The scores reach the player resource within a tenth of a second of a round start. */
+const RESTART_WINDOW = 66
+
+/**
+ * Round starts that reset the players' scores: the ready-up of a tournament match, or mp_restartgame. The player
+ * resource's total score is the one match total every demo carries, and it falls for everybody then. fullReset and
+ * m_nRoundsPlayed do not tell these apart from an ordinary round start.
+ */
+function matchRestarts(x: HighlanderExtras): number[] {
+  if (!x.meta.available.resource) return []
+  const t = x.players.resource
+  return eventsOf(x, 'roundStart')
+    .map(e => e.tick)
+    .filter(start => {
+      let scored = 0
+      let reset = 0
+      for (let p = 0; p < x.players.count; p++) {
+        const before = trackIndexAt(t, p, start - 1)
+        if (before < 0 || t.score[before] === 0) continue
+        scored++
+        if (t.score[trackIndexAt(t, p, start + RESTART_WINDOW)] < t.score[before]) reset++
+      }
+      return reset * 2 > scored
+    })
+}
+
+/** The last score reset at or before the tick, 0 without one: where the counts of ScoreIndex start. */
+function countsFrom(index: ScoreIndex, tick: number): number {
+  const n = countAtOrBefore(index.restarts, tick)
+  return n > 0 ? index.restarts[n - 1] : 0
+}
+
+const countBetween = (list: number[] | undefined, from: number, tick: number) =>
+  list ? countAtOrBefore(list, tick) - countAtOrBefore(list, from - 1) : 0
 
 export function scoreIndex(demo: AsyncParser, x?: HighlanderExtras): ScoreIndex {
   const cached = cache.get(demo)
@@ -72,6 +111,7 @@ export function scoreIndex(demo: AsyncParser, x?: HighlanderExtras): ScoreIndex 
     caps: lists(),
     destroyed: lists(),
     classes: Array.from({ length: n }, () => [] as { tick: number; cls: number }[]),
+    restarts: x ? matchRestarts(x) : [],
     sources: { assists: 'base', ubers: 'none', killDetails: false, caps: 'none', destroyed: false },
   }
 
@@ -93,7 +133,7 @@ export function scoreIndex(demo: AsyncParser, x?: HighlanderExtras): ScoreIndex 
         if (valid(e.assister, n)) index.assists[e.assister].push(e.tick)
         if (valid(e.attacker, n) && e.attacker !== e.victim) {
           if (e.customKill === 2) index.backstabs[e.attacker].push(e.tick)
-          else if (e.customKill === 1) index.headshots[e.attacker].push(e.tick)
+          else if (isHeadshot(e.customKill)) index.headshots[e.attacker].push(e.tick)
         }
       }
     } else {
@@ -108,8 +148,24 @@ export function scoreIndex(demo: AsyncParser, x?: HighlanderExtras): ScoreIndex 
         if (!valid(e.medic, n)) continue
         index.ubers[e.medic].push(e.tick)
       }
+    } else if (x.meta.available.medigun) {
+      // Old demos have no player_chargedeployed: m_bChargeRelease going up. The Vaccinator clears it in the call that
+      // sets it, so its pops show as one bar less charge while the medic has a resist uber.
+      index.sources.ubers = 'medigun'
+      const m = x.players.medigun
+      for (let p = 0; p < Math.min(n, m.offsets.length - 1); p++) {
+        for (let i = m.offsets[p] + 1; i < m.offsets[p + 1]; i++) {
+          if (m.def[i] === NONE_U16 || m.def[i] !== m.def[i - 1]) continue
+          const released = (m.flags[i] & ~m.flags[i - 1] & 4) !== 0
+          const bar =
+            m.charge[i - 1] - m.charge[i] >= 200 &&
+            medigunTypeOf(m.def[i]) === 'vaccinator' &&
+            (flagsAt(x, p, m.ticks[i]) & HL.VACC_UBER) !== 0
+          if (released || bar) index.ubers[p].push(m.ticks[i])
+        }
+      }
     } else if (x.meta.available.cond) {
-      // old demos have no player_chargedeployed: rising edges of HL.UBER on a medic
+      // no medigun data either: rising edges of HL.UBER on a medic (stock ubers only)
       index.sources.ubers = 'cond'
       const c = x.players.cond
       const flags = x.derived.flags
@@ -136,7 +192,7 @@ export function scoreIndex(demo: AsyncParser, x?: HighlanderExtras): ScoreIndex 
     const destroyed = eventsOf(x, 'destroyed')
     if (destroyed.length > 0 || x.meta.available.buildings) {
       index.sources.destroyed = true
-      for (const e of destroyed) if (valid(e.attacker, n) && e.attacker !== e.owner) index.destroyed[e.attacker].push(e.tick)
+      for (const e of destroyed) if (e.type !== BUILDING_TYPE.SAPPER && valid(e.attacker, n) && e.attacker !== e.owner) index.destroyed[e.attacker].push(e.tick)
     }
   }
 
@@ -198,10 +254,41 @@ export interface ScoreboardView {
   sources: Record<string, string>
 }
 
-function resourceAt(x: HighlanderExtras, p: number, tick: number): { damage: number; healing: number } | null {
+// Damage and healing of the player resource summed over the rounds, aligned with its track.
+const resourceSums = new WeakMap<HighlanderExtras, { damage: Float64Array; healing: Float64Array }>()
+
+/** m_iDamage and m_iHealing hold the current round only (statsCurrentRound): each fall closes a round. */
+function runningTotal(t: HighlanderExtras['players']['resource'], values: ArrayLike<number>): Float64Array {
+  const out = new Float64Array(values.length)
+  for (let p = 0; p + 1 < t.offsets.length; p++) {
+    let closed = 0
+    for (let i = t.offsets[p]; i < t.offsets[p + 1]; i++) {
+      if (i > t.offsets[p] && values[i] < values[i - 1]) closed += values[i - 1]
+      out[i] = closed + values[i]
+    }
+  }
+  return out
+}
+
+function resourceAt(x: HighlanderExtras, p: number, from: number, tick: number): { damage: number; heals: number } | null {
   const t = x.players.resource
   const i = trackIndexAt(t, p, tick)
-  return i < 0 ? null : { damage: t.damage[i], healing: t.healing[i] }
+  if (i < 0) return null
+  let sums = resourceSums.get(x)
+  if (!sums) resourceSums.set(x, (sums = { damage: runningTotal(t, t.damage), healing: runningTotal(t, t.healing) }))
+  // At `from` the props still show the round before: the game sends them once a second
+  const k = from > 0 ? trackIndexAt(t, p, from) : -1
+  return {
+    damage: sums.damage[i] - (k >= 0 ? sums.damage[k] : 0),
+    heals: sums.healing[i] - (k >= 0 ? sums.healing[k] : 0),
+  }
+}
+
+/** Damage and healing of the match so far: the game's own totals, else the player resource's; null without data. */
+export function damageAndHealsAt(demo: AsyncParser, x: HighlanderExtras, p: number, tick: number): { damage: number; heals: number } | null {
+  const scoring = x.meta.available.scoring && hasLocalTables(x, p) ? scoringAt(x, p, tick) : null
+  if (scoring) return scoring
+  return x.meta.available.resource ? resourceAt(x, p, countsFrom(scoreIndex(demo, x), tick), tick) : null
 }
 
 const ROSTER_STEP = 33
@@ -254,13 +341,14 @@ export function scoreboardAt(demo: AsyncParser, x: HighlanderExtras | undefined,
     { team: 3, rows: [] },
     { team: 2, rows: [] },
   ]
-  const at = (list: number[]) => countAtOrBefore(list, tick)
+  const from = countsFrom(index, tick)
+  const at = (list: number[] | undefined) => countBetween(list, from, tick)
   const roster = rosterAt(demo, tick)
   for (const player of roster.players) {
     const p = demo.playerIndexOfEntity(player.user.entityId)
     if (p < 0) continue
     const scoring = x && scoringOk && hasLocalTables(x, p) ? scoringAt(x, p, tick) : null
-    const resource = x && resourceOk ? resourceAt(x, p, tick) : null
+    const totals = x ? damageAndHealsAt(demo, x, p, tick) : null
     const row: ScoreRow = {
       entityId: player.user.entityId,
       p,
@@ -268,16 +356,16 @@ export function scoreboardAt(demo: AsyncParser, x: HighlanderExtras | undefined,
       classId: player.classId,
       // the end-of-demo roster (rosterAt) lists a finished match: nobody is shown as dead there
       alive: roster.tick !== tick || player.health > 0,
-      kills: at(index.kills[p] ?? []),
-      assists: at(index.assists[p] ?? []),
-      deaths: at(index.deaths[p] ?? []),
-      damage: scoring ? scoring.damage : resource ? resource.damage : null,
-      heals: scoring ? scoring.heals : resource ? resource.healing : null,
-      ubers: at(index.ubers[p] ?? []),
-      backstabs: at(index.backstabs[p] ?? []),
-      headshots: at(index.headshots[p] ?? []),
-      caps: scoring ? scoring.caps : at(index.caps[p] ?? []),
-      destroyed: at(index.destroyed[p] ?? []),
+      kills: at(index.kills[p]),
+      assists: at(index.assists[p]),
+      deaths: at(index.deaths[p]),
+      damage: totals ? totals.damage : null,
+      heals: totals ? totals.heals : null,
+      ubers: at(index.ubers[p]),
+      backstabs: at(index.backstabs[p]),
+      headshots: at(index.headshots[p]),
+      caps: scoring ? scoring.caps : at(index.caps[p]),
+      destroyed: at(index.destroyed[p]),
       classes: (index.classes[p] ?? []).filter(c => c.tick <= tick).map(c => c.cls),
     }
     if (row.classes.length === 0 && player.classId >= 1) row.classes.push(player.classId)
@@ -309,9 +397,10 @@ export function scoreboardAt(demo: AsyncParser, x: HighlanderExtras | undefined,
 /** K / A / D of one player at the tick, for the player-list tooltip. */
 export function kadAt(demo: AsyncParser, x: HighlanderExtras | undefined, p: number, tick: number): { kills: number; assists: number; deaths: number } {
   const index = scoreIndex(demo, x)
+  const from = countsFrom(index, tick)
   return {
-    kills: countAtOrBefore(index.kills[p] ?? [], tick),
-    assists: countAtOrBefore(index.assists[p] ?? [], tick),
-    deaths: countAtOrBefore(index.deaths[p] ?? [], tick),
+    kills: countBetween(index.kills[p], from, tick),
+    assists: countBetween(index.assists[p], from, tick),
+    deaths: countBetween(index.deaths[p], from, tick),
   }
 }

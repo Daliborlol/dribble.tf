@@ -2,6 +2,7 @@
 // The markers are the ones PlaybackPanel draws (objectives/timelineModel.ts), filtered by the enabled
 // categories; marker ticks are playback ticks.
 
+import type { AsyncParser } from '@components/Analyse/Data/AsyncParser'
 import { addEventHistoryAction, goToTickAction } from '@zus/actions'
 import { getState, useInstance } from '@zus/store'
 import { enabledTimelineMarkers, type TimelineMarker } from '@highlander/objectives/timelineModel'
@@ -32,10 +33,22 @@ export function timelineMarkerFrom(markers: TimelineMarker[], tick: number, dire
   return null
 }
 
+/** Tick of the last marker jumped to, per demo. */
+const lastJump = new WeakMap<AsyncParser, number>()
+
 /** Seek to the next (1) or previous (-1) marker of an enabled timeline category. */
 export function jumpToTimelineMarker(direction: 1 | -1): void {
-  const marker = timelineMarkerFrom(activeTimelineMarkers(), getState().playback.tick, direction)
+  const demo = useInstance.getState().parsedDemo
+  if (!demo) return
+  const { tick, playing, speed } = getState().playback
+  // Playback leaves a marker behind at once: for a second of real time after a jump, `[` steps back from the marker
+  // it went to instead of returning to it
+  const last = lastJump.get(demo)
+  const passed = last !== undefined ? (tick - last) * (demo.intervalPerTick || 0.015) : -1
+  const from = direction < 0 && playing && last !== undefined && passed >= 0 && passed <= speed ? last : tick
+  const marker = timelineMarkerFrom(activeTimelineMarkers(), from, direction)
   if (!marker) return
+  lastJump.set(demo, marker.tick)
   goToTickAction(marker.tick)
   addEventHistoryAction('timelineMarker', marker.text)
 }

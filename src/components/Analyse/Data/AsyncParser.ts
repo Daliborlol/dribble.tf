@@ -155,7 +155,7 @@ export interface CachedDemo {
   world: World
   nextMappedPlayer: number
   entityPlayerMap: Map<number, PlayerRef>
-  now: number
+  now: number // when the worker posted it, in epoch ms: comparable across threads
   perf?: ParserPerformanceStats
   fileBuffer?: ArrayBuffer // the input file, handed back by the worker
   parserFallback?: ParserFallbackInfo // set when the fallback parse replaced parser2
@@ -333,7 +333,7 @@ export class AsyncParser {
 
           // Compute transfer time (worker posted at cachedData.now)
           if (cachedData.perf) {
-            cachedData.perf.transferMs = performance.now() - cachedData.now
+            cachedData.perf.transferMs = Math.max(0, performance.timeOrigin + performance.now() - cachedData.now)
           }
           if (fallbackFailure) cachedData.parserFallbackFailure = fallbackFailure
 
@@ -384,7 +384,7 @@ export class AsyncParser {
     }
 
     // fake teams in 1v1 ffa
-    if (players.length === 2 && players[0].teamId === 0 && players[0].teamId === 0) {
+    if (players.length === 2 && players[0].teamId === 0 && players[1].teamId === 0) {
       players[0].teamId = 2
       players[0].team = 'red'
       players[1].teamId = 3

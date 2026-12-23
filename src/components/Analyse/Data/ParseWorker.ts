@@ -533,7 +533,7 @@ onmessage = async (event: MessageEvent) => {
       world,
       nextMappedPlayer,
       entityPlayerMap,
-      now: performance.now(),
+      now: performance.timeOrigin + performance.now(),
       perf,
       // wasm-bindgen copied the file into the wasm heap, so hand the buffer back (no copy on the main thread)
       fileBuffer: buffer,

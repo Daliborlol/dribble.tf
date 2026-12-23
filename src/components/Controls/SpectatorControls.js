@@ -108,7 +108,10 @@ export class SpectatorControls {
     // Can use this function if wanna enable/disable via hold instead of toggle
   }
   _processKeyEvent(event) {
-    this._processKey(event.keyCode, event.type === 'keydown')
+    const isPressed = event.type === 'keydown'
+    // Ctrl+D, Cmd+S and so on belong to the browser, and macOS sends no keyup for a letter released under Cmd
+    if (isPressed && (event.ctrlKey || event.metaKey || event.altKey)) return
+    this._processKey(event.keyCode, isPressed)
   }
   _processKey(key, isPressed) {
     const { press } = this._keyState

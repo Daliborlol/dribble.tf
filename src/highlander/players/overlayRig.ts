@@ -187,8 +187,8 @@ const STUN = { z: 92, radius: 10, zUnderPlate: 64, radiusUnderPlate: 12 }
  * Marked-for-death skull: 18 units at the contract's z 100 without nameplates. A nameplate grows upwards from
  * ActorDimensions.z * 0.85 (Actors.tsx, LEGACY_EYE_HEIGHT is ActorDimensions.z) and would cover it, so under a
  * plate the skull hangs from the plate's lower edge, right of the head. The sprite centre offsets it in screen
- * space, which clears the plate from every camera angle. (Plates with the Highlander items show a MARKED tag with
- * a skull instead, and computeOverlays then draws no skull at all.)
+ * space, which clears the plate from every camera angle. (Where every plate shows a lasting MARKED tag with a skull
+ * instead, computeOverlays draws no skull at all.)
  */
 const SKULL = { size: 18, z: 100, plateZ: LEGACY_EYE_HEIGHT * 0.85, centerUnderPlate: [-0.75, 1.05] as const }
 

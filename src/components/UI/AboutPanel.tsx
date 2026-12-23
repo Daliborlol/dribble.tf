@@ -5,7 +5,7 @@ import * as Tooltip from '@radix-ui/react-tooltip'
 import { TogglePanel, TogglePanelButton } from '@components/UI/Shared/TogglePanel'
 import { FaTrashIcon, TiInfoLargeIcon } from '@components/Misc/Icons'
 
-import { getState, useStore } from '@zus/store'
+import { getState, useInstance, useStore } from '@zus/store'
 import {
   toggleUIPanelAction,
   onUploadDemoAction,
@@ -13,6 +13,7 @@ import {
   goToTickAction,
   loadEmptySceneMapAction,
 } from '@zus/actions'
+import { getDemoBookmarksKey } from '@utils/bookmarks'
 import { getAsset } from '@utils/misc'
 import { loadUrlDemoAction } from '@utils/embed'
 import { openMatchLink } from '@utils/matchLink'
@@ -81,6 +82,7 @@ const formatTime = (ticks: number) => getDurationFromTicks(ticks).formatted
 /** The demos this browser keeps (@utils/recentDemos), opened again where playback was left. */
 const RecentDemos = ({ isOpen }: { isOpen: boolean }) => {
   const isEnabled = useStore(state => state.settings.ui.recentDemos)
+  const parsedDemo = useInstance(state => state.parsedDemo)
   const [demos, setDemos] = useState<RecentDemo[]>([])
 
   const readDemos = async () => setDemos(await listRecentDemos())
@@ -90,6 +92,8 @@ const RecentDemos = ({ isOpen }: { isOpen: boolean }) => {
   }, [isOpen, isEnabled])
 
   if (demos.length === 0) return null
+
+  const openKey = parsedDemo && getDemoBookmarksKey(parsedDemo)
 
   // No width of its own: a long file name is cut and does not widen the panel
   return (
@@ -111,7 +115,8 @@ const RecentDemos = ({ isOpen }: { isOpen: boolean }) => {
           >
             <div className="truncate text-sm">{name}</div>
             <div className="truncate text-xs text-white/50">
-              {map} &middot; {left && `${formatTime(left.tick)} / `}
+              {map} &middot; {key === openKey && <span className="text-white">open &middot; </span>}
+              {left && `${formatTime(left.tick)} / `}
               {formatTime(ticks)} &middot; {formatSize(bytes)}
             </div>
           </button>

@@ -14,7 +14,13 @@ import { focusMainCanvasIfIdle } from '@utils/misc'
 import { SavedBookmarks, changeSavedBookmarks, getDemoBookmarksKey } from '@utils/bookmarks'
 import { getMapFolder } from '@utils/mapAssets'
 import { isDemoFile, readDemoMap } from '@utils/demoFile'
-import { DemoSource, leaveRecentDemo, readRecentDemo, saveRecentDemo } from '@utils/recentDemos'
+import {
+  DemoSource,
+  getHeldTick,
+  leaveRecentDemo,
+  readRecentDemo,
+  saveRecentDemo,
+} from '@utils/recentDemos'
 import { getDemoPageUrl } from '@utils/matchLink'
 import { clearNotice, reportError } from '@utils/notice'
 import {
@@ -100,6 +106,15 @@ export const onUploadDemoAction = async (files: File[]) => {
 export const openRecentDemoAction = async (key: string) => {
   const load = beginDemoLoad()
   clearNotice()
+
+  // The one on screen is not loaded again, unless its extras failed: their notice asks for that
+  const { parsedDemo, extrasStatus } = useInstance.getState()
+  if (parsedDemo && getDemoBookmarksKey(parsedDemo) === key && extrasStatus !== 'error') {
+    toggleUIPanelAction('About', false)
+    const heldTick = getHeldTick(parsedDemo)
+    if (heldTick) goToTickAction(heldTick)
+    return
+  }
 
   let kept: Awaited<ReturnType<typeof readRecentDemo>>
   try {

@@ -204,6 +204,13 @@ export const leaveRecentDemo = () => {
   window.clearInterval(noteTimer)
 }
 
+/** The tick an older viewing of the demo on screen left, until this one replaces it. */
+export const getHeldTick = (demo: AsyncParser) => {
+  notePlayback()
+  if (!watched?.held || watched.key !== getDemoBookmarksKey(demo)) return undefined
+  return watched.held.demoTick - demo.startDemoTick
+}
+
 /** The tick a demo that has just loaded was left at. */
 export const getLeftTick = async (demo: AsyncParser) => {
   const key = getDemoBookmarksKey(demo)

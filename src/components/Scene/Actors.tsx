@@ -750,7 +750,7 @@ const ActorNameplate = React.memo((props: ActorNameplateProps) => {
   )
   const position = useMemo(() => [0, 0, z] as [number, number, number], [z])
   return (
-    <PlateHtml entityId={content.entityId} ref={plateRef} name="html" className="pointer-events-none select-none" style={PLATE_STYLE} position={position}>
+    <PlateHtml entityId={content.entityId} ref={plateRef} name="html" className="hud-part pointer-events-none select-none" style={PLATE_STYLE} position={position}>
       <PlateContent {...content} settings={settings} />
     </PlateHtml>
   )

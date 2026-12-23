@@ -10,7 +10,7 @@ import React, { useEffect, useMemo } from 'react'
 import * as THREE from 'three'
 import { useFrame } from '@react-three/fiber'
 
-import { useInstance } from '@zus/store'
+import { getState, useInstance } from '@zus/store'
 import { hitsTakenAt } from '@highlander/combat/hurtSource'
 import { frameTime, readyExtras, type FrameTime } from '@highlander/combat/time'
 import { registerHlProbe } from '@highlander/debug'
@@ -132,6 +132,7 @@ export const DamageDirectionLayer = React.memo(() => {
   useFrame(({ camera, size }) => {
     if (!mesh) return
     mesh.visible = false
+    if (getState().ui.hudHidden) return
     const { parsedDemo } = useInstance.getState()
     const x = readyExtras()
     frameTime(_time)

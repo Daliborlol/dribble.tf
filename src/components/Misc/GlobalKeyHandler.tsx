@@ -7,8 +7,10 @@ import {
   deleteSelectedStickerAction,
   popUIPanelAction,
   redoStickersAction,
+  setHudHiddenAction,
   setStickersPanelOpenAction,
   toggleMapCenterPickerAction,
+  toggleShortcutsAction,
   toggleUIDrawingAction,
   undoStickersAction,
 } from '@zus/actions'
@@ -61,9 +63,17 @@ export const GlobalKeyHandler = () => {
         const key = keycode(event)
         if (event.altKey || ((event.ctrlKey || event.metaKey) && key !== 'z')) return
 
+        // By its character: every layout has it on another key
+        if (event.key === '?') {
+          if (!event.repeat) toggleShortcutsAction()
+          return
+        }
+
         switch (key) {
           case 'esc':
-            if (mapCenterPickerActive) {
+            if (getState().ui.hudHidden) {
+              setHudHiddenAction(false) // First: what Esc closes otherwise is hidden with it
+            } else if (mapCenterPickerActive) {
               toggleMapCenterPickerAction(false)
             } else if (activePanels.length > 0) {
               popPanel()
@@ -86,7 +96,17 @@ export const GlobalKeyHandler = () => {
 
           case 'g':
             if (event.repeat) break
-            setStickersPanelOpenAction(!drawing.stickersPanelOpen)
+            if (getState().ui.hudHidden) {
+              setHudHiddenAction(false) // The palette is part of the HUD
+              setStickersPanelOpenAction(true)
+            } else {
+              setStickersPanelOpenAction(!drawing.stickersPanelOpen)
+            }
+            break
+
+          case 'u':
+            if (event.repeat) break
+            setHudHiddenAction(!getState().ui.hudHidden)
             break
 
           case 'c':

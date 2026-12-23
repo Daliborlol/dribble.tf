@@ -23,6 +23,7 @@ import {
   SavedSetup,
   SavedSetupCamera,
   SceneMode,
+  SettingsTab,
   UIPanelType,
 } from '@constants/types'
 import { DrawingState, createInitialDrawingState } from './drawing'
@@ -273,6 +274,9 @@ export type StoreState = {
   bookmarks: number[]
   ui: {
     activePanels: UIPanelType[]
+    settingsTab: SettingsTab
+    keysShown: boolean // key ?: the settings show the Keys tab, and settingsTab again the next time they open
+    hudHidden: boolean // key U; not a setting, so a reload always brings the HUD back
   }
   eventHistory: {
     type: string
@@ -370,6 +374,9 @@ export const initialState: StoreState = {
 
   ui: {
     activePanels: [UIPanelType.ABOUT],
+    settingsTab: 'hud',
+    keysShown: false,
+    hudHidden: false,
   },
 
   eventHistory: [],

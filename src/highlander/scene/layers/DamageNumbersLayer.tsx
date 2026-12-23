@@ -15,7 +15,7 @@ import * as THREE from 'three'
 import { useFrame } from '@react-three/fiber'
 
 import type { AsyncParser } from '@components/Analyse/Data/AsyncParser'
-import { useInstance } from '@zus/store'
+import { getState, useInstance } from '@zus/store'
 import { frameTime, readyExtras, type FrameTime } from '@highlander/combat/time'
 import { registerHlProbe } from '@highlander/debug'
 import { medigunAt } from '@highlander/extras/getters'
@@ -271,7 +271,7 @@ export const DamageNumbersLayer = React.memo(() => {
     frameTime(_time)
     const subject = getPovSubject(_time.tick)
     const numbers =
-      x && parsedDemo && subject && subject.p >= 0
+      x && parsedDemo && subject && subject.p >= 0 && !getState().ui.hudHidden
         ? damageNumbersAt(x, parsedDemo, subject.p, _time.tickF, getHlSetting<number>('pov.damageBatchSeconds'))
         : null
     if (!numbers?.length) {

@@ -36,6 +36,7 @@ import {
   SavedSetup,
   SETUP_STORAGE_VERSION,
   SceneMode,
+  SettingsTab,
   StickerDefinition,
   StickerAnnotation,
   UIPanelType,
@@ -1056,6 +1057,52 @@ export const toggleUIPanelAction = async (name: UIPanelType, active?: boolean) =
 export const popUIPanelAction = async () => {
   try {
     dispatch({ type: 'POP_UI_PANEL' })
+  } catch (error) {
+    console.error(error)
+  }
+}
+
+export const setSettingsTabAction = async (tab: SettingsTab) => {
+  try {
+    dispatch({ type: 'SET_SETTINGS_TAB', payload: tab })
+  } catch (error) {
+    console.error(error)
+  }
+}
+
+/** Opens the settings on the Keys tab, or closes them when that is what they show. */
+export const toggleShortcutsAction = async () => {
+  try {
+    const { activePanels, settingsTab, keysShown, hudHidden } = getState().ui
+    const isShowing =
+      !hudHidden &&
+      activePanels.includes(UIPanelType.SETTINGS) &&
+      (keysShown || settingsTab === 'keys')
+
+    if (isShowing) {
+      dispatch({ type: 'SET_UI_PANEL_INACTIVE', payload: { name: UIPanelType.SETTINGS } })
+      return
+    }
+
+    // The spectator camera holds the cursor that scrolls the list
+    if (document.pointerLockElement) document.exitPointerLock()
+    // The brush's canvas lies over every panel
+    if (getState().drawing.enabled) toggleUIDrawingAction(false)
+
+    without(activePanels, UIPanelType.SETTINGS).forEach(name =>
+      dispatch({ type: 'SET_UI_PANEL_INACTIVE', payload: { name } })
+    )
+    dispatch({ type: 'SET_UI_PANEL_ACTIVE', payload: { name: UIPanelType.SETTINGS, keys: true } })
+  } catch (error) {
+    console.error(error)
+  }
+}
+
+export const setHudHiddenAction = async (hidden: boolean) => {
+  try {
+    // Tab still opens the scoreboard over a hidden HUD, so one that a click left open has to close
+    if (hidden) useInstance.getState().setScoreboardOpen(false)
+    dispatch({ type: 'SET_HUD_HIDDEN', payload: hidden })
   } catch (error) {
     console.error(error)
   }

@@ -129,7 +129,7 @@ export const FaultNotice = () => {
   if (list.length === 0) return null
 
   return (
-    <div className="ui-layer pointer-events-none items-start justify-center">
+    <div className="ui-layer hud-keep pointer-events-none items-start justify-center">
       <div
         role="alert"
         className="mt-[22vh] w-[min(26rem,calc(100vw-2rem))] rounded-2xl bg-pp-panel/90 px-5 py-4 text-sm"

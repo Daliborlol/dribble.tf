@@ -130,7 +130,8 @@ export const PickupItems = React.memo(() => {
   const wantMeta = !!x && (!x.meta.available.pickups || (mapState === 'ready' && pipeline === 'bsp-to-glb'))
   const meta = useMapMeta(wantMeta ? map : '')
   const lastTickF = useRef(NaN)
-  const rings = useHlSetting<boolean>('view.respawnRings') !== false
+  const hudHidden = useStore(s => s.ui.hudHidden)
+  const rings = useHlSetting<boolean>('view.respawnRings') !== false && !hudHidden
   const ringsOn = useRef(rings)
   useEffect(() => {
     if (ringsOn.current === rings) return

@@ -14,6 +14,7 @@ import {
   SpectatorCameraTipPanel,
   RtsCameraTipPanel,
 } from '@components/UI/CameraTipPanels'
+import { HudHidden } from '@components/UI/HudHidden'
 
 import { useStore, useInstance } from '@zus/store'
 import { applySetupAction } from '@zus/actions'
@@ -67,7 +68,7 @@ const Viewer = () => {
 
       {/* Downloads overlay */}
       {loadingDownloads.length > 0 && (
-        <div className="ui-layer m-4 items-start justify-center">
+        <div className="ui-layer hud-keep m-4 items-start justify-center">
           <div className="flex flex-col gap-2">
             {loadingDownloads.map(download => (
               <motion.div
@@ -108,7 +109,7 @@ const Viewer = () => {
       )}
 
       {/* Parsing demo overlay */}
-      <div className="ui-layer top-20 items-start justify-center">
+      <div className="ui-layer hud-keep top-20 items-start justify-center">
         <motion.div
           className="pointer-events-none inline-flex rounded-lg bg-pp-panel/80 px-5 py-2"
           animate={parser.status === 'loading' ? { opacity: 1, y: 0 } : { opacity: 0, y: -20 }}
@@ -132,14 +133,16 @@ const Viewer = () => {
       )}
 
       {/* Drawing overlay */}
-      <div className="ui-layer">
+      <div className="ui-layer hud-keep">
         <DemoDrawing />
       </div>
 
       {/* Dropzone overlay */}
-      <div className="ui-layer">
+      <div className="ui-layer hud-keep">
         <DemoDropzone />
       </div>
+
+      <HudHidden />
     </div>
   )
 }

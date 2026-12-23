@@ -42,6 +42,23 @@ export const Option = ({
 )
 
 //
+// ─── SECTION TITLE ──────────────────────────────────────────────────────────────
+//
+
+export const SectionTitle = ({
+  keyCode,
+  children,
+}: {
+  keyCode?: string
+  children: React.ReactNode
+}) => (
+  <div className="mb-4 mt-10 text-xs font-black uppercase first:mt-0">
+    <span className="opacity-60">{children}</span>
+    {!!keyCode && <kbd className="ml-2 font-normal">{keyCode}</kbd>}
+  </div>
+)
+
+//
 // ─── SLIDER OPTION ──────────────────────────────────────────────────────────────
 //
 

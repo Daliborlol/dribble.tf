@@ -14,6 +14,7 @@ import {
   cloneSetupStickers,
   createSetupId,
   deserializeSetupFromShareToken,
+  getSetupInScene,
   normalizeStoredSetups,
   parseSetupHash,
   removeSetup,
@@ -713,6 +714,7 @@ export const captureCurrentSetupAction = async (name: string): Promise<SavedSetu
       version: SETUP_STORAGE_VERSION,
       name: trimmedName,
       map: getState().scene.map,
+      origin: getState().scene.bounds.min.toArray(),
       camera: cloneSetupCamera(camera),
       stickers: cloneSetupStickers(getState().drawing.stickerHistory.present),
       createdAt: timestamp,
@@ -773,6 +775,7 @@ export const updateSetupFromCurrentAction = async (id: string) => {
     const nextSetup: SavedSetup = {
       ...existingSetup,
       map: getState().scene.map,
+      origin: getState().scene.bounds.min.toArray(),
       camera: cloneSetupCamera(camera),
       stickers: cloneSetupStickers(getState().drawing.stickerHistory.present),
       updatedAt: Date.now(),
@@ -817,16 +820,17 @@ export const applySetupAction = async (
 
     if (parsedDemo || currentMap !== setup.map) {
       await loadEmptySceneMapAction(setup.map)
+
+      if (getState().scene.map !== setup.map) {
+        dispatch({ type: 'CLEAR_PENDING_SHARED_SETUP' })
+        return false
+      }
     }
 
-    dispatch({
-      type: 'APPLY_SETUP_STICKERS',
-      payload: {
-        stickers: cloneSetupStickers(setup.stickers),
-        name: setup.name,
-      },
-    })
-    setupCameraBridge.apply(cloneSetupCamera(setup.camera))
+    const { camera, stickers } = getSetupInScene(setup, getState().scene.bounds.min)
+
+    dispatch({ type: 'APPLY_SETUP_STICKERS', payload: { stickers, name: setup.name } })
+    setupCameraBridge.apply(camera)
     dispatch({ type: 'CLEAR_PENDING_SHARED_SETUP' })
 
     addEventHistoryAction(options.fromShared ? 'loadSharedSetup' : 'loadSetup', setup.name)

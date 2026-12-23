@@ -38,7 +38,10 @@ interface InstancedPair {
 
 interface BatchSide {
   meshes: THREE.Mesh[]
-  /** Per mesh: indices sorted by (row, level), and the [start, count] of each (row x 2 + level) in it. */
+  /**
+   * Per mesh: indices sorted by (row, level), and the [start, count] of each (row x 2 + level) in it. With
+   * multi-draw this may be the geometry's own index array, so it is read only.
+   */
   sorted: Uint32Array[]
   ranges: Int32Array[]
   /** Per mesh: the local bounds of each row's vertices (min x, y, z, max x, y, z; empty rows stay inverted). */
@@ -111,7 +114,7 @@ function instancedSide(node: THREE.Object3D): InstancedSide {
   }
 }
 
-function batchSide(node: THREE.Object3D, rowCount: number): BatchSide {
+function batchSide(node: THREE.Object3D, rowCount: number, shareIndex: boolean): BatchSide {
   const meshes = meshesUnder(node).filter(mesh => mesh.geometry.index && mesh.geometry.attributes._prop)
   const sorted: Uint32Array[] = []
   const ranges: Int32Array[] = []
@@ -121,7 +124,8 @@ function batchSide(node: THREE.Object3D, rowCount: number): BatchSide {
     // The runtime bake (propBatch.ts) writes the index already sorted, with its ranges and row bounds.
     const layout = mesh.userData.dribbleLodLayout as LodLayout | undefined
     if (layout && layout.ranges.length === slots * 2 && layout.boxes.length === rowCount * 6) {
-      sorted.push(Uint32Array.from(mesh.geometry.index!.array as ArrayLike<number>))
+      const index = mesh.geometry.index!.array as ArrayLike<number>
+      sorted.push(shareIndex && index instanceof Uint32Array ? index : Uint32Array.from(index))
       ranges.push(layout.ranges)
       boxes.push(layout.boxes)
       continue
@@ -274,7 +278,7 @@ export class PropLodController {
         const pair: BatchPair = {
           kind: 'batch',
           rows,
-          near: batchSide(near, rows.length),
+          near: batchSide(near, rows.length, !!this.multiDrawExt), // only writeBatch rewrites the index
           far: null,
           level: new Int8Array(rows.length).fill(-2),
           writtenLevel: new Int8Array(rows.length).fill(-2),

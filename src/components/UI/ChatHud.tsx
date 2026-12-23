@@ -204,6 +204,11 @@ const chatOpacity = (entryTick: number, tick: number, intervalPerTick: number) =
 }
 
 export const ChatHud = (props: ChatHudProps) => {
+  const showChat = useStore(state => state.settings.ui.showChat)
+  return showChat && !isMobile ? <ChatLines {...props} /> : null
+}
+
+const ChatLines = (props: ChatHudProps) => {
   const { parser } = props
 
   const intervalPerTick = parser.intervalPerTick ?? 0.015
@@ -218,7 +223,7 @@ export const ChatHud = (props: ChatHudProps) => {
   const tick = getState().playback.tick
   const visible = getVisibleChat(parser.chat ?? [], tick, intervalPerTick)
 
-  if (!visible.length || isMobile) {
+  if (!visible.length) {
     return null
   }
 

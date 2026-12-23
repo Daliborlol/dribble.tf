@@ -257,6 +257,7 @@ export type StoreState = {
       playerOutlines: boolean
       antialias: boolean
       showStats: boolean
+      showChat: boolean
       showSkybox: boolean
       viewDistance: number
       killfeedSeekBuffer: number
@@ -351,6 +352,7 @@ export const initialState: StoreState = {
       playerOutlines: false,
       antialias: true,
       showStats: true,
+      showChat: true,
       showSkybox: true,
       viewDistance: 15000,
       killfeedSeekBuffer: 2,

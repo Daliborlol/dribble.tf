@@ -9,9 +9,9 @@ import { ActorDimensions } from '@components/Scene/Actors'
 
 import mapChunkingConfig from '@constants/mapChunking.json'
 import { MapVisibilityMetadata } from '@constants/types'
-import { addDownloadAction, updateDownloadAction } from '@zus/actions'
-import { getState, useInstance, useStore } from '@zus/store'
+import { useInstance, useStore } from '@zus/store'
 import { getMapVisibilityUrl } from '@utils/game'
+import { dropOtherMapModels, loadMapModel } from '@utils/mapDownload'
 import {
   MapConversion,
   fetchMapConversion,
@@ -180,14 +180,15 @@ export const World = (props: WorldProps) => {
     }
   }, [map])
 
-  // Load the map model. bsp-to-glb maps (conversion.json pipeline) load files.model with the meshopt
-  // decoder plus the lightmap atlas; older maps load textured_compressed.glb. Failures end in
+  // Load the map model. bsp-to-glb maps (conversion.json pipeline) load files.model plus the lightmap
+  // atlas; older maps load textured_compressed.glb. Failures end in
   // mapStatus 'missing' or 'error', which MapNotice shows (no blocking alerts).
   useEffect(() => {
     const requestId = ++mapLoadRequestIdRef.current
     const isStale = () => requestId !== mapLoadRequestIdRef.current
     const { setMapStatus } = useInstance.getState()
     const folder = getMapFolder(map)
+    dropOtherMapModels(folder)
 
     if (!folder) {
       setMapStatus({ state: 'missing', message: `No converted geometry for ${map}` })
@@ -233,11 +234,11 @@ export const World = (props: WorldProps) => {
       const lightmapFile = pipeline === 'bsp-to-glb' ? conversion?.lightmap?.file : undefined
       const lightmapUrl = lightmapFile ? getMapFileUrl(map, lightmapFile) : undefined
       const [gltf, lightmap] = await Promise.all([
-        loadGLTF(
+        loadMapModel(
+          folder,
           modelUrl,
-          `${map} (${pipeline === 'bsp-to-glb' ? 'geometry' : 'textured'})`,
-          pipeline === 'bsp-to-glb'
-        ),
+          `${map} (${pipeline === 'bsp-to-glb' ? 'geometry' : 'textured'})`
+        ).then(bytes => (isStale() ? null : parseMapModel(bytes, modelUrl))),
         lightmapUrl
           ? loadLightmap(lightmapUrl, conversion?.lightmap?.uvChannel ?? 0)
           : Promise.resolve(null),
@@ -776,41 +777,12 @@ function getClusterIndexForWorldPoint(
 
 // Useful resource: https://github.com/donmccurdy/three-gltf-viewer/blob/master/src/viewer.js
 
-function loadGLTF(url: string, name?: string, meshopt = false) {
-  return new Promise<GLTF>((resolve, reject) => {
-    try {
-      const gltfLoader = new GLTFLoader().setCrossOrigin('anonymous')
-      // bsp-to-glb maps are EXT_meshopt_compression + KHR_mesh_quantization
-      if (meshopt) gltfLoader.setMeshoptDecoder(MeshoptDecoder)
-
-      const onLoad = (gltf: GLTF) => {
-        resolve(gltf)
-      }
-
-      const onProgress = (xhr: ProgressEvent) => {
-        // TODO: The lengthComputable seems to be false after being deployed to
-        // Netlify. This may be due to some content headers needing to be set:
-        // https://community.netlify.com/t/progressevent-total-is-0-for-asset-on-deployed-site-but-works-in-local-environment/3747
-
-        const fileDownload = getState().downloads.get(url)
-        if (!fileDownload) addDownloadAction({ type: 'map', name: name ?? url, url: url })
-
-        if (xhr.lengthComputable) {
-          const percentComplete = (xhr.loaded / xhr.total) * 100
-          updateDownloadAction(url, { progress: percentComplete, size: xhr.total })
-        }
-      }
-
-      const onError = (error: unknown) => {
-        reject(error)
-      }
-
-      gltfLoader.load(url, onLoad, onProgress, onError)
-    } catch (error) {
-      console.error(error)
-      reject(error)
-    }
-  })
+// Every map GLB, old and new, is EXT_meshopt_compression + KHR_mesh_quantization.
+function parseMapModel(bytes: ArrayBuffer, url: string): Promise<GLTF> {
+  return new GLTFLoader()
+    .setCrossOrigin('anonymous')
+    .setMeshoptDecoder(MeshoptDecoder)
+    .parseAsync(bytes, THREE.LoaderUtils.extractUrlBase(url))
 }
 
 const canonicalJson = (value: unknown): string => {

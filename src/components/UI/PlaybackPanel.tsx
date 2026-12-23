@@ -1,4 +1,4 @@
-import React, { useLayoutEffect, useMemo, useRef, useState } from 'react'
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import * as Tooltip from '@radix-ui/react-tooltip'
 import * as Slider from '@radix-ui/react-slider'
 import { motion } from 'framer-motion'
@@ -571,6 +571,47 @@ const useTimelineLayers = (rounds: TimelineRound[], show: boolean): TimelineLaye
   )
 }
 
+/** Time and tick under the mouse, over the timeline. Its own component: it renders on every move over the bar. */
+const TimelineHover = ({
+  containerRef,
+  maxTicks,
+}: {
+  containerRef: React.RefObject<HTMLDivElement>
+  maxTicks: number
+}) => {
+  const [hover, setHover] = useState<{ x: number; tick: number } | null>(null)
+
+  useEffect(() => {
+    const container = containerRef.current
+    if (!container) return
+    const onMove = (event: PointerEvent) => {
+      if (event.pointerType !== 'mouse') return
+      const rect = container.getBoundingClientRect()
+      const fraction = Math.min(Math.max((event.clientX - rect.left) / rect.width, 0), 1)
+      setHover({ x: fraction * rect.width, tick: Math.round(1 + fraction * (maxTicks - 1)) })
+    }
+    const onLeave = () => setHover(null)
+    container.addEventListener('pointermove', onMove)
+    container.addEventListener('pointerleave', onLeave)
+    return () => {
+      container.removeEventListener('pointermove', onMove)
+      container.removeEventListener('pointerleave', onLeave)
+    }
+  }, [containerRef, maxTicks])
+
+  if (!hover) return null
+  return (
+    <div
+      className="pointer-events-none absolute bottom-[calc(50%+26px)] z-30 -translate-x-1/2 whitespace-nowrap rounded bg-black/85 px-1.5 text-xs tabular-nums"
+      style={{ left: hover.x }}
+      aria-hidden
+    >
+      {getDurationFromTicks(hover.tick).formatted}
+      <span className="ml-1.5 opacity-60">{hover.tick}</span>
+    </div>
+  )
+}
+
 const DurationText = React.memo(({ maxTicks }: { maxTicks: number }) => {
   const now = useStore(state => getDurationFromTicks(state.playback.tick).formatted)
   return (
@@ -649,6 +690,7 @@ export const PlaybackPanel = () => {
     [parsedDemo, highlander, extras]
   )
   const layers = useTimelineLayers(rounds, !isMobile && maxTicks > 1)
+  const timelineRef = useRef<HTMLDivElement>(null)
 
   return (
     <div className={cn('group relative m-4 max-w-full rounded-2xl px-6 py-2')}>
@@ -698,11 +740,13 @@ export const PlaybackPanel = () => {
       <div className={cn('-ml-[5%] mt-3 w-[110%]', !hasDemo && 'pointer-events-none opacity-40')}>
         {/* Timeline slider */}
 
-        <div className="relative">
+        <div className="relative" ref={timelineRef}>
           <TimelineSlider maxTicks={maxTicks} isMobile={isMobile} layers={layers} onSeek={seekFromPanel} />
 
           {/* Highlander timeline markers ([ and ] step through them) */}
           {!isMobile && <HlTimelineMarkers maxTicks={maxTicks} />}
+
+          {!isMobile && hasDemo && <TimelineHover containerRef={timelineRef} maxTicks={maxTicks} />}
 
           {/* Bookmark markers */}
           {bookmarks.map(bookmarkTick => (

@@ -22,8 +22,7 @@ export const CameraButton = () => {
   return (
     <TogglePanelButton
       className="flex-col gap-0.5"
-      aria-label={label}
-      title={label}
+      label={label}
       onClick={() => {
         changeControlsModeAction(next)
         focusMainCanvas()

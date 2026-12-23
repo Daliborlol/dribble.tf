@@ -13,7 +13,7 @@ import { fetchMapWorldBounds } from '@utils/game'
 import { focusMainCanvasIfIdle } from '@utils/misc'
 import { SavedBookmarks, changeSavedBookmarks, getDemoBookmarksKey } from '@utils/bookmarks'
 import { getMapFolder } from '@utils/mapAssets'
-import { isDemoFile, readDemoMap } from '@utils/demoFile'
+import { DEMO_HEADER_LENGTH, isDemoFile, readDemoMap } from '@utils/demoFile'
 import { clearNotice, reportError } from '@utils/notice'
 import {
   buildSetupShareUrl,
@@ -75,14 +75,27 @@ export const beginDemoLoad = (): AbortSignal => {
   return demoLoad.signal
 }
 
+const reportNoDemoFile = () =>
+  reportError("Couldn't load this demo", 'The file is not a SourceTV demo (.dem).')
+
+let uploads = 0
+
 export const onUploadDemoAction = async (files: File[]) => {
   const demoFile: File = files[0]
-  const load = beginDemoLoad()
+  const upload = ++uploads
+  let load: AbortSignal | undefined
   let fileBuffer: ArrayBuffer
 
   try {
+    // The header first: a file that is no demo or cannot be read must not stop a load in progress
+    const header = await demoFile.slice(0, DEMO_HEADER_LENGTH).arrayBuffer()
+    if (upload !== uploads) return
+    if (!isDemoFile(header)) return reportNoDemoFile()
+
+    load = beginDemoLoad()
     fileBuffer = await demoFile.arrayBuffer()
   } catch (error) {
+    if (load?.aborted) return
     console.error(error)
     reportError(
       "Couldn't load this demo",
@@ -103,7 +116,7 @@ export const openDemoFileAction = async (fileBuffer: ArrayBuffer, load: AbortSig
   if (load.aborted) return undefined
 
   if (!isDemoFile(fileBuffer)) {
-    reportError("Couldn't load this demo", 'The file is not a SourceTV demo (.dem).')
+    reportNoDemoFile()
     return undefined
   }
 

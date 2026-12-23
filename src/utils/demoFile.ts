@@ -5,6 +5,9 @@ const DEMO_MAGIC = 'HL2DEMO'
 const MAP_NAME_OFFSET = 536
 const MAP_NAME_LENGTH = 260
 
+/** The part of a file that isDemoFile and readDemoMap read. */
+export const DEMO_HEADER_LENGTH = MAP_NAME_OFFSET + MAP_NAME_LENGTH
+
 const readString = (buffer: ArrayBuffer, offset: number, length: number) => {
   const bytes = new Uint8Array(buffer, offset, length)
   const end = bytes.indexOf(0)
@@ -12,7 +15,7 @@ const readString = (buffer: ArrayBuffer, offset: number, length: number) => {
 }
 
 export const isDemoFile = (buffer: ArrayBuffer) =>
-  buffer.byteLength >= MAP_NAME_OFFSET + MAP_NAME_LENGTH &&
+  buffer.byteLength >= DEMO_HEADER_LENGTH &&
   readString(buffer, 0, DEMO_MAGIC.length) === DEMO_MAGIC
 
 /** The map a demo was played on, from its header. Only for a buffer that isDemoFile accepts. */

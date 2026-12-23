@@ -12,6 +12,7 @@ import type { AsyncParser } from '@components/Analyse/Data/AsyncParser'
 import { Vector } from '@components/Analyse/Data/Types'
 
 import { HealBeam } from '@components/Scene/HealBeam'
+import { motionSpan } from '@components/Scene/heldTicks'
 import { Nameplate } from '@components/Scene/Nameplate'
 import { CachedPlayer } from '@components/Analyse/Data/PlayerCache'
 
@@ -417,6 +418,7 @@ export const Actor = React.memo(({ demo, entityId }: { demo: AsyncParser; entity
   const nameplateRef = useRef<HTMLDivElement>(null)
   const nameplateApplied = useRef<{ element: HTMLDivElement | null; opacity: number }>({ element: null, opacity: 1 })
   const lastGoodViewAngles = useRef<Vector>({ x: 0, y: 0, z: 0 })
+  const span = useRef<{ demo: AsyncParser | null; tick: number; ticks: [number, number] }>({ demo: null, tick: -1, ticks: [0, 1] })
   const beamOrigin = useMemo(() => new THREE.Vector3(), [])
   const appliedEmissive = useRef(0)
 
@@ -558,49 +560,51 @@ export const Actor = React.memo(({ demo, entityId }: { demo: AsyncParser; entity
       applyEmissive(bodyRef.current, emissiveNow)
     }
 
-    // Resolve zero-valued view angles (parser bug) by falling back to last non-zero angles
-    const viewAngles = resolveViewAngles(row.viewAngles, lastGoodViewAngles)
-    let viewAnglesNext = next?.viewAngles ?? row.viewAngles
-    if (viewAnglesNext.x === 0 && viewAnglesNext.y === 0 && viewAnglesNext.z === 0) {
-      viewAnglesNext = viewAngles
-    }
-    const position = row.position
-    const positionNext = next?.position ?? row.position
-    // Source QAngle convention (degrees): x=pitch, y=yaw, z=roll
-    const pitchDeg = viewAngles.x
-    const yawDeg = viewAngles.y
-    const rollDeg = viewAngles.z
-
-    // Skip interpolation when disabled or paused
+    // The two ticks to draw him between: this one and the next, or the ends of a hold (a late command of his) while
+    // interpolating. Paused, or with interpolation off, tickF is the tick itself.
     const { playback, settings } = getState()
-    if (settings.scene.interpolateFrames === false || playback.playing === false) {
-      actorRef.current.position.set(position.x, position.y, position.z)
-      beamOrigin.copy(actorRef.current.position)
-      bodyRef.current.quaternion.copy(yawQuaternionFromDegrees(yawDeg))
-      playerAimRef.current.position.set(0, 0, getEyeHeight(entityId, row.classId, tick))
-      playerAimRef.current.quaternion.copy(
-        cameraQuaternionFromSourceAnglesDeg({ pitch: pitchDeg, yaw: yawDeg, roll: rollDeg })
-      )
-      return
+    let from = tick
+    let to = tick + 1
+    if (playback.playing && settings.scene.interpolateFrames !== false) {
+      if (span.current.demo !== demo || span.current.tick !== tick) {
+        span.current = { demo, tick, ticks: motionSpan(demo, demo.playerIndexOfEntity(entityId), tick) }
+      }
+      ;[from, to] = span.current.ticks
     }
+    const stateAt = (t: number): Pick<CachedPlayer, 'position' | 'viewAngles'> => {
+      if (t === tick) return row
+      if (t === tick + 1) return next ?? row
+      const { positionCache, viewAnglesCache } = demo.playerCache
+      const p = demo.playerIndexOfEntity(entityId)
+      return { position: positionCache.getPosition(p, t), viewAngles: viewAnglesCache.getAngles(p, t) }
+    }
+    const a = stateAt(from)
+    const b = stateAt(to)
 
-    _position.set(position.x, position.y, position.z)
-    _positionNext.set(positionNext.x, positionNext.y, positionNext.z)
+    _position.set(a.position.x, a.position.y, a.position.z)
+    _positionNext.set(b.position.x, b.position.y, b.position.z)
     // Across a teleport or respawn he stays where he was until the tick that has him at the new place
-    const lerpProgress = _position.distanceTo(_positionNext) > TELEPORT_PER_TICK ? 0 : tickF - tick
+    const lerpProgress = _position.distanceTo(_positionNext) > TELEPORT_PER_TICK * (to - from) ? 0 : (tickF - from) / (to - from)
 
     actorRef.current.position.copy(_position).lerp(_positionNext, lerpProgress)
     beamOrigin.copy(actorRef.current.position)
 
+    // Resolve zero-valued view angles (parser bug) by falling back to last non-zero angles
+    const viewAngles = resolveViewAngles(a.viewAngles, lastGoodViewAngles)
+    let viewAnglesNext = b.viewAngles
+    if (viewAnglesNext.x === 0 && viewAnglesNext.y === 0 && viewAnglesNext.z === 0) {
+      viewAnglesNext = viewAngles
+    }
+
     // Body: yaw-only quaternion
     bodyRef.current.quaternion
-      .copy(yawQuaternionFromDegrees(yawDeg))
+      .copy(yawQuaternionFromDegrees(viewAngles.y))
       .slerp(yawQuaternionFromDegrees(viewAnglesNext.y), lerpProgress)
 
-    // Aim/camera: full view angles
-    playerAimRef.current.position.set(0, 0, eyeHeightBetween(entityId, row.classId, tick, lerpProgress))
+    // Aim/camera: full view angles. Source QAngle convention (degrees): x=pitch, y=yaw, z=roll
+    playerAimRef.current.position.set(0, 0, eyeHeightBetween(entityId, row.classId, from, to, lerpProgress))
     playerAimRef.current.quaternion
-      .copy(cameraQuaternionFromSourceAnglesDeg({ pitch: pitchDeg, yaw: yawDeg, roll: rollDeg }))
+      .copy(cameraQuaternionFromSourceAnglesDeg({ pitch: viewAngles.x, yaw: viewAngles.y, roll: viewAngles.z }))
       .slerp(
         cameraQuaternionFromSourceAnglesDeg({
           pitch: viewAnglesNext.x,

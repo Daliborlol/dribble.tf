@@ -45,17 +45,19 @@ export function getEyeHeight(entityId: number, classId: number, tick: number): n
 }
 
 /**
- * The eye height at `tick` + `f` during playback, in step with the interpolated origin. Ducking in the air raises the
+ * The eye height `f` of the way from tick `from` to `to`, in step with the interpolated origin. Ducking in the air raises the
  * origin and lowers the eye in the same server update; if only one of them were interpolated the camera would jolt by
  * 20 units. The parser fills the origin linearly between snapshots while the height holds its last value, so the same
  * line for the height is its mean over the next snapshot interval.
  */
-export function eyeHeightBetween(entityId: number, classId: number, tick: number, f: number): number {
-  if (f <= 0) return getEyeHeight(entityId, classId, tick)
+export function eyeHeightBetween(entityId: number, classId: number, from: number, to: number, f: number): number {
+  const eye = getEyeHeight(entityId, classId, from)
+  if (f <= 0) return eye
+  if (to - from > 1) return eye + (getEyeHeight(entityId, classId, to) - eye) * f
   const { extras, extrasStatus } = useInstance.getState()
   const span = extras && extrasStatus === 'ready' ? Math.max(1, Math.round(extras.meta.snapshotInterval || 1)) : 1
-  let sum = (1 - f) * getEyeHeight(entityId, classId, tick) + f * getEyeHeight(entityId, classId, tick + span)
-  for (let i = 1; i < span; i++) sum += getEyeHeight(entityId, classId, tick + i)
+  let sum = (1 - f) * eye + f * getEyeHeight(entityId, classId, from + span)
+  for (let i = 1; i < span; i++) sum += getEyeHeight(entityId, classId, from + i)
   return sum / span
 }
 

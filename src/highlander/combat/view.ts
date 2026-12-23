@@ -101,7 +101,7 @@ export function playerViewAt(demo: AsyncParser, p: number, tickF: number, out: P
   if (zero(ang1)) ang1 = ang0
   setViewVectors(out, lerpAngle(ang0.x, ang1.x, f), lerpAngle(ang0.y, ang1.y, f))
 
-  out.eye = eyeHeightBetween(out.entityId, out.classId, t0, f)
+  out.eye = eyeHeightBetween(out.entityId, out.classId, t0, t0 + 1, f)
   return true
 }
 

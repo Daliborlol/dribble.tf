@@ -259,6 +259,7 @@ export const HighlanderSettingsSection = () => {
         </div>
       )}
       {toggle('Damage direction', 'pov.damageDirection')}
+      {toggle('Screen effects (uber, fire, bleeding)', 'pov.screenFx')}
       {toggle('Chase camera in POV', 'pov.chase', '4')}
 
       <SelectOption

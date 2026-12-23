@@ -11,6 +11,7 @@ import { BOTTOM_CONTROLS_CLEARANCE, POV_HUD_RAISE_BELOW, POV_HUD_SHORT_RIGHT, SH
 import { ExtrasNotice } from '@highlander/hud/widgets/ExtrasNotice'
 import { MapNotice } from '@highlander/hud/widgets/MapNotice'
 import { ObjectiveHud } from '@highlander/hud/widgets/ObjectiveHud'
+import { PovScreenFx } from '@highlander/hud/widgets/PovScreenFx'
 import { PovWeaponHud } from '@highlander/hud/widgets/PovWeaponHud'
 import { RoundBanner } from '@highlander/hud/widgets/RoundBanner'
 import { Scoreboard } from '@highlander/hud/widgets/Scoreboard'
@@ -29,6 +30,7 @@ export const HighlanderHud = React.memo(() => {
           <div className="ui-layer pointer-events-none items-start justify-center"><ObjectiveHud /></div>
           <div className="ui-layer pointer-events-none items-start justify-center"><div className="mt-[84px]"><RoundBanner /></div></div>
           <div className="ui-layer pointer-events-none"><ScopeOverlay /></div>
+          <PovScreenFx />
           {povHud && (
             <div className="ui-layer pointer-events-none items-end justify-end">
               <div

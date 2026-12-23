@@ -17,6 +17,8 @@ export interface HighlanderSettings {
     damageBatchSeconds: number
     /** arcs round the middle of the screen toward the source of each hit the subject takes */
     damageDirection: boolean
+    /** ubers and debuffs as a tint at the screen's edges; follows the players.conditions switches */
+    screenFx: boolean
   }
   hud: {
     objective: boolean; compactStatuses: boolean; statusBadges: boolean; medicPanel: boolean; scoreboard: boolean; roundBanner: boolean
@@ -56,7 +58,7 @@ export const DEFAULT_HIGHLANDER_SETTINGS: HighlanderSettings = {
   buildings: { enabled: true, labels: true, sentryRange: false, blueprints: true },
   projectiles: { extraTypes: true, critGlow: true, explosions: true, tracers: true, flames: true, airblast: true },
   sniper: { dots: true, beams: true },
-  pov: { viewmodel: true, viewmodelFov: 70, minimalViewmodel: false, tf2Fov: true, eyeHeight: true, scopeOverlay: true, weaponHud: true, deadPov: 'spectated', chase: false, damageNumbers: true, damageBatchSeconds: 0, damageDirection: true },
+  pov: { viewmodel: true, viewmodelFov: 70, minimalViewmodel: false, tf2Fov: true, eyeHeight: true, scopeOverlay: true, weaponHud: true, deadPov: 'spectated', chase: false, damageNumbers: true, damageBatchSeconds: 0, damageDirection: true, screenFx: true },
   hud: {
     objective: true, compactStatuses: true, statusBadges: true, medicPanel: true, scoreboard: true, roundBanner: true,
     killfeedMaxLines: 6, killfeedFeignDeaths: false, killfeedObjectives: true,

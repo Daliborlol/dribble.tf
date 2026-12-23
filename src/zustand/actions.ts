@@ -11,6 +11,7 @@ import { getSceneActors, parseMapBoundaries, translatePointBetweenBoundaryMins }
 import { playersAt, renderTickOf } from '@utils/tickData'
 import { fetchMapWorldBounds } from '@utils/game'
 import { focusMainCanvasIfIdle } from '@utils/misc'
+import { migrateRtsSettings } from '@utils/rtsSettings'
 import { SavedBookmarks, changeSavedBookmarks, getDemoBookmarksKey } from '@utils/bookmarks'
 import { getMapFolder } from '@utils/mapAssets'
 import { isDemoFile, readDemoMap } from '@utils/demoFile'
@@ -492,6 +493,12 @@ export const jumpToRtsCamera = async () => {
   }
 }
 
+/** The RTS camera back to the map overview. jumpToRtsCamera leaves the view alone when it is on already (debugBridge). */
+export const resetRtsCameraAction = () => {
+  const { controls } = useInstance.getState().threeScene as THREE.Scene & { controls?: any }
+  if (controls?.name === ControlsMode.RTS) controls.reset()
+}
+
 export const changeSceneModeAction = async (mode: SceneMode | 'next') => {
   if (mode === 'next') {
     const currMode = getState().settings.scene.mode
@@ -663,6 +670,7 @@ export const loadSettingsAction = async () => {
     if (settings && isMobile) {
       settings.scene.mode = SceneMode.UNTEXTURED
     }
+    if (settings?.controls) migrateRtsSettings(settings.controls)
 
     dispatch({
       type: 'LOAD_SETTINGS',

@@ -10,6 +10,7 @@ import {
   togglePlaybackAction,
   playbackJumpAction,
   changeControlsModeAction,
+  resetRtsCameraAction,
   changePlaySpeedAction,
   changeSceneModeAction,
   toggleSettingsOptionAction,
@@ -132,7 +133,8 @@ export const CanvasKeyHandler = () => {
 
           case '3':
             if (event.repeat) break
-            changeControlsModeAction('rts')
+            if (getState().scene.controls.mode === 'rts') resetRtsCameraAction()
+            else changeControlsModeAction('rts')
             break
 
           // ─── Highlander (contract section 6.2 item 10) ───

@@ -1,0 +1,700 @@
+import * as THREE from 'three'
+import keycode from 'keycode'
+import { once } from 'lodash'
+
+import { isDrawnUnder } from '@utils/raycast'
+
+/**
+ * The RTS camera: a map camera that orbits a point on the ground.
+ *
+ * - The orbit point stays on the map. After a pan, zoom or key move it is moved to the ground at
+ *   the centre of the screen (without moving the camera), so rotating swings around what you are
+ *   looking at instead of a point in the air.
+ * - Dragging to pan keeps the ground you grabbed under the cursor, and zooming goes toward the
+ *   cursor, the way map apps and RTS games do. Zooming in again at the closest distance goes on
+ *   through a roof into the room below it.
+ * - Mouse: left drag rotates, right or middle drag pans (Shift, Ctrl or Cmd swaps the two), the
+ *   wheel zooms, double-click centres on that spot.
+ * - Keys (while the canvas has focus): WASD pan, Q/E turn, Shift goes faster, R resets the view.
+ * - Touch: one finger rotates; two fingers pinch to zoom and drag to pan.
+ *
+ * Input moves a goal; the camera eases toward it at a rate in seconds, so it feels the same at
+ * any frame rate (`smoothing` off jumps straight there).
+ *
+ * The world is Z-up. `phi` is the camera's angle from straight above its target (0 looks
+ * straight down) and `theta` its heading around the target.
+ */
+
+type OrbitState = {
+  target: THREE.Vector3
+  radius: number
+  theta: number
+  phi: number
+}
+
+/** A run of wheel events, or a pinch. */
+type ZoomGesture = {
+  /** What stays where it is on screen */
+  point: THREE.Vector3 | null
+  /** The way on when the gesture began at the closest distance: how far, and in which direction */
+  passage: { direction: THREE.Vector3; left: number } | null
+}
+
+/** Radians turned by dragging across the full height of the view, at rotate speed 1. */
+const ROTATE_PER_VIEW_HEIGHT = 0.6 * 2 * Math.PI
+/** Zoom per pixel of wheel scroll, and per pixel of trackpad pinch (sent as Ctrl + wheel). */
+const WHEEL_ZOOM_PER_PIXEL = 0.002
+const PINCH_ZOOM_PER_PIXEL = 0.01
+/** Firefox reports a mouse wheel in lines, 3 a notch, where other browsers say 100 to 120 pixels. */
+const WHEEL_LINE_PIXELS = 40
+/** Keyboard pan per second, as a share of the camera's distance from its target. */
+const KEY_PAN_PER_SECOND = 0.6
+/** Keyboard turn per second, in radians. */
+const KEY_TURN_PER_SECOND = 1.6
+const KEY_BOOST = 2.5
+/** How quickly the camera catches up with its goal (per second); higher is snappier. */
+const SMOOTHING_RATE = 12
+/** How long a wheel gesture keeps zooming toward the point it started on, in ms. */
+const WHEEL_PICK_MS = 300
+/** The free height behind a surface that makes it a roof to zoom through, not a floor. */
+const ROOM_HEIGHT = 72
+
+const MOVE_KEYS = new Set(['w', 'a', 's', 'd', 'q', 'e'])
+
+// Loaded once a map is there to raycast. Until then, and while the trees build, the flat ground stands in for it.
+let bvh: typeof import('@utils/bvh') | undefined
+const loadBvh = once(() => import('@utils/bvh').then(module => (bvh = module), console.error))
+
+const cloneState = (state: OrbitState): OrbitState => ({ ...state, target: state.target.clone() })
+
+const copyState = (into: OrbitState, from: OrbitState) => {
+  into.target.copy(from.target)
+  into.radius = from.radius
+  into.theta = from.theta
+  into.phi = from.phi
+}
+
+const lerp = (a: number, b: number, t: number) => a + (b - a) * t
+const clamp = (value: number, min: number, max: number) => Math.max(min, Math.min(max, value))
+
+export class RtsControls extends THREE.EventDispatcher<{ change: object }> {
+  object: THREE.PerspectiveCamera
+  domElement: HTMLElement
+  scene?: THREE.Object3D
+
+  /** Off while something else owns the pointer (dragging a sticker). */
+  enabled = true
+
+  // Settings (multipliers; 1 is the default feel)
+  rotateSpeed = 1
+  zoomSpeed = 1
+  keyPanSpeed = 1
+  smoothing = true
+
+  minDistance = 100
+  maxDistance = 10000
+  minPolarAngle = 0.01
+  maxPolarAngle = Math.PI / 2.25
+
+  /** Where the camera is looking now. Read it; move the camera with setLookAt / setOrbit. */
+  readonly target = new THREE.Vector3()
+
+  private current: OrbitState
+  private goal: OrbitState
+  private saved: OrbitState
+  private bounds: THREE.Box2 | null = null
+  /** The bounds, widened to the pose set last: a saved view may look at a point outside them. */
+  private limits: THREE.Box2 | null = null
+
+  private drag: {
+    mode: 'rotate' | 'pan'
+    pointerId: number
+    x: number
+    y: number
+    grab: THREE.Vector3 | null
+  } | null = null
+  private lastDownAt = -Infinity
+  private touches = new Map<number, { x: number; y: number }>()
+  private pinch: (ZoomGesture & { distance: number; x: number; y: number }) | null = null
+  private keys = new Set<string>()
+  private needsAnchor = false
+  private wheel: (ZoomGesture & { x: number; y: number; time: number }) | null = null
+
+  private raycaster = new THREE.Raycaster()
+  private worldCache?: THREE.Object3D
+  /** Picks the map only once its bounds trees are built; until then the flat ground stands in. */
+  private treesReady = false
+  private scratchCamera = new THREE.PerspectiveCamera()
+  private lastTarget = new THREE.Vector3(NaN, NaN, NaN)
+
+  constructor(object: THREE.PerspectiveCamera, domElement: HTMLElement, scene?: THREE.Object3D) {
+    super()
+    this.object = object
+    this.domElement = domElement
+    this.scene = scene
+
+    this.current = { target: new THREE.Vector3(), radius: 1000, theta: 0, phi: 1 }
+    this.goal = cloneState(this.current)
+    this.saved = cloneState(this.current)
+    this.setLookAt(object.position, new THREE.Vector3())
+
+    domElement.style.touchAction = 'none'
+    if (domElement.tabIndex === -1) domElement.tabIndex = 0
+
+    domElement.addEventListener('pointerdown', this.onPointerDown)
+    domElement.addEventListener('pointermove', this.onPointerMove)
+    domElement.addEventListener('pointerup', this.onPointerUp)
+    domElement.addEventListener('pointercancel', this.onPointerUp)
+    domElement.addEventListener('wheel', this.onWheel, { passive: false })
+    domElement.addEventListener('dblclick', this.onDoubleClick)
+    domElement.addEventListener('contextmenu', this.preventDefault)
+    // No emulated mouse events, and no text selection from a long press on iOS
+    domElement.addEventListener('touchstart', this.preventDefault, { passive: false })
+    domElement.addEventListener('keydown', this.onKeyDown)
+    domElement.addEventListener('keyup', this.onKeyUp)
+    domElement.addEventListener('blur', this.onBlur)
+    window.addEventListener('blur', this.onBlur)
+  }
+
+  //
+  // ─── PUBLIC ─────────────────────────────────────────────────────────────────────
+  //
+
+  /** Puts the camera at `position` looking at `target`; eases there unless `immediate`. */
+  setLookAt(position: THREE.Vector3, target: THREE.Vector3, immediate = true) {
+    const offset = position.clone().sub(target)
+    const radius = Math.max(offset.length(), 1e-3)
+    this.setOrbit(
+      {
+        target,
+        radius,
+        theta: Math.atan2(offset.y, offset.x),
+        phi: Math.acos(clamp(offset.z / radius, -1, 1)),
+      },
+      immediate
+    )
+  }
+
+  /** Orbits `target` at `radius`, heading `theta` and angle `phi` from straight above. */
+  setOrbit(orbit: OrbitState, immediate = true) {
+    copyState(this.goal, orbit)
+    this.widenLimits()
+    this.clampState(this.goal)
+    if (immediate) copyState(this.current, this.goal)
+    // Ease the short way round, however often the camera was turned
+    else
+      this.goal.theta +=
+        2 * Math.PI * Math.round((this.current.theta - orbit.theta) / (2 * Math.PI))
+    this.needsAnchor = false
+    this.apply()
+  }
+
+  /** Keeps the orbit point inside these x/y limits (scene coordinates); null lifts them. */
+  setBounds(bounds: THREE.Box2 | null) {
+    this.bounds = bounds
+    this.widenLimits()
+  }
+
+  /** Remembers the current view for reset(). */
+  saveState() {
+    this.saved = cloneState(this.goal)
+  }
+
+  /** Goes back to the view saveState() remembered. */
+  reset(immediate = false) {
+    this.setOrbit(cloneState(this.saved), immediate)
+  }
+
+  /** Moves the camera toward its goal; call once a frame with the frame's duration (seconds). */
+  update(delta = 1 / 60) {
+    const dt = clamp(delta, 0, 0.1)
+    this.buildTrees()
+
+    if (this.enabled) this.applyKeys(dt)
+    this.clampState(this.goal)
+
+    const t = this.smoothing ? 1 - Math.exp(-SMOOTHING_RATE * dt) : 1
+    const { current, goal } = this
+    current.target.lerp(goal.target, t)
+    current.radius = Math.exp(lerp(Math.log(current.radius), Math.log(goal.radius), t))
+    current.theta = lerp(current.theta, goal.theta, t)
+    current.phi = lerp(current.phi, goal.phi, t)
+
+    if (this.isSettled()) {
+      copyState(current, goal)
+      if (this.needsAnchor && !this.isInteracting()) {
+        this.anchor(goal)
+        copyState(current, goal)
+        this.needsAnchor = false
+      }
+    }
+
+    return this.apply()
+  }
+
+  dispose() {
+    const { domElement } = this
+    domElement.removeEventListener('pointerdown', this.onPointerDown)
+    domElement.removeEventListener('pointermove', this.onPointerMove)
+    domElement.removeEventListener('pointerup', this.onPointerUp)
+    domElement.removeEventListener('pointercancel', this.onPointerUp)
+    domElement.removeEventListener('wheel', this.onWheel)
+    domElement.removeEventListener('dblclick', this.onDoubleClick)
+    domElement.removeEventListener('contextmenu', this.preventDefault)
+    domElement.removeEventListener('touchstart', this.preventDefault)
+    domElement.removeEventListener('keydown', this.onKeyDown)
+    domElement.removeEventListener('keyup', this.onKeyUp)
+    domElement.removeEventListener('blur', this.onBlur)
+    window.removeEventListener('blur', this.onBlur)
+  }
+
+  //
+  // ─── CAMERA STATE ───────────────────────────────────────────────────────────────
+  //
+
+  private positionOf(state: OrbitState, into = new THREE.Vector3()) {
+    const { radius, theta, phi } = state
+    return into
+      .set(
+        radius * Math.sin(phi) * Math.cos(theta),
+        radius * Math.sin(phi) * Math.sin(theta),
+        radius * Math.cos(phi)
+      )
+      .add(state.target)
+  }
+
+  private widenLimits() {
+    const { x, y } = this.goal.target
+    this.limits = this.bounds?.clone().expandByPoint(new THREE.Vector2(x, y)) ?? null
+  }
+
+  private clampState(state: OrbitState) {
+    state.radius = clamp(state.radius, this.minDistance, this.maxDistance)
+    state.phi = clamp(state.phi, this.minPolarAngle, this.maxPolarAngle)
+    if (this.limits) {
+      const { min, max } = this.limits
+      state.target.x = clamp(state.target.x, min.x, max.x)
+      state.target.y = clamp(state.target.y, min.y, max.y)
+    }
+  }
+
+  private isSettled() {
+    const { current, goal } = this
+    return (
+      current.target.distanceToSquared(goal.target) < 0.25 &&
+      Math.abs(Math.log(current.radius / goal.radius)) < 1e-3 &&
+      Math.abs(current.theta - goal.theta) < 1e-4 &&
+      Math.abs(current.phi - goal.phi) < 1e-4
+    )
+  }
+
+  private isInteracting() {
+    if (this.drag || this.touches.size > 0) return true
+    for (const key of this.keys) if (MOVE_KEYS.has(key)) return true
+    return false
+  }
+
+  /** Points the camera at the current state; true when it moved. */
+  private apply() {
+    const position = this.positionOf(this.current)
+    if (
+      position.distanceToSquared(this.object.position) < 1e-8 &&
+      this.current.target.distanceToSquared(this.lastTarget) < 1e-8
+    ) {
+      return false
+    }
+
+    this.object.up.set(0, 0, 1)
+    this.object.position.copy(position)
+    this.object.lookAt(this.current.target)
+    this.object.updateMatrixWorld()
+    this.target.copy(this.current.target)
+    this.lastTarget.copy(this.current.target)
+    this.dispatchEvent({ type: 'change' })
+    return true
+  }
+
+  /**
+   * Moves the orbit point to the ground at the centre of the view, keeping the camera where it
+   * is. Skipped when that ground is out of reach or outside the limits, which would move it.
+   */
+  private anchor(state: OrbitState) {
+    const position = this.positionOf(state)
+    const direction = state.target.clone().sub(position).normalize()
+    const hit = this.raycastWorld(position, direction)
+    if (!hit) return
+
+    const distance = hit.distanceTo(position)
+    if (distance < this.minDistance || distance > this.maxDistance) return
+    if (this.limits && !this.limits.containsPoint(new THREE.Vector2(hit.x, hit.y))) return
+
+    state.target.copy(hit)
+    state.radius = distance
+  }
+
+  /** Anchors both where the camera is and where it is heading, before a rotate. */
+  private anchorNow() {
+    this.anchor(this.current)
+    this.anchor(this.goal)
+    this.needsAnchor = false
+    this.apply()
+  }
+
+  //
+  // ─── PICKING ────────────────────────────────────────────────────────────────────
+  //
+
+  private findWorld() {
+    if (!this.worldCache?.parent) {
+      this.worldCache = this.scene?.getObjectByName('world')
+      this.treesReady = false
+    }
+    return this.worldCache
+  }
+
+  /** Builds the map's bounds trees a few ms a frame, and again for meshes that load later. */
+  private buildTrees() {
+    const world = this.findWorld()
+    if (world?.children.length) loadBvh()
+    this.treesReady = world && bvh ? bvh.ensureBoundsTrees(world) : false
+  }
+
+  private intersectWorld(origin: THREE.Vector3, direction: THREE.Vector3, firstHitOnly: boolean) {
+    const world = this.findWorld()
+    if (!world || !this.treesReady) return []
+
+    this.raycaster.set(origin, direction)
+    this.raycaster.near = 0
+    this.raycaster.far = this.maxDistance * 2
+    this.raycaster.firstHitOnly = firstHitOnly
+    return this.raycaster
+      .intersectObject(world, true)
+      .filter(({ object }) => isDrawnUnder(object, world))
+  }
+
+  private raycastWorld(origin: THREE.Vector3, direction: THREE.Vector3) {
+    return this.intersectWorld(origin, direction, true)[0]?.point.clone() ?? null
+  }
+
+  /** The ray under a screen position, from the camera as it would be in `state`. */
+  private rayAt(clientX: number, clientY: number, state: OrbitState) {
+    const rect = this.domElement.getBoundingClientRect()
+    if (rect.width === 0 || rect.height === 0) return null
+
+    const camera = this.scratchCamera
+    camera.copy(this.object, false)
+    this.positionOf(state, camera.position)
+    camera.up.set(0, 0, 1)
+    camera.lookAt(state.target)
+    camera.updateMatrixWorld()
+
+    const pointer = new THREE.Vector2(
+      ((clientX - rect.left) / rect.width) * 2 - 1,
+      -((clientY - rect.top) / rect.height) * 2 + 1
+    )
+    this.raycaster.setFromCamera(pointer, camera)
+    return this.raycaster.ray.clone()
+  }
+
+  /**
+   * Where a ray from the screen meets the flat ground at `height`, if it does within reach. Rays
+   * close to the horizon don't count: there a few pixels span thousands of units.
+   */
+  private planeAt(clientX: number, clientY: number, state: OrbitState, height: number) {
+    const ray = this.rayAt(clientX, clientY, state)
+    if (!ray || ray.direction.z > -0.05) return null
+    const distance = (height - ray.origin.z) / ray.direction.z
+    if (distance <= 0 || distance > this.maxDistance) return null
+    return ray.at(distance, new THREE.Vector3())
+  }
+
+  /** The map under a screen position, or the flat ground at the target's height. */
+  private pickGround(clientX: number, clientY: number, state: OrbitState) {
+    const ray = this.rayAt(clientX, clientY, state)
+    if (!ray) return null
+    return (
+      this.raycastWorld(ray.origin, ray.direction) ??
+      this.planeAt(clientX, clientY, state, state.target.z)
+    )
+  }
+
+  //
+  // ─── MOVES ──────────────────────────────────────────────────────────────────────
+  //
+
+  private rotateBy(dx: number, dy: number) {
+    const height = this.domElement.clientHeight || 1
+    const speed = (ROTATE_PER_VIEW_HEIGHT * this.rotateSpeed) / height
+    this.goal.theta -= dx * speed
+    this.goal.phi = clamp(this.goal.phi - dy * speed, this.minPolarAngle, this.maxPolarAngle)
+  }
+
+  /** Slides the map so `grab` sits under the screen position; false when it can't. */
+  private panTo(grab: THREE.Vector3, clientX: number, clientY: number) {
+    const hit = this.planeAt(clientX, clientY, this.goal, grab.z)
+    if (!hit) return false
+    this.goal.target.x += grab.x - hit.x
+    this.goal.target.y += grab.y - hit.y
+    this.needsAnchor = true
+    return true
+  }
+
+  /** Pans by screen pixels at the target's depth, for a drag that started on the sky. */
+  private panByPixels(dx: number, dy: number) {
+    const height = this.domElement.clientHeight || 1
+    const scale =
+      (2 * this.goal.radius * Math.tan(THREE.MathUtils.degToRad(this.object.fov / 2))) / height
+    const { theta } = this.goal
+    // Drag right: the map follows, so the camera goes left. Drag down: the camera goes forward.
+    this.goal.target.x += (Math.sin(theta) * dx - Math.cos(theta) * dy) * scale
+    this.goal.target.y += (-Math.cos(theta) * dx - Math.sin(theta) * dy) * scale
+    this.needsAnchor = true
+  }
+
+  /** Scales the distance by `factor`, keeping `point` (if any) where it is on screen. */
+  private zoomAt(point: THREE.Vector3 | null, factor: number) {
+    const radius = clamp(this.goal.radius * factor, this.minDistance, this.maxDistance)
+    const scale = radius / this.goal.radius
+    if (scale === 1) return
+    if (point) this.goal.target.sub(point).multiplyScalar(scale).add(point)
+    this.goal.radius = radius
+    this.needsAnchor = true
+  }
+
+  private startZoom(clientX: number, clientY: number): ZoomGesture {
+    return {
+      point: this.pickGround(clientX, clientY, this.goal),
+      passage:
+        this.goal.radius < this.minDistance * 1.01 ? this.findPassage(clientX, clientY) : null,
+    }
+  }
+
+  /**
+   * The orbit point is on the nearest surface, so zooming in ends in front of every roof. This is
+   * the way on from there: to the next surface with free space in front of it, null if none is.
+   */
+  private findPassage(clientX: number, clientY: number): ZoomGesture['passage'] {
+    const ray = this.rayAt(clientX, clientY, this.goal)
+    if (!ray) return null
+    let passed = 0
+    for (const { distance } of this.intersectWorld(ray.origin, ray.direction, false)) {
+      if (distance > this.minDistance * 1.1 && distance - passed > ROOM_HEIGHT) {
+        return {
+          direction: ray.direction,
+          left: Math.max(distance - this.minDistance, passed + ROOM_HEIGHT / 4),
+        }
+      }
+      passed = distance
+    }
+    return null
+  }
+
+  private zoomBy(gesture: ZoomGesture, factor: number) {
+    this.zoomAt(gesture.point, factor)
+    if (factor > 1) gesture.passage = null
+    const { passage } = gesture
+    if (!passage || passage.left <= 0) return
+    const step = Math.min(passage.left, -Math.log(factor) * 2 * this.minDistance)
+    this.goal.target.addScaledVector(passage.direction, step)
+    passage.left -= step
+    this.needsAnchor = true
+  }
+
+  private applyKeys(dt: number) {
+    if (this.keys.size === 0) return
+    const has = (key: string) => (this.keys.has(key) ? 1 : 0)
+    const forward = has('w') - has('s')
+    const right = has('d') - has('a')
+    // Q swings the camera left around the target (the map turns right), as in most RTS games.
+    const turn = has('e') - has('q')
+    const boost = this.keys.has('shift') ? KEY_BOOST : 1
+
+    if (forward || right) {
+      const { theta } = this.goal
+      const step =
+        (KEY_PAN_PER_SECOND * this.goal.radius * this.keyPanSpeed * boost * dt) /
+        Math.hypot(forward, right)
+      // Facing the target: forward is away from the camera, right is forward × up.
+      this.goal.target.x += (-Math.cos(theta) * forward - Math.sin(theta) * right) * step
+      this.goal.target.y += (-Math.sin(theta) * forward + Math.cos(theta) * right) * step
+      this.needsAnchor = true
+    }
+
+    if (turn) this.goal.theta += turn * KEY_TURN_PER_SECOND * this.rotateSpeed * boost * dt
+  }
+
+  //
+  // ─── EVENTS ─────────────────────────────────────────────────────────────────────
+  //
+
+  private onPointerDown = (event: PointerEvent) => {
+    if (!this.enabled) return
+    this.lastDownAt = performance.now()
+
+    if (event.pointerType === 'touch') {
+      this.touches.set(event.pointerId, { x: event.clientX, y: event.clientY })
+      if (this.touches.size === 1) this.anchorNow()
+      if (this.touches.size === 2) this.startPinch()
+      return
+    }
+
+    if (this.drag) return
+    const swap = event.shiftKey || event.ctrlKey || event.metaKey
+    let mode: 'rotate' | 'pan'
+    if (event.button === 0) mode = swap ? 'pan' : 'rotate'
+    else if (event.button === 1 || event.button === 2) mode = swap ? 'rotate' : 'pan'
+    else return
+
+    event.preventDefault()
+    this.domElement.focus({ preventScroll: true })
+    // Keeps the drag going outside the canvas; it can throw for a pointer that is already gone.
+    try {
+      this.domElement.setPointerCapture(event.pointerId)
+    } catch {}
+
+    if (mode === 'rotate') this.anchorNow()
+    this.drag = {
+      mode,
+      pointerId: event.pointerId,
+      x: event.clientX,
+      y: event.clientY,
+      grab: mode === 'pan' ? this.pickGround(event.clientX, event.clientY, this.goal) : null,
+    }
+  }
+
+  private onPointerMove = (event: PointerEvent) => {
+    if (!this.enabled) return
+
+    if (event.pointerType === 'touch') {
+      const previous = this.touches.get(event.pointerId)
+      if (!previous) return
+      const next = { x: event.clientX, y: event.clientY }
+      this.touches.set(event.pointerId, next)
+
+      if (this.touches.size === 1) this.rotateBy(next.x - previous.x, next.y - previous.y)
+      const { pinch } = this
+      if (this.touches.size === 2 && pinch) {
+        const { x, y, distance } = this.pinchPoints()
+        if (distance > 0) this.zoomBy(pinch, (pinch.distance / distance) ** this.zoomSpeed)
+        if (!(pinch.point && this.panTo(pinch.point, x, y))) {
+          this.panByPixels(x - pinch.x, y - pinch.y)
+        }
+        Object.assign(pinch, { x, y, distance })
+      }
+      return
+    }
+
+    const { drag } = this
+    if (!drag || drag.pointerId !== event.pointerId) return
+    if (drag.mode === 'rotate') this.rotateBy(event.clientX - drag.x, event.clientY - drag.y)
+    if (
+      drag.mode === 'pan' &&
+      !(drag.grab && this.panTo(drag.grab, event.clientX, event.clientY))
+    ) {
+      this.panByPixels(event.clientX - drag.x, event.clientY - drag.y)
+    }
+    drag.x = event.clientX
+    drag.y = event.clientY
+  }
+
+  private onPointerUp = (event: PointerEvent) => {
+    if (event.pointerType === 'touch') {
+      if (!this.touches.delete(event.pointerId)) return
+      this.pinch = null
+      if (this.touches.size === 2) this.startPinch()
+      if (this.touches.size === 0) this.needsAnchor = true
+      return
+    }
+
+    if (!this.drag || this.drag.pointerId !== event.pointerId) return
+    try {
+      this.domElement.releasePointerCapture(event.pointerId)
+    } catch {}
+    this.drag = null
+    this.needsAnchor = true
+  }
+
+  private pinchPoints() {
+    const [a, b] = [...this.touches.values()]
+    return {
+      x: (a.x + b.x) / 2,
+      y: (a.y + b.y) / 2,
+      distance: Math.max(1, Math.hypot(a.x - b.x, a.y - b.y)),
+    }
+  }
+
+  private startPinch() {
+    const points = this.pinchPoints()
+    this.pinch = { ...points, ...this.startZoom(points.x, points.y) }
+  }
+
+  private onWheel = (event: WheelEvent) => {
+    if (!this.enabled) return
+    event.preventDefault()
+
+    // Before deltaY: Firefox turns lines into its own, fewer pixels for a page that reads that first
+    const { deltaMode } = event
+    const unit =
+      deltaMode === 1 ? WHEEL_LINE_PIXELS : deltaMode === 2 ? this.domElement.clientHeight : 1
+    // Shift, which speeds up the keys, makes a mouse wheel scroll sideways
+    const pixels = (event.deltaY || (event.shiftKey ? event.deltaX : 0)) * unit
+    if (!pixels) return
+    const rate = event.ctrlKey ? PINCH_ZOOM_PER_PIXEL : WHEEL_ZOOM_PER_PIXEL
+    const factor = Math.exp(clamp(pixels * rate * this.zoomSpeed, -1, 1))
+
+    // Picking the map is the costly part, so a run of wheel events keeps the first pick: zooming
+    // about that point leaves it under the cursor.
+    const now = performance.now()
+    let { wheel } = this
+    if (
+      !wheel ||
+      now - wheel.time > WHEEL_PICK_MS ||
+      Math.abs(wheel.x - event.clientX) > 3 ||
+      Math.abs(wheel.y - event.clientY) > 3
+    ) {
+      const { clientX: x, clientY: y } = event
+      this.wheel = wheel = { x, y, time: now, ...this.startZoom(x, y) }
+    }
+    wheel.time = now
+
+    this.zoomBy(wheel, factor)
+  }
+
+  private onDoubleClick = (event: MouseEvent) => {
+    // A double-click on a sticker is not for the camera: Stickers takes its presses before they get here
+    if (!this.enabled || performance.now() - this.lastDownAt > 1000) return
+    const point = this.pickGround(event.clientX, event.clientY, this.goal)
+    if (!point) return
+    this.goal.target.copy(point)
+    this.needsAnchor = true
+  }
+
+  private preventDefault = (event: Event) => event.preventDefault()
+
+  private onKeyDown = (event: KeyboardEvent) => {
+    // Ctrl+D, Cmd+R and so on belong to the browser. macOS sends no keyup for a letter released under Cmd, so
+    // whatever is held then counts as released
+    if (event.ctrlKey || event.metaKey || event.altKey) return this.keys.clear()
+    if (!this.enabled) return
+    if (event.shiftKey) this.keys.add('shift')
+    else this.keys.delete('shift')
+
+    const key = keycode(event)
+    if (MOVE_KEYS.has(key)) {
+      this.keys.add(key)
+      event.preventDefault()
+    } else if (key === 'r' && !event.repeat) {
+      this.reset()
+      event.preventDefault()
+    }
+  }
+
+  private onKeyUp = (event: KeyboardEvent) => {
+    this.keys.delete(keycode(event))
+    if (!event.shiftKey) this.keys.delete('shift')
+  }
+
+  private onBlur = () => {
+    this.keys.clear()
+  }
+}

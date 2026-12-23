@@ -12,9 +12,10 @@ import { CrosshairStyle } from '@constants/types'
 import { BRUSH_COLOR_OPTIONS } from '@constants/drawing'
 
 import { useStore } from '@zus/store'
-import { toggleUIPanelAction, updateSettingsOptionAction } from '@zus/actions'
+import { resetRtsCameraAction, toggleUIPanelAction, updateSettingsOptionAction } from '@zus/actions'
 import { cn } from '@utils/styling'
 import { useIsMobile } from '@utils/hooks'
+import { RTS_SPEED_RANGE } from '@utils/rtsSettings'
 import { HighlanderSettingsSection } from '@highlander/settings/HighlanderSettingsSection'
 import { AssetSettingsSection } from '@pack/AssetSettingsSection'
 
@@ -105,28 +106,39 @@ export const SettingsPanel = () => {
               />
 
               <SliderOption
-                label="- Pan speed"
-                value={settings.controls.panSpeed}
-                onChange={value => updateSettingsOption('controls.panSpeed', value)}
-              />
-
-              <SliderOption
                 label="- Rotate speed"
-                value={settings.controls.rotateSpeed}
-                onChange={value => updateSettingsOption('controls.rotateSpeed', value)}
+                {...RTS_SPEED_RANGE}
+                value={settings.controls.rts.rotateSpeed}
+                onChange={value => updateSettingsOption('controls.rts.rotateSpeed', value)}
               />
 
               <SliderOption
                 label="- Zoom speed"
-                value={settings.controls.zoomSpeed}
-                onChange={value => updateSettingsOption('controls.zoomSpeed', value)}
+                {...RTS_SPEED_RANGE}
+                value={settings.controls.rts.zoomSpeed}
+                onChange={value => updateSettingsOption('controls.rts.zoomSpeed', value)}
               />
 
+              {!isMobile && (
+                <SliderOption
+                  label="- Keyboard speed"
+                  {...RTS_SPEED_RANGE}
+                  value={settings.controls.rts.keyPanSpeed}
+                  onChange={value => updateSettingsOption('controls.rts.keyPanSpeed', value)}
+                />
+              )}
+
               <ToggleOption
-                label="- Inertia enabled"
-                checked={settings.controls.enableDamping}
-                onChange={checked => updateSettingsOption('controls.enableDamping', checked)}
+                label="- Smooth movement"
+                checked={settings.controls.rts.smoothing}
+                onChange={checked => updateSettingsOption('controls.rts.smoothing', checked)}
               />
+
+              <Option label="- Map overview" keyCode="R">
+                <button className="rounded-xl border px-2 text-sm" onClick={resetRtsCameraAction}>
+                  Reset view
+                </button>
+              </Option>
             </div>
           )}
 

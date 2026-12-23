@@ -16,7 +16,8 @@
 //
 // Incremental: a folder whose input key (VPK fingerprint, generator version, BSP sha256, the public
 // conversion.json values used, the hash of CONVERTER_SOURCES and the bsp-to-glb version) equals the one
-// recorded in its previous entry, and whose file is still in the pack, keeps its entry.
+// recorded in its previous entry, and whose file is still in the pack, keeps its entry. A folder whose BSP is
+// missing keeps its previous entry too, `--force` included, while the VPKs are the same and its files are there.
 //
 // Textured world (asset contract 10 "M3-world" and 12.5): the same folder also gets maps/<folder>/world.glb,
 // lightmap.webp and conversion.json from one scripts/convert-bsp.mjs run with --material-mount-plan (the VPK set)
@@ -319,6 +320,14 @@ export async function run(ctx) {
     }
     const bspPath = path.join(ctx.options.bspDir, `${info.mapName}.bsp`)
     if (!fs.existsSync(bspPath)) {
+      // A missing BSP says nothing against what an earlier build made from it (and --prune would delete those files).
+      const built = ctx.manifest.maps[folder] ?? (ctx.previous?.builtFrom.fingerprint === ctx.fingerprint ? ctx.previous.maps?.[folder] : null)
+      if (built && Object.values(built.files ?? {}).every(f => ctx.hasPackFile(f))) {
+        ctx.log(`${folder}: ${bspPath} missing; kept the previous entry`)
+        ctx.setMap(folder, built)
+        report.kept.push(folder)
+        continue
+      }
       ctx.log(`${folder}: ${bspPath} missing; no stock props for this map`)
       ctx.removeMap(folder)
       report.skipped.push({ folder, reason: 'bsp missing' })

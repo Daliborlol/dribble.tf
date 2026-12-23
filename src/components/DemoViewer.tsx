@@ -470,6 +470,7 @@ const DoubleTapSeek = memo(() => {
   const handleTap = useCallback((e: React.TouchEvent<HTMLDivElement>) => {
     // Only respond to single-finger taps
     if (e.touches.length > 1) return
+    if (!useInstance.getState().parsedDemo) return
 
     const touch = e.changedTouches[0]
     const side = touch.clientX < window.innerWidth / 2 ? 'left' : 'right'

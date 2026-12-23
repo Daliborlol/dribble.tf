@@ -466,6 +466,8 @@ export const togglePlaybackAction = async (playing = undefined) => {
 
 export const changePlaySpeedAction = async (speed: 'faster' | 'slower' | number) => {
   try {
+    if (!useInstance.getState().parsedDemo) return
+
     // Provide the option to pass strings "faster" or "slower" as the {speed} param instead
     // which will simply cycle the options as defined in PlaybackPanel
     const currentSpeed = getState().playback.speed

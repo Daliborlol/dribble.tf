@@ -438,7 +438,7 @@ export interface OverlayState {
   smokeTick: number | null
   /** CLOAKED falling-edge tick while the decloak ring lasts, else null */
   decloakTick: number | null
-  /** nameplates are shown: they cover the space above the head, so the stun stars and the skull move below them */
+  /** view.plates 'all' with nameplates on: the stun stars keep clear of the plates, also of those past the X1 cap */
   plates: boolean
 }
 
@@ -498,15 +498,17 @@ export function computeOverlays(input: FxInput, state: FxState): OverlayState | 
     milk: debuffs && on(HL.MILKED),
     gas: debuffs && state.gas,
     // The game hides the mark-for-death icon on stealthed and disguised players (C_TFPlayer::UpdatedMarkedForDeathEffect).
-    // While nameplates show the Highlander items, the plate's MARKED tag (with a skull) carries it instead: the plate
-    // covers the space above the head where the skull would float.
-    marked: debuffs && !unseen && on(HL.MARKED) && !state.cloaked && !on(HL.DISGUISED) && !(s.nameplates && s.nameplateExtras),
+    // Where every plate keeps its tags, the plate's MARKED tag (with a skull) carries it instead: the plate covers the
+    // space above the head where the skull would float. The TF2 look hides most plates and drops the tag after 2 s.
+    marked:
+      debuffs && !unseen && on(HL.MARKED) && !state.cloaked && !on(HL.DISGUISED) &&
+      !(s.nameplates && s.nameplateExtras && s.platesAll && s.plateTagsStay),
     stun: debuffs && !unseen && on(HL.STUNNED),
     overheal: overheal && !unseen && on(HL.OVERHEALED),
     teleport: overheal && !unseen && on(HL.TELEPORTED),
     smokeTick,
     decloakTick,
-    plates: s.nameplates,
+    plates: s.nameplates && s.platesAll,
   }
   return o
 }

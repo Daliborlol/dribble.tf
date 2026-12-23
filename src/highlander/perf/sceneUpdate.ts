@@ -76,18 +76,21 @@ export function freezeGeometryAfterFirstDraw(mesh: THREE.Mesh): void {
   } as THREE.Mesh['onAfterRender']
 }
 
-const noUpdate = () => {}
+const updateWithChildren = function (this: THREE.Object3D, force?: boolean) {
+  if (this.children.length) base.call(this, force)
+}
 
 /**
  * Leaf nodes of a pack copy that draw nothing (attachments, unused bones' helpers) leave the scene update; whoever reads
- * one goes through updateWorldMatrix. About 700 nodes on a 9v9 scene.
+ * one goes through updateWorldMatrix. About 700 nodes on a 9v9 scene. A leaf that something is attached to later (the
+ * viewmodel's muzzle flash) is updated again.
  */
 export function skipEmptyLeaves(copy: THREE.Object3D): void {
   copy.traverse(node => {
     if (node === copy || node.children.length) return
     const o = node as THREE.Mesh & { isBone?: boolean; isPoints?: boolean; isLine?: boolean; isSprite?: boolean; isCamera?: boolean; isLight?: boolean }
     if (o.isMesh || o.isBone || o.isPoints || o.isLine || o.isSprite || o.isCamera || o.isLight) return
-    node.updateMatrixWorld = noUpdate
+    node.updateMatrixWorld = updateWithChildren
   })
 }
 

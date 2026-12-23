@@ -82,7 +82,8 @@ interface GlowState {
 
 // One glow draw per skeleton: the meshes of a skinned model that share a skeleton (a pack player's body parts, head
 // and eyes) glow through one geometry holding what the glow shader reads. Every fragment has the same colour, so the
-// order of the faces cannot change a pixel. Cached per list of source geometries (per model), shared by all copies.
+// order of the faces cannot change a pixel. Cached per list of source geometries (per model), shared by all copies, and
+// freed with the model.
 const mergedGlowGeometry = new Map<string, THREE.BufferGeometry>()
 
 function glowGeometryOf(meshes: THREE.SkinnedMesh[]): THREE.BufferGeometry {
@@ -120,7 +121,23 @@ function glowGeometryOf(meshes: THREE.SkinnedMesh[]): THREE.BufferGeometry {
   }
   out.setIndex(new THREE.BufferAttribute(index, 1))
   mergedGlowGeometry.set(key, out)
+  const merged = out
+  const source = meshes[0].geometry
+  const free = () => {
+    source.removeEventListener('dispose', free)
+    mergedGlowGeometry.delete(key)
+    merged.dispose()
+  }
+  source.addEventListener('dispose', free)
   return out
+}
+
+/** Model-space skinning (assetpack/flatSkin.ts): the glow takes the mesh's constant inverse, as for the mesh itself. */
+function followFlatSkin(glow: THREE.SkinnedMesh, source: THREE.SkinnedMesh) {
+  if (!source.userData.flatSkin) return
+  glow.bindMatrixInverse.copy(source.bindMatrixInverse)
+  glow.updateMatrixWorld = THREE.Object3D.prototype.updateMatrixWorld
+  glow.userData.flatSkin = true
 }
 
 function attach(root: THREE.Object3D, state: GlowState) {
@@ -141,6 +158,7 @@ function attach(root: THREE.Object3D, state: GlowState) {
     skinned.boundingSphere = skinned.geometry.boundingSphere as THREE.Sphere
     skinned.bindMode = first.bindMode
     skinned.bind(first.skeleton, first.bindMatrix)
+    followFlatSkin(skinned, first)
     ;(skinned as { type: string }).type = GLOW_TYPE
     skinned.name = 'xray-glow'
     skinned.renderOrder = 1
@@ -165,12 +183,7 @@ function attach(root: THREE.Object3D, state: GlowState) {
       if (source.boundingSphere) skinned.boundingSphere = source.boundingSphere
       skinned.bindMode = source.bindMode
       skinned.bind(source.skeleton, source.bindMatrix)
-      // model-space skinning (assetpack/flatSkin.ts): the mesh's constant inverse, as for the mesh itself
-      if (source.userData.flatSkin) {
-        skinned.bindMatrixInverse.copy(source.bindMatrixInverse)
-        skinned.updateMatrixWorld = THREE.Object3D.prototype.updateMatrixWorld
-        skinned.userData.flatSkin = true
-      }
+      followFlatSkin(skinned, source)
       glow = skinned
     } else {
       glow = new THREE.Mesh(mesh.geometry, state.material)
@@ -229,7 +242,7 @@ export function useXrayGlow(root: RefObject<THREE.Object3D>, active: boolean, te
     if (!s) return
     s.material.uniforms.glowColor.value.set(team === 'blue' || team === 'blu' ? TEAM_FX.blue : TEAM_FX.red)
     s.material.uniforms.glowOpacity.value = Math.max(0, Math.min(1, opacity))
-  }, [active, team, opacity])
+  }, [active, team, opacity, rootKey])
 
   // models and weapons that load later (pack copies, third-person weapons) get theirs within RESCAN_FRAMES
   useFrame(({ gl, scene }) => {

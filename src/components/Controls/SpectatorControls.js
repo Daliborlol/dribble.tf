@@ -177,20 +177,23 @@ export class SpectatorControls {
   dispose() {
     this.unlisten()
     this.disable()
-    document.exitPointerLock()
+    document.exitPointerLock?.()
   }
-  update(delta = 1) {
+  /** `delta` is the frame time in seconds; moveSpeed and friction are meant per frame at 60 fps */
+  update(delta = 1 / 60) {
+    const frames = Math.min(delta, 0.1) * 60
+
     if (!this.enabled) {
       // finish move transition
       if (this._moveState.velocity.length() > 0) {
-        this._moveCamera(this._moveState.velocity)
+        this._moveCamera(this._moveState.velocity, frames)
       }
       return
     }
 
     // view angles
-    const lon = this._mouseState.x * delta * (this.lookSpeed / 10)
-    const lat = this._mouseState.y * delta * (this.lookSpeed / 10)
+    const lon = this._mouseState.x * (this.lookSpeed / 10)
+    const lat = this._mouseState.y * (this.lookSpeed / 10)
 
     // keep vertical mouse angles within 180deg
     this.camera.rotation.x = clamp(this.camera.rotation.x - lat, 0, Math.PI)
@@ -202,7 +205,7 @@ export class SpectatorControls {
     this._mouseState = { x: 0, y: 0 }
 
     // movements
-    let actualMoveSpeed = delta * this.moveSpeed
+    let actualMoveSpeed = this.moveSpeed
     const velocity = this._moveState.velocity.clone()
     const { press } = this._keyState
 
@@ -219,7 +222,7 @@ export class SpectatorControls {
       velocity.add(this._applyCameraInverse(new THREE.Vector3(0, 0, -actualMoveSpeed)))
     }
 
-    this._moveCamera(velocity)
+    this._moveCamera(velocity, frames)
 
     this._moveState.velocity = velocity
     this._keyState.prevPress = press
@@ -230,17 +233,18 @@ export class SpectatorControls {
     quat.invert()
     return vector.clone().applyQuaternion(quat)
   }
-  _moveCamera(velocity) {
+  _moveCamera(velocity, frames) {
     let maxSpeed = this.moveSpeed
     if (this._keyState.press & SPRINT) {
       maxSpeed *= this.sprintMultiplier
     }
 
-    velocity.multiplyScalar(this.friction)
-    velocity.clampLength(0, maxSpeed)
-    this.camera.translateZ(velocity.z)
-    this.camera.translateX(velocity.x)
-    this.camera.translateY(velocity.y)
+    const step = velocity.clone().multiplyScalar(this.friction).clampLength(0, maxSpeed)
+    this.camera.translateZ(step.z * frames)
+    this.camera.translateX(step.x * frames)
+    this.camera.translateY(step.y * frames)
+
+    velocity.multiplyScalar(Math.pow(this.friction, frames)).clampLength(0, maxSpeed)
   }
   mapKey(key, action) {
     this.keyMapping = Object.assign({}, this.keyMapping, { [key]: action })

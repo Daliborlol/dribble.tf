@@ -346,9 +346,9 @@ const Controls = () => {
     tryApplyPendingSetupCamera()
   }, [bounds, controlsMode, tryApplyPendingSetupCamera])
 
-  useFrame(() => {
-    if (controlsRef.current) controlsRef.current.update()
-    if (spectatorRef.current) spectatorRef.current.update()
+  useFrame((_, delta) => {
+    if (controlsRef.current) controlsRef.current.update(delta)
+    if (spectatorRef.current) spectatorRef.current.update(delta)
 
     if (
       ENABLE_DEBUG_MAP_OFFSET &&

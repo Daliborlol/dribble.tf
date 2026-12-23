@@ -99,4 +99,12 @@ function assetPackPlugin(): Plugin {
 // https://vitejs.dev/config/
 export default defineConfig({
   plugins: [react(), tsconfigPaths(), nodePolyfills({ include: ['events'] }), assetPackPlugin()],
+  build: {
+    // Vite writes files under 4 KB into the script as base64. For the kill icons that was a third of the main bundle,
+    // while a match shows a few dozen of them. skull.png stands in for unknown icons, crit.png is a background.
+    assetsInlineLimit: file =>
+      /\/assets\/kill_icons\/(?!(skull|crit)\.png)/.test(file.replace(/\\/g, '/'))
+        ? false
+        : undefined,
+  },
 })

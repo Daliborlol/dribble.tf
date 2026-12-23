@@ -10,7 +10,7 @@ import {
   ToggleOption,
 } from '@components/UI/Shared/SettingsOptions'
 import { useStore } from '@zus/store'
-import { updateSettingsOptionAction } from '@zus/actions'
+import { setSettingsTabAction, updateSettingsOptionAction } from '@zus/actions'
 import { cn } from '@utils/styling'
 import { useHlSetting } from '@highlander/extras/hooks'
 import { EFFECT_PRESETS, HighlanderSettings, type ViewStyle } from '@highlander/settings'
@@ -101,6 +101,20 @@ const HlRows = ({ children }: { children: React.ReactNode }) => {
       title={on ? undefined : 'Needs the Highlander features (General)'}
     >
       {children}
+    </div>
+  )
+}
+
+/** Why rows are grey, on every tab but the one with the switch: a touch screen never shows their hover title. */
+export const HlOffNote = () => {
+  if (useHlSetting<boolean>('enabled')) return null
+
+  return (
+    <div className="mb-5 flex items-center gap-3 rounded-xl bg-white/10 px-3 py-2 text-sm [&+*]:!mt-0">
+      <span className="flex-1">Greyed rows need the Highlander features</span>
+      <button className="rounded-xl border px-2" onClick={() => setSettingsTabAction('general')}>
+        General
+      </button>
     </div>
   )
 }

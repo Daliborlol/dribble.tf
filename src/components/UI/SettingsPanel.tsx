@@ -39,6 +39,7 @@ import {
   HlMapSettings,
   HlMasterSwitch,
   HlNameplateSettings,
+  HlOffNote,
   HlPlayerSettings,
   HlPovSettings,
   HlTimelineSettings,
@@ -484,6 +485,7 @@ export const SettingsPanel = () => {
           // the sheet of a phone is 85vh tall with a 26 px handle
           className="max-h-[calc(90vh-5rem)] overflow-auto px-8 pb-8 pt-5 max-md:max-h-[calc(85vh-10rem)]"
         >
+          {id !== 'general' && <HlOffNote />}
           <Body />
         </div>
       </TogglePanel>

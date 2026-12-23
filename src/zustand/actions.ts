@@ -1041,9 +1041,11 @@ export const setSettingsTabAction = async (tab: SettingsTab) => {
 /** Opens the settings on the Keys tab, or closes them when that is what they show. */
 export const toggleShortcutsAction = async () => {
   try {
-    const { activePanels, settingsTab, hudHidden } = getState().ui
+    const { activePanels, settingsTab, keysShown, hudHidden } = getState().ui
     const isShowing =
-      !hudHidden && activePanels.includes(UIPanelType.SETTINGS) && settingsTab === 'keys'
+      !hudHidden &&
+      activePanels.includes(UIPanelType.SETTINGS) &&
+      (keysShown || settingsTab === 'keys')
 
     if (isShowing) {
       dispatch({ type: 'SET_UI_PANEL_INACTIVE', payload: { name: UIPanelType.SETTINGS } })
@@ -1052,12 +1054,13 @@ export const toggleShortcutsAction = async () => {
 
     // The spectator camera holds the cursor that scrolls the list
     if (document.pointerLockElement) document.exitPointerLock()
+    // The brush's canvas lies over every panel
+    if (getState().drawing.enabled) toggleUIDrawingAction(false)
 
     without(activePanels, UIPanelType.SETTINGS).forEach(name =>
       dispatch({ type: 'SET_UI_PANEL_INACTIVE', payload: { name } })
     )
-    dispatch({ type: 'SET_SETTINGS_TAB', payload: 'keys' })
-    dispatch({ type: 'SET_UI_PANEL_ACTIVE', payload: { name: UIPanelType.SETTINGS } })
+    dispatch({ type: 'SET_UI_PANEL_ACTIVE', payload: { name: UIPanelType.SETTINGS, keys: true } })
   } catch (error) {
     console.error(error)
   }

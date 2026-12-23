@@ -275,6 +275,7 @@ export type StoreState = {
   ui: {
     activePanels: UIPanelType[]
     settingsTab: SettingsTab
+    keysShown: boolean // key ?: the settings show the Keys tab, and settingsTab again the next time they open
     hudHidden: boolean // key U; not a setting, so a reload always brings the HUD back
   }
   eventHistory: {
@@ -374,6 +375,7 @@ export const initialState: StoreState = {
   ui: {
     activePanels: [UIPanelType.ABOUT],
     settingsTab: 'hud',
+    keysShown: false,
     hudHidden: false,
   },
 

@@ -242,6 +242,7 @@ const reducers = (state: StoreState, action: StoreAction) => {
         ui: {
           ...state.ui,
           activePanels: uniq([...state.ui.activePanels, action.payload.name]),
+          keysShown: !!action.payload.keys,
           hudHidden: false, // it would open unseen
         },
       }
@@ -262,7 +263,7 @@ const reducers = (state: StoreState, action: StoreAction) => {
       }
 
     case 'SET_SETTINGS_TAB':
-      return { ...state, ui: { ...state.ui, settingsTab: action.payload } }
+      return { ...state, ui: { ...state.ui, settingsTab: action.payload, keysShown: false } }
 
     case 'SET_HUD_HIDDEN':
       return { ...state, ui: { ...state.ui, hudHidden: action.payload } }

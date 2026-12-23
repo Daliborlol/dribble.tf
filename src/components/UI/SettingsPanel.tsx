@@ -444,7 +444,7 @@ const TabList = ({ current }: { current: SettingsTab }) => {
 
 export const SettingsPanel = () => {
   const isOpen = useStore(state => state.ui.activePanels.includes('Settings'))
-  const settingsTab = useStore(state => state.ui.settingsTab)
+  const settingsTab = useStore(state => (state.ui.keysShown ? 'keys' : state.ui.settingsTab))
   const { id, Body } = TABS.find(tab => tab.id === settingsTab) ?? TABS[0]
 
   // At start and not with the tab that shows its state: the map load resolves the pack too, but only on a map that has

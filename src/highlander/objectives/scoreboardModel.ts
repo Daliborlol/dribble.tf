@@ -6,7 +6,7 @@
 //   D   base deaths of that victim, minus feigns when extras kill events mark them
 //   DMG scoring.damage when the player's local tables reached the demo, else resource.damage
 //   HEAL scoring.heals, else resource.healing
-//   UB  uberDeployed events of that medic (HL.UBER rising edges on medics when the demo has no such events)
+//   UB  uberDeployed events of that medic (from his medigun's charge release when the demo has no such events)
 //   BS / HS  kill events with customKill 2 / a headshot, not feign
 //   CAP scoring.caps, else captured events listing the player
 //   BLD destroyed events with that attacker; a removed sapper is no building there, as on TF2's scoreboard
@@ -17,7 +17,7 @@
 import type { AsyncParser } from '@components/Analyse/Data/AsyncParser'
 import type { CachedPlayer } from '@components/Analyse/Data/PlayerCache'
 import { CLASS_ORDER_MAP } from '@constants/mappings'
-import { hasLocalTables, scoringAt } from '@highlander/extras/getters'
+import { flagsAt, hasLocalTables, medigunTypeOf, scoringAt } from '@highlander/extras/getters'
 import { BUILDING_TYPE, HL, isHeadshot } from '@highlander/extras/enums'
 import { trackIndexAt } from '@highlander/extras/track'
 import type { HighlanderExtras } from '@highlander/extras/types'
@@ -39,7 +39,7 @@ export interface ScoreIndex {
   classes: { tick: number; cls: number }[][]
   sources: {
     assists: 'events' | 'base'
-    ubers: 'events' | 'cond' | 'none'
+    ubers: 'events' | 'medigun' | 'cond' | 'none'
     killDetails: boolean
     caps: 'events' | 'none'
     destroyed: boolean
@@ -49,6 +49,7 @@ export interface ScoreIndex {
 const cache = new WeakMap<AsyncParser, { x: HighlanderExtras | undefined; index: ScoreIndex }>()
 
 const NONE_U8 = 255
+const NONE_U16 = 65535
 const valid = (p: number, n: number) => p >= 0 && p !== NONE_U8 && p < n
 
 export function teamOfAt(demo: AsyncParser, p: number, tick: number): number {
@@ -108,8 +109,24 @@ export function scoreIndex(demo: AsyncParser, x?: HighlanderExtras): ScoreIndex 
         if (!valid(e.medic, n)) continue
         index.ubers[e.medic].push(e.tick)
       }
+    } else if (x.meta.available.medigun) {
+      // Old demos have no player_chargedeployed: m_bChargeRelease going up. The Vaccinator clears it in the call that
+      // sets it, so its pops show as one bar less charge while the medic has a resist uber.
+      index.sources.ubers = 'medigun'
+      const m = x.players.medigun
+      for (let p = 0; p < Math.min(n, m.offsets.length - 1); p++) {
+        for (let i = m.offsets[p] + 1; i < m.offsets[p + 1]; i++) {
+          if (m.def[i] === NONE_U16 || m.def[i] !== m.def[i - 1]) continue
+          const released = (m.flags[i] & ~m.flags[i - 1] & 4) !== 0
+          const bar =
+            m.charge[i - 1] - m.charge[i] >= 200 &&
+            medigunTypeOf(m.def[i]) === 'vaccinator' &&
+            (flagsAt(x, p, m.ticks[i]) & HL.VACC_UBER) !== 0
+          if (released || bar) index.ubers[p].push(m.ticks[i])
+        }
+      }
     } else if (x.meta.available.cond) {
-      // old demos have no player_chargedeployed: rising edges of HL.UBER on a medic
+      // no medigun data either: rising edges of HL.UBER on a medic (stock ubers only)
       index.sources.ubers = 'cond'
       const c = x.players.cond
       const flags = x.derived.flags

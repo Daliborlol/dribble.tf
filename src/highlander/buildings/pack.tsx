@@ -235,6 +235,24 @@ export class PackCopy {
     this.applyLayer(this.pitch, Math.max(-50, Math.min(50, pitch)))
   }
 
+  /** Height of the model's top above its origin in the current pose, from every fourth vertex (half a unit off at most). */
+  top(): number {
+    const { visible } = this.object
+    this.object.visible = true
+    this.object.updateMatrixWorld(true)
+    _inv.copy(this.object.matrixWorld).invert()
+    let top = 0
+    this.object.traverseVisible(node => {
+      const mesh = node as THREE.Mesh
+      if (!mesh.isMesh) return
+      for (let i = 0; i < mesh.geometry.attributes.position.count; i += 4) {
+        top = Math.max(top, mesh.getVertexPosition(i, _va).applyMatrix4(mesh.matrixWorld).applyMatrix4(_inv).z)
+      }
+    })
+    this.object.visible = visible
+    return top
+  }
+
   dispose() {
     this.mixer.stopAllAction()
     this.mixer.uncacheRoot(this.object)
@@ -262,7 +280,12 @@ export interface PackFrame {
   body: PackCopy | null
   /** the sapper copy drawn this frame */
   sapper: PackCopy | null
+  /** top of the finished building above its origin, units; 0 when not measured (teleporters are flat) */
+  top: number
 }
+
+/** Tops of the finished models, measured once each (1 to 5 ms); with the light on minis. */
+const tops = { full: new WeakMap<PackModelHandle, number>(), mini: new WeakMap<PackModelHandle, number>() }
 
 /** Picks and poses the copy for a draw state; returns null when the placeholder draws. */
 export class PackBuilding {
@@ -273,7 +296,7 @@ export class PackBuilding {
   private copies = new Map<string, PackCopy>()
   /** the clip-only sentry1_animations model (no copy: its clips play on sentry1_heavy) */
   private anims: PackModelHandle | null = null
-  readonly frame: PackFrame = { body: null, sapper: null }
+  readonly frame: PackFrame = { body: null, sapper: null, top: 0 }
 
   constructor(private type: number, private mini: boolean) {
     this.group.name = 'packBuilding'
@@ -314,6 +337,23 @@ export class PackBuilding {
       this.group.add(copy.object)
     }
     return copy
+  }
+
+  /** Poses the finished model of `level` when it is not measured yet, so call it before posing the drawn copy. */
+  private finishedTop(level: number): number {
+    if (this.type === BUILDING_TYPE.TELEPORTER) return 0
+    const dispenser = this.type === BUILDING_TYPE.DISPENSER
+    const name = !dispenser ? `sentry${level}` : level === 1 ? 'dispenser_light' : `dispenser_lvl${level}`
+    const handle = this.handles.get(M(name))
+    if (!handle) return 0
+    const known = this.mini ? tops.mini : tops.full
+    let top = known.get(handle)
+    if (top === undefined) {
+      const copy = this.copy(name)!
+      copy.play(dispenser ? copy.clipNamed('@upgrade') : null, Infinity)
+      known.set(handle, (top = copy.top()))
+    }
+    return top
   }
 
   /**
@@ -362,6 +402,7 @@ export class PackBuilding {
     let squash = true
     let toolbox = this.type !== BUILDING_TYPE.SENTRY
     const level = this.mini ? 1 : d.level
+    f.top = this.finishedTop(level)
     if (this.type === BUILDING_TYPE.SENTRY) {
       const heavy = upgrading && level >= 2 ? this.copy(`sentry${level}_heavy`) : null
       const upgrade = heavy?.clipNamed('@upgrade')
@@ -417,6 +458,7 @@ export class PackBuilding {
     f.body = body
     const miniScale = this.mini ? MINI_SCALE : 1
     this.group.scale.set(miniScale, miniScale, miniScale * (squash ? 1 : 1 / Math.max(0.01, d.scaleZ)))
+    f.top *= this.group.scale.z * d.scaleZ
 
     if (d.sapper) {
       const name =

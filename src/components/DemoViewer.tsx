@@ -213,6 +213,8 @@ const Controls = () => {
         cameraRef.current.lookAt(bounds.defaultRtsCenter)
       }
 
+      // Set before enable(): Firefox ignores an exitPointerLock() while its lock request is still pending
+      spectatorRef.current.allowPointerLock = !drawingEnabled
       spectatorRef.current.listen()
       if (skipSpectatorAutoEnableRef.current) {
         spectatorRef.current.disable()

@@ -85,6 +85,12 @@ export class SpectatorControls {
     }
   }
   _processPointerLockChangeEvent() {
+    // The lock was granted after disable(), e.g. the brush opened while the request was pending in Firefox
+    if (document.pointerLockElement === this.domElement && !this.isEnabled()) {
+      document.exitPointerLock()
+      return
+    }
+
     // specific handling in case disable() wasn't triggered via RMB (e.g. user pressed ESC)
     // this is necessary because there is an explicit delay between when we can allow user
     // to re-enter pointer lock.

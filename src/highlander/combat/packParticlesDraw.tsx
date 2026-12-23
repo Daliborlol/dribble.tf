@@ -603,12 +603,13 @@ export function packEffectsAt(
     }
   }
   // crit-boost sparks on the held weapon (not on the POV owner's own viewmodel); TF2 hides them on cloaked and
-  // disguised players (CTFPlayerShared::UpdateCritBoostEffect), or they would give the spy away
+  // disguised players, or they would give the spy away, and removes the drawn ones as the boost ends instead of letting
+  // them live out (CTFPlayerShared::UpdateCritBoostEffect)
   if (conditions && getHlSetting<boolean>('players.fxCrit') !== false && x.meta.available.cond && sp.crit > 0) {
     const flags = x.derived.flags
     const runs = trackRuns(x, 'crit', x.players.cond, i => (flags[i] & (HL.CRIT | HL.CLOAKED | HL.DISGUISED)) === HL.CRIT)
-    for (const r of runsAt(runs, tickF, Math.ceil(sp.crit / ipt) + 1)) {
-      if (!playerViewAt(demo, r.p, r.start, _view)) continue
+    for (const r of runsAt(runs, tickF, 0)) {
+      if (tickF >= r.end || !playerViewAt(demo, r.p, r.start, _view)) continue
       if (ownEyes !== null && _view.entityId === ownEyes) continue
       const name = `critgun_weaponmodel_${team3(_view.team)}`
       if (!compiled.systems.has(name)) continue

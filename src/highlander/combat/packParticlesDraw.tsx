@@ -233,6 +233,11 @@ function playerPoint(x: HighlanderExtras, demo: AsyncParser, p: number, ipt: num
     out.up.copy(cp.up)
     return true
   }
+  source.held = (t, birth, out) => {
+    // whole ticks back, so the point does not depend on the frame
+    for (let tick = Math.floor(t / ipt); tick * ipt > birth; tick--) if (source(tick * ipt, out)) return true
+    return false
+  }
   // the POV owner's anchor follows the viewmodel: particles cached from another anchor are stale (sim.ts)
   source.epoch = pov && demo.entityPlayerMap.get(p)?.user.entityId === pov.entityId ? hash32(Math.round(pov.f * 4), Math.round(pov.r * 4), Math.round(pov.u * 4)) : 0
   return source
@@ -364,7 +369,7 @@ function airblastOnsets(x: HighlanderExtras, tickF: number, window: number): { p
 function projectilePoint(x: HighlanderExtras, j: number, ipt: number, oriented: boolean): ControlPointSource {
   const created = x.projectiles.created[j]
   const end = drawEnd(x, j)
-  return (t, out) => {
+  const source: ControlPointSource = (t, out) => {
     const tickF = t / ipt
     if (tickF < created || tickF >= end) return false
     if (!positionAt(x, j, tickF, out.pos)) return false
@@ -374,6 +379,8 @@ function projectilePoint(x: HighlanderExtras, j: number, ipt: number, oriented: 
     } else orientControlPoint(out, 1, 0, 0)
     return true
   }
+  source.held = (t, _birth, out) => source(Math.min(t, (end - 1 / 64) * ipt), out)
+  return source
 }
 
 // ─── effects at a time ───────────────────────────────────────────────────────
@@ -595,12 +602,14 @@ export function packEffectsAt(
       out.push({ kind: 'charge', ref: r.p, system: name, seed: hash32(r.p, r.start, 9), start: r.start * ipt, stop: r.end * ipt, cp: playerPoint(x, demo, r.p, ipt, memo, 'medigun', pov, acceptMedigun) })
     }
   }
-  // crit-boost sparks on the held weapon (not on the POV owner's own viewmodel)
+  // crit-boost sparks on the held weapon (not on the POV owner's own viewmodel); TF2 hides them on cloaked and
+  // disguised players, or they would give the spy away, and removes the drawn ones as the boost ends instead of letting
+  // them live out (CTFPlayerShared::UpdateCritBoostEffect)
   if (conditions && getHlSetting<boolean>('players.fxCrit') !== false && x.meta.available.cond && sp.crit > 0) {
     const flags = x.derived.flags
-    const runs = trackRuns(x, 'crit', x.players.cond, i => (flags[i] & HL.CRIT) !== 0)
-    for (const r of runsAt(runs, tickF, Math.ceil(sp.crit / ipt) + 1)) {
-      if (!playerViewAt(demo, r.p, r.start, _view)) continue
+    const runs = trackRuns(x, 'crit', x.players.cond, i => (flags[i] & (HL.CRIT | HL.CLOAKED | HL.DISGUISED)) === HL.CRIT)
+    for (const r of runsAt(runs, tickF, 0)) {
+      if (tickF >= r.end || !playerViewAt(demo, r.p, r.start, _view)) continue
       if (ownEyes !== null && _view.entityId === ownEyes) continue
       const name = `critgun_weaponmodel_${team3(_view.team)}`
       if (!compiled.systems.has(name)) continue

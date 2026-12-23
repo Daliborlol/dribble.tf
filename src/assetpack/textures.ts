@@ -130,7 +130,17 @@ function finishTexture(texture: Texture, item: PackTextureItem, renderer: WebGLR
 
 async function loadDds(url: string, item: PackTextureItem, renderer: WebGLRenderer): Promise<Texture> {
   const loader = await getDdsLoader()
-  const texture = (await loader.loadAsync(url)) as THREE.CompressedTexture
+  // Parsed here, not by loader.loadAsync: that one never settles on a truncated file and answers HTML with an empty
+  // texture, which throws in every draw.
+  const buffer = (await new THREE.FileLoader().setResponseType('arraybuffer').loadAsync(url)) as ArrayBuffer
+  const dds = loader.parse(buffer, true)
+  if (!dds.mipmaps.length || !dds.format) throw new Error('not a DDS file')
+  const texture = new THREE.CompressedTexture(
+    dds.mipmaps as ImageData[],
+    dds.width,
+    dds.height,
+    dds.format as THREE.CompressedPixelFormat
+  )
   // DDSLoader maps every DXT1 to the RGB format and drops the 1-bit alpha (contract 4.6).
   if (item.oneBitAlpha && texture.format === THREE.RGB_S3TC_DXT1_Format)
     texture.format = THREE.RGBA_S3TC_DXT1_Format

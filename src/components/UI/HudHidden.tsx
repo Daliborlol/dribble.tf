@@ -3,7 +3,7 @@ import { motion } from 'framer-motion'
 
 import { useStore } from '@zus/store'
 import { setHudHiddenAction } from '@zus/actions'
-import { focusMainCanvasIfIdle } from '@utils/misc'
+import { focusMainCanvasIfIdle, isTouchScreen } from '@utils/misc'
 
 const HINT_MS = 5000
 
@@ -52,7 +52,7 @@ export const HudHidden = () => {
         transition={{ duration: 0.3 }}
         onClick={() => setHudHiddenAction(false)}
       >
-        {window.matchMedia('(pointer: coarse)').matches ? (
+        {isTouchScreen() ? (
           'HUD hidden. Tap here to bring it back'
         ) : (
           <>

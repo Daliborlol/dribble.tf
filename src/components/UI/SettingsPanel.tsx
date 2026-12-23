@@ -1,6 +1,7 @@
-import { useEffect } from 'react'
+import { Fragment, useEffect } from 'react'
 
 import { ResetSettings } from '@components/UI/ResetSettings'
+import { ShortcutRow } from '@components/UI/Shared/ShortcutRow'
 import { TogglePanel, TogglePanelButton } from '@components/UI/Shared/TogglePanel'
 import {
   Option,
@@ -18,6 +19,7 @@ import {
 } from '@components/Misc/Icons'
 import { CrosshairStyle, DrawingActivation, SceneMode, SettingsTab } from '@constants/types'
 import { BRUSH_COLOR_OPTIONS } from '@constants/drawing'
+import { SHORTCUTS, TOUCH_CONTROLS } from '@constants/shortcuts'
 
 import { useStore } from '@zus/store'
 import {
@@ -28,6 +30,7 @@ import {
 } from '@zus/actions'
 import { cn } from '@utils/styling'
 import { useIsMobile } from '@utils/hooks'
+import { isTouchScreen } from '@utils/misc'
 import {
   HlEffectsSettings,
   HlHudSettings,
@@ -364,6 +367,28 @@ const GeneralTab = () => {
   )
 }
 
+const KeysTab = () => (
+  <>
+    {isTouchScreen() && (
+      <>
+        <SectionTitle>Touch</SectionTitle>
+        {TOUCH_CONTROLS.map(shortcut => (
+          <ShortcutRow key={shortcut.label} shortcut={shortcut} />
+        ))}
+      </>
+    )}
+
+    {Object.values(SHORTCUTS).map(({ title, items }) => (
+      <Fragment key={title}>
+        <SectionTitle>{title}</SectionTitle>
+        {items.map(shortcut => (
+          <ShortcutRow key={shortcut.label} shortcut={shortcut} />
+        ))}
+      </Fragment>
+    ))}
+  </>
+)
+
 const TABS: { id: SettingsTab; label: string; Body: () => JSX.Element }[] = [
   { id: 'hud', label: 'HUD', Body: HudTab },
   { id: 'players', label: 'Players', Body: PlayersTab },
@@ -371,6 +396,7 @@ const TABS: { id: SettingsTab; label: string; Body: () => JSX.Element }[] = [
   { id: 'map', label: 'Map', Body: MapTab },
   { id: 'camera', label: 'Camera', Body: CameraTab },
   { id: 'general', label: 'General', Body: GeneralTab },
+  { id: 'keys', label: 'Keys', Body: KeysTab },
 ]
 
 const TabList = ({ current }: { current: SettingsTab }) => {
@@ -387,7 +413,7 @@ const TabList = ({ current }: { current: SettingsTab }) => {
     <div
       role="tablist"
       aria-label="Settings"
-      className="flex flex-wrap gap-1 pb-3 pl-5 pr-14 pt-4 text-sm"
+      className="flex flex-wrap gap-1 border-b border-white/10 pb-3 pl-5 pr-14 pt-4 text-sm"
       onKeyDown={onKeyDown}
     >
       {TABS.map(({ id, label }) => (
@@ -456,7 +482,7 @@ export const SettingsPanel = () => {
           role="tabpanel"
           aria-labelledby={`settings-tab-${id}`}
           // the sheet of a phone is 85vh tall with a 26 px handle
-          className="max-h-[calc(90vh-5rem)] overflow-auto px-8 pb-8 pt-3 max-md:max-h-[calc(85vh-9rem)]"
+          className="max-h-[calc(90vh-5rem)] overflow-auto px-8 pb-8 pt-5 max-md:max-h-[calc(85vh-9rem)]"
         >
           <Body />
         </div>

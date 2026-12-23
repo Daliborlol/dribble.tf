@@ -64,6 +64,9 @@ export const CanvasKeyHandler = () => {
         // Leave Ctrl+1, Cmd+O, Alt+2 and so on to the browser
         if (event.ctrlKey || event.metaKey || event.altKey) return
 
+        // GlobalKeyHandler opens the keys. On a German or French keyboard this is also the key code of [ or the comma.
+        if (event.key === '?') return
+
         switch (keycode(event)) {
           case 'space':
             event.preventDefault() // Space and the arrows would also scroll the page

@@ -76,7 +76,7 @@ export const UIPanelType = {
 
 export type UIPanelType = (typeof UIPanelType)[keyof typeof UIPanelType]
 
-export type SettingsTab = 'hud' | 'players' | 'effects' | 'map' | 'camera' | 'general'
+export type SettingsTab = 'hud' | 'players' | 'effects' | 'map' | 'camera' | 'general' | 'keys'
 
 export const SETUP_STORAGE_VERSION = 1 as const
 

@@ -1,9 +1,12 @@
 import { useEffect, useState } from 'react'
 import { motion } from 'framer-motion'
 
+import { ShortcutRow } from '@components/UI/Shared/ShortcutRow'
+
 import { useStore } from '@zus/store'
 import { usePointerLock } from '@utils/hooks'
 import { ControlsMode } from '@constants/types'
+import { SHORTCUTS } from '@constants/shortcuts'
 
 export const useShowTimeout = (
   controlsMode: ControlsMode,
@@ -39,17 +42,9 @@ export const POVCameraTipPanel = () => {
       </div>
 
       <motion.div>
-        <div className="mb-1 flex">
-          <span>Next player</span>
-          <div className="flex-1" />
-          <kbd>1</kbd>
-        </div>
-
-        <div className="flex">
-          <span>Previous player</span>
-          <div className="flex-1" />
-          <kbd>Shift + 1</kbd>
-        </div>
+        {SHORTCUTS.pov.items.map(shortcut => (
+          <ShortcutRow key={shortcut.label} shortcut={shortcut} />
+        ))}
       </motion.div>
     </motion.div>
   )
@@ -96,48 +91,13 @@ export const SpectatorCameraTipPanel = () => {
         </div>
       </div>
 
-      {!isPointerLocked && (
-        <motion.div>
-          <div className="flex">
-            <span>Activate</span>
-            <div className="flex-1" />
-            <kbd>LMB</kbd>
-          </div>
-        </motion.div>
-      )}
-
-      {isPointerLocked && (
-        <motion.div>
-          <div className="mb-1 flex">
-            <span>Deactivate</span>
-            <div className="flex-1" />
-            <kbd>ESC</kbd> / <kbd>RMB</kbd>
-          </div>
-
-          <div className="mb-1 flex">
-            <span>Movement</span>
-            <div className="flex-1" />
-            <kbd className="ml-1">W</kbd>
-            <kbd className="ml-1">A</kbd>
-            <kbd className="ml-1">S</kbd>
-            <kbd className="ml-1">D</kbd>
-          </div>
-
-          <div className="mb-1 flex">
-            <span>Elevation</span>
-            <div className="flex-1" />
-
-            <kbd className="ml-1">E</kbd>
-            <kbd className="ml-1">C</kbd>
-          </div>
-
-          <div className="flex">
-            <span>Boost</span>
-            <div className="flex-1" />
-            <kbd>Shift</kbd>
-          </div>
-        </motion.div>
-      )}
+      <motion.div>
+        {SHORTCUTS.spectator.items
+          .filter(shortcut => !!shortcut.idle === !isPointerLocked)
+          .map(shortcut => (
+            <ShortcutRow key={shortcut.label} shortcut={shortcut} />
+          ))}
+      </motion.div>
     </motion.div>
   )
 }
@@ -157,32 +117,9 @@ export const RtsCameraTipPanel = () => {
       </div>
 
       <motion.div>
-        <div className="mb-1 flex">
-          <span>Rotate</span>
-          <div className="flex-1" />
-          <kbd>LMB</kbd>
-        </div>
-
-        <div className="mb-1 flex">
-          <span>Pan</span>
-          <div className="flex-1" />
-          <kbd>RMB</kbd>
-        </div>
-
-        <div className="mb-1 flex">
-          <span>Movement</span>
-          <div className="flex-1" />
-          <kbd className="ml-1">W</kbd>
-          <kbd className="ml-1">A</kbd>
-          <kbd className="ml-1">S</kbd>
-          <kbd className="ml-1">D</kbd>
-        </div>
-
-        <div className="flex">
-          <span>Zoom</span>
-          <div className="flex-1" />
-          <kbd>Scroll</kbd>
-        </div>
+        {SHORTCUTS.rts.items.map(shortcut => (
+          <ShortcutRow key={shortcut.label} shortcut={shortcut} />
+        ))}
       </motion.div>
     </motion.div>
   )

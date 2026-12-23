@@ -10,6 +10,7 @@ import {
   setHudHiddenAction,
   setStickersPanelOpenAction,
   toggleMapCenterPickerAction,
+  toggleShortcutsAction,
   toggleUIDrawingAction,
   undoStickersAction,
 } from '@zus/actions'
@@ -60,6 +61,12 @@ export const GlobalKeyHandler = () => {
         // Leave Ctrl+F, Cmd+C, Alt+1 and so on to the browser; only undo and redo take Ctrl or Cmd
         const key = keycode(event)
         if (event.altKey || ((event.ctrlKey || event.metaKey) && key !== 'z')) return
+
+        // By its character: every layout has it on another key
+        if (event.key === '?') {
+          if (!event.repeat) toggleShortcutsAction()
+          return
+        }
 
         switch (key) {
           case 'esc':

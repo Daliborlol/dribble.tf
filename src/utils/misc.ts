@@ -42,6 +42,9 @@ export const focusMainCanvasIfIdle = (): void => {
   focusMainCanvas()
 }
 
+/** The main pointer is a finger: a phone or tablet, not a laptop that also has a touch screen. */
+export const isTouchScreen = (): boolean => window.matchMedia('(pointer: coarse)').matches
+
 /**
  * Conditionally fetch map file from either 1. local assets or 2. Cloudfront
  * (becausing serving large static binaries on Netlify is really slow)

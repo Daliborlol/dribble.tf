@@ -7,16 +7,18 @@ import { TiInfoLargeIcon } from '@components/Misc/Icons'
 
 import { getState, useStore } from '@zus/store'
 import {
+  toggleShortcutsAction,
   toggleUIPanelAction,
   onUploadDemoAction,
   goToTickAction,
   loadEmptySceneMapAction,
 } from '@zus/actions'
-import { getAsset } from '@utils/misc'
+import { getAsset, isTouchScreen } from '@utils/misc'
 import { loadUrlDemoAction } from '@utils/embed'
 import { openMatchLink } from '@utils/matchLink'
 import { clearNotice } from '@utils/notice'
 import { MAP_NAME_SEARCH_MAP } from '@constants/mappings'
+import { SHORTCUTS, TOUCH_CONTROLS } from '@constants/shortcuts'
 
 //
 // ─── ABOUT PANEL ────────────────────────────────────────────────────────────────
@@ -24,6 +26,10 @@ import { MAP_NAME_SEARCH_MAP } from '@constants/mappings'
 
 const TFTV_URL = 'https://www.teamfortress.tv/57837/dribble-tf-stv-demo-replay-in-browser'
 const GITHUB_URL = `https://www.github.com/bryjch/dribble.tf`
+
+const BASIC_SHORTCUTS = Object.values(SHORTCUTS)
+  .flatMap(({ items }) => items)
+  .filter(({ basic }) => basic)
 
 /** Opens a demo by link, the same as pasting the link anywhere on the page. */
 const DemoLinkField = () => {
@@ -211,21 +217,23 @@ export const AboutPanel = () => {
           <p className="mb-2 mt-10 text-xs font-black uppercase opacity-60">Controls</p>
 
           <div className="grid grid-cols-[auto,1fr] gap-y-1">
-            {[
-              ['Left Mouse', 'Rotate camera'],
-              ['Right Mouse / WASD', 'Pan camera'],
-              ['1 / 2 / 3', 'Change camera modes'],
-              ['F', 'Drawing tools'],
-            ].map(([key, value]) => (
-              <React.Fragment key={`controls-${value}`}>
+            {(isTouchScreen() ? TOUCH_CONTROLS : BASIC_SHORTCUTS).map(({ keys, label }) => (
+              <React.Fragment key={`controls-${label}`}>
                 <div className="flex items-center">
-                  <b className="flex-shrink-0">{key}</b>
+                  <b className="flex-shrink-0">{keys.join(' / ')}</b>
                   <div className="mx-2 h-px w-full min-w-3 bg-white/10" />
                 </div>
-                <span>{value}</span>
+                <span>{label}</span>
               </React.Fragment>
             ))}
           </div>
+
+          <button
+            className="mt-3 rounded-lg bg-white/10 px-3 py-1.5 text-sm transition-all hover:bg-white/20"
+            onClick={toggleShortcutsAction}
+          >
+            All keys <kbd className="ml-1">?</kbd>
+          </button>
 
           {/* Supported Maps */}
 

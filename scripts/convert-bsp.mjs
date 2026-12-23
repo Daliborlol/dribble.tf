@@ -181,8 +181,13 @@ const sharp = (await importOrExplain('sharp')).default
 
 const resolveTool = name => {
   const exe = process.platform === 'win32' ? `${name}.exe` : name
+  const given = flag('bsp-to-glb')
+  if (given && name === 'bsp-to-glb') {
+    if (!fs.statSync(given, { throwIfNoEntry: false })?.isFile()) throw new Error(`bsp-to-glb not found at ${given} (--bsp-to-glb)`)
+    return given
+  }
   const candidates = [
-    name === 'bsp-to-glb' ? flag('bsp-to-glb') : flag('bsp-to-glb') && path.join(path.dirname(flag('bsp-to-glb')), exe),
+    given && path.join(path.dirname(given), exe),
     process.env.BSP_TO_GLB_DIR && path.join(process.env.BSP_TO_GLB_DIR, 'target', 'release', exe),
     path.resolve(repoRoot, '..', 'bsp-to-glb', 'target', 'release', exe),
   ].filter(Boolean)

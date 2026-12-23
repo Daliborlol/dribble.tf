@@ -26,7 +26,7 @@ flock <lock> npm run assets:build -- --tf2 <tf2-assets>/tf --hl2 <tf2-assets>/hl
 | `--stages maps,models,viewmodels,shading,particles` | stages to run, always in that order; `none` runs none. `--only` is the same option. Default: every stage that exists. |
 | `--maps <folder,...>` / `all` | folders for the maps stage. `all` (default) is the bsp-to-glb folders under `public/models/maps/` (`conversion.json` `pipeline: 'bsp-to-glb'`) plus `koth_product_final` (`PACK_WORLD_ONLY_MAPS`: its public folder keeps the older textured GLB, its pack entry gets a bsp-to-glb world, lightmap, `conversion.json`, `props-stock.glb` and `props-pak.glb`, without `publicProps`). An unknown folder exits 2. |
 | `--bsp-dir <dir>` | map BSPs, default the Steam install's `tf/maps/`; TF2 puts maps it downloaded from servers in `tf/download/maps/`. A path that is no folder exits 2. A map whose BSP is not in there keeps its entry (see below). |
-| `--tmp <dir>` | scratch dir, default `<out>/.tmp`. Never under `/tmp`. The build works in its own folder in there (`dribble-pack-build-<hash of --out>`), deletes that afterwards, and the scratch dir itself only when the build created it. |
+| `--tmp <dir>` | scratch dir, default `<out>/.tmp`, removed after the build. Never under `/tmp`. In a dir you give, the build works in a folder of its own (`dribble-pack-build-<hash of --out>`) and deletes only that, plus the dir itself when it created it. |
 | `--force` | ignore the previous manifest and rebuild every item. |
 | `--prune` | delete pack files the new manifest does not list. |
 | `--keep-tmp` | keep the scratch dir. |

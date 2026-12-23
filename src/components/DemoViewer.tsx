@@ -815,7 +815,7 @@ class DemoViewer extends Component<DemoViewerProps> {
       typeof window === 'undefined' ? 1 : Math.min(window.devicePixelRatio || 1, 1.25)
 
     return (
-      <div className="h-screen w-screen">
+      <div className="h-full w-full">
         <Canvas
           ref={this.canvasRef}
           id="main-canvas"

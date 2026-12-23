@@ -57,7 +57,9 @@ const ViewerPage = () => {
   //
 
   return (
-    <div className="antialiased">
+    // The visible height where the browser knows it (100vh reaches behind a phone's address bar), and the box every
+    // .ui-layer is placed in, so the HUD and the canvas share a centre
+    <div className="relative h-screen w-screen antialiased supports-[height:100dvh]:h-dvh">
       <GlobalKeyHandler />
 
       <DemoViewer demo={parsedDemo} map={loadedMap} />

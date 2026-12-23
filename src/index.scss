@@ -72,6 +72,25 @@ html {
   }
 }
 
+// The viewer fills the visible screen and every panel scrolls itself: the document never scrolls (a panel that
+// reached past the bottom gave it scrollbars, and Space and the arrows scrolled it) and does not rubber-band on iOS.
+// Without dvh the viewer is 100vh tall, and a phone has to scroll to its bottom.
+@supports (height: 100dvh) {
+  html,
+  body {
+    height: 100%;
+    overflow: hidden;
+    overscroll-behavior: none;
+  }
+}
+
+// A long press or a missed camera grab on the scene selected the text around it
+#main-canvas {
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+}
+
 pre,
 code,
 kbd,

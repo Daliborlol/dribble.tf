@@ -216,7 +216,7 @@ const EventList = React.memo(({ parser, x, tickRate, filterText, chips, onSeek, 
   }, [events, filterText, chips])
 
   return (
-    <div className="max-h-[60vh] overflow-y-auto">
+    <div className="max-h-[min(60vh,calc(100vh-19rem))] overflow-y-auto">
       {filteredEvents.map((event, index) => (
         <MatchEventRow
           key={`${event.type}-${event.tick}-${index}`}

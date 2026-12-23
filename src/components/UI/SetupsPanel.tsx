@@ -169,7 +169,7 @@ export const SetupsPanel = () => {
             </label>
           )}
 
-          <div className="max-h-[60vh] overflow-y-auto">
+          <div className="max-h-[min(60vh,calc(100vh-20rem))] overflow-y-auto">
             {setups.length === 0 ? (
               <div className="rounded-xl border border-dashed border-white/10 px-4 py-5 text-center text-xs text-white/40">
                 No setups yet. Save the current map board to reuse or share it later.

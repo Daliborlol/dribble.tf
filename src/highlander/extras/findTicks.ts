@@ -183,8 +183,23 @@ function condEdges(x: HighlanderExtras, bit: number): Row[] {
   return rows
 }
 
+/** Ticks where a player died (feigns left out) or spawned. Both clear his conditions: a cloak that ends there is no decloak. */
+function lifeEdges(x: HighlanderExtras): Map<number, number[]> {
+  const out = new Map<number, number[]>()
+  const add = (p: number, tick: number) => {
+    const list = out.get(p)
+    if (list) list.push(tick)
+    else out.set(p, [tick])
+  }
+  for (const e of eventsOf(x, 'kill')) if (!e.feign) add(e.victim, e.tick)
+  for (const e of eventsOf(x, 'spawn')) add(e.player, e.tick)
+  return out
+}
+
 function cloakRows(x: HighlanderExtras, falling: boolean): Row[] {
   const rows: Row[] = []
+  const edges = falling ? lifeEdges(x) : null
+  const slack = Math.max(1, x.meta.snapshotInterval)
   const flags = x.derived.flags
   const cond = x.players.cond
   for (let p = 0; p < keyCountOf(cond); p++) {
@@ -195,7 +210,7 @@ function cloakRows(x: HighlanderExtras, falling: boolean): Row[] {
       if (now && !cloaked) {
         feignOnset = (flags[i] & HL.FEIGN) !== 0
         if (!falling) rows.push({ tick: cond.ticks[i], player: p, ...(feignOnset ? { note: 'feign' } : {}) })
-      } else if (!now && cloaked && falling) {
+      } else if (!now && cloaked && edges && !edges.get(p)?.some(t => Math.abs(t - cond.ticks[i]) <= slack)) {
         rows.push({ tick: cond.ticks[i], player: p, ...(feignOnset ? { note: 'feign' } : {}) })
       }
       cloaked = now

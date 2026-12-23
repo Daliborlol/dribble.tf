@@ -83,8 +83,16 @@ node scripts/hl/harness/shot.mjs --demo $DRIBBLE_DEMOS/1429417.dem --min-availab
 ```
 
 A run prints one line per shot, then the console error count and the manifest path. Exit code 0 means the run
-finished; a failed step is recorded in the manifest and in `warnings`, and does not stop the run. Exit 1 means
-a setup or load failure, 2 a usage error, 75 a closed memory gate, 124 the hard timeout, 130 an interrupt.
+finished with the page alive; a failed step is recorded in the manifest and in `warnings`, and does not stop the
+run. Exit 1 means a setup or load failure or a crashed page, 2 a usage error, 75 a closed memory gate, 124 the hard
+timeout, 130 an interrupt.
+
+A page has crashed when its 3D canvas (`#main-canvas canvas`) is gone, which is what React leaves behind after an
+error nothing catches: a black page whose store and debug bridge still answer. During the load that ends the run at
+once with `FAILED: page crashed: <the error>`. In a step it becomes the step's `error` and a warning. The steps go
+on, since a later one may bring the page back with `reload`, and every step on the dead page gets the same error;
+the run then ends with exit 1 after writing the manifest. A crash during `--perf-play` writes no `perf.json`. A
+`pageerror` alone fails nothing, so read the error count too.
 
 ## Options
 
@@ -331,7 +339,7 @@ shots[]                        one entry per step:
   state                        { playback, scene, perf } after settling
   players                      listPlayers() after settling
   file                         screenshot path (absent with screenshot: false)
-  error                        why the step failed
+  error                        why the step failed; `page crashed: ...` when the step ran on a dead page
 perf                           with --perf-play: { spec, summary, frames, frameDeltas } (same as perf.json;
                                frameDeltas: every frame's ms, for histograms of the uncapped frame pacing)
 memoryMB                       { peak, final } PSS of the browser process tree in MB, sampled every second
@@ -594,7 +602,8 @@ The exit code answers "did the two runs do the same thing?", like `diff`:
 | 64 | usage error |
 
 A step is the same when both runs have the same step definition (the plan entry as written), tick, camera
-mode, focused player and step error, and both or neither saved a screenshot that can be diffed. A step
+mode, focused player and step error, and both or neither saved a screenshot that can be diffed. A step whose
+page had crashed in both runs is a failure, although two black shots are equal. A step
 without `play` must also have the same render tick and player list, which are pure functions of the demo
 at that tick. A step with `play` runs on wall time, so its render tick and player list are printed but do
 not count; such a step is marked `timed`. Differences in eval results, the browser, the WebGL renderer

@@ -111,6 +111,6 @@ export const TOUCH_CONTROLS: Shortcut[] = [
   { keys: ['Drag'], label: 'Rotate camera' },
   { keys: ['Pinch'], label: 'Zoom and pan' },
   { keys: ['Double tap'], label: 'Jump back (left half) or forward (right half)' },
-  { keys: ['Tap a class icon'], label: 'Watch their POV' },
+  { keys: ['Tap a class icon'], label: "Watch that player's POV" },
   { keys: ['Tap the timer'], label: 'Scoreboard', highlander: true },
 ]

@@ -35,8 +35,9 @@ export function packBuildingKeys(type: number, mini: boolean): string[] {
       ? [M('sentry1'), M('sentry1_heavy'), SENTRY_ANIMS, M('sapper_sentry1')]
       : [M('sentry1'), M('sentry2'), M('sentry3'), M('sentry1_heavy'), M('sentry2_heavy'), M('sentry3_heavy'), SENTRY_ANIMS, M('sapper_sentry1'), M('sapper_sentry2'), M('sapper_sentry3')]
   }
-  if (type === BUILDING_TYPE.DISPENSER) return [M('dispenser'), M('dispenser_lvl2'), M('dispenser_lvl3'), M('sapper_dispenser')]
-  if (type === BUILDING_TYPE.TELEPORTER) return [M('teleporter'), M('sapper_teleporter')]
+  // the _light models are the finished buildings; the plain ones unfold from the toolbox
+  if (type === BUILDING_TYPE.DISPENSER) return [M('dispenser'), M('dispenser_light'), M('dispenser_lvl2'), M('dispenser_lvl3'), M('sapper_dispenser')]
+  if (type === BUILDING_TYPE.TELEPORTER) return [M('teleporter'), M('teleporter_light'), M('sapper_teleporter')]
   return []
 }
 
@@ -95,6 +96,7 @@ export class PackCopy {
   private fire: FireTrack[] = []
   private fireDuration = 0
   private layerNodes: Rest[] = []
+  private pad: { rest: Rest; up: THREE.Vector3 } | null = null
 
   constructor(handle: PackModelHandle, skin: number) {
     this.handle = handle
@@ -119,6 +121,8 @@ export class PackCopy {
     const touched = new Set<THREE.Object3D>(this.fire.map(f => f.node))
     for (const pose of [...this.yaw, ...this.pitch]) pose.deltas?.forEach((_, node) => touched.add(node))
     this.layerNodes = this.rest.filter(r => touched.has(r.node))
+    const pad = this.rest.find(r => r.node.name === 'mid_section')
+    if (pad) this.pad = { rest: pad, up: new THREE.Vector3(0, 0, 1).applyQuaternion(pad.node.getWorldQuaternion(_qa).invert()) }
   }
 
   private toolbox: THREE.Object3D | null | undefined
@@ -130,6 +134,11 @@ export class PackCopy {
   showToolbox(visible: boolean) {
     if (this.toolbox === undefined) this.toolbox = this.object.getObjectByName('toolboxRoot') ?? null
     if (this.toolbox) this.toolbox.scale.setScalar(visible ? 1 : 0)
+  }
+
+  /** Turns a teleporter's pad by `deg` about the vertical, over its rest pose, clockwise as TF2's running sequence. */
+  turnPad(deg: number) {
+    if (this.pad) this.pad.rest.node.quaternion.copy(this.pad.rest.q).multiply(_qa.setFromAxisAngle(this.pad.up, (-deg * Math.PI) / 180))
   }
 
   get hasAim() {
@@ -364,19 +373,21 @@ export class PackBuilding {
           squash = false
         } else body?.play(null, 0)
       } else {
-        body = this.copy(level === 1 ? 'dispenser' : `dispenser_lvl${level}`)
-        // the level 2 and 3 models only carry their upgrade sequence and level 1 its build: their last frame is the
-        // built model (level 1's rest pose is the bind pose, with its ammo belt stretched out)
+        body = (level === 1 && this.copy('dispenser_light')) || this.copy(level === 1 ? 'dispenser' : `dispenser_lvl${level}`)
+        // the level 2 and 3 models only carry their upgrade sequence and the level 1 toolbox model (packs without
+        // dispenser_light) its build: their last frame is the built model
         const clip = body ? (level >= 2 ? body.clipNamed('@upgrade') : body.clipNamed('a_build_1')) : null
         if (body) body.play(clip, upgrading && level >= 2 ? upSeconds : Infinity)
       }
     } else if (this.type === BUILDING_TYPE.TELEPORTER) {
-      body = this.copy('teleporter')
+      const built = flags ? null : this.copy('teleporter_light')
+      body = built ?? this.copy('teleporter')
       const build = body?.clipNamed('@build') ?? null
       if (body && flags && build) {
         body.play(build, d.builtFrac * build.duration)
         squash = false
       } else body?.play(null, 0)
+      built?.turnPad(d.spin)
     }
     if (!body) return f
     if (toolbox) body.showToolbox(!!flags)

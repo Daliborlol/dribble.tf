@@ -2,9 +2,9 @@
 // (every face is a tool texture; the visual in game is a prop door) get a NEUTRAL slab from the node's
 // localMins/localMaxs, attached to the door's mover transform.
 //
-// Render-mode-10 doors without geometry and without a door prop draw nothing in game (logic doors such as
-// tow_tetsudo's Dispcontrol helpers), so they get no slab either. Neither do doors outside the map's world
-// bounds: they belong to the 3D skybox (pl_vigil's dome_door_l/r), which the viewer hides.
+// Doors without geometry and without a door prop that are render mode 10 or passable draw nothing in game (logic
+// doors such as tow_tetsudo's Dispcontrol helpers and pl_downfall's capturezone_stealer), so they get no slab either.
+// Neither do doors outside the map's world bounds: they belong to the 3D skybox (pl_vigil's dome_door_l/r).
 
 import * as THREE from 'three'
 
@@ -17,6 +17,7 @@ import { angleQuaternion, moverIndexOf, sampleMover, type MoverSample } from './
 
 /** A slab centre this far outside map-meta worldBounds (Source units) belongs to the 3D skybox. */
 const WORLD_BOUNDS_MARGIN = 64
+const SF_DOOR_PASSABLE = 8
 
 function outsideWorld(meta: MapMeta, p: THREE.Vector3): boolean {
   const b = meta.worldBounds
@@ -58,7 +59,8 @@ export function buildSlabs(
     const node = nodes.get(bspModel)
     const info = node ? getMapNodeInfo(node) : undefined
     if (!info || info.hasGeometry !== false) continue
-    if (info.renderMode === RENDER_MODE_NONE && door.props.length === 0) continue
+    const logic = info.renderMode === RENDER_MODE_NONE || (door.spawnflags & SF_DOOR_PASSABLE) !== 0
+    if (logic && door.props.length === 0) continue
     const min = info.localMins, max = info.localMaxs
     if (!Array.isArray(min) || !Array.isArray(max)) continue
     const center = new THREE.Vector3((min[0] + max[0]) / 2, (min[1] + max[1]) / 2, (min[2] + max[2]) / 2)

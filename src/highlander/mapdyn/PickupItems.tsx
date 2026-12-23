@@ -118,7 +118,7 @@ export interface ActiveKits extends KitEntries {
 let active: ActiveKits = { ...NO_KITS, mode: 'none', surface: null }
 export const getActiveKits = () => active
 
-export const Pickups = React.memo(() => {
+export const PickupItems = React.memo(() => {
   const x = useExtras()
   const enabled = useHlSetting<boolean>('map.pickups') !== false
   const mapState = useInstance(s => s.mapStatus.state)

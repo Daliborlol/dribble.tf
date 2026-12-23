@@ -1,5 +1,5 @@
 // Analysis of the loaded map geometry around query spots (scene space), shared by the kit placeholders
-// (Pickups.tsx) and the death markers (DeathMarkers.tsx):
+// (PickupItems.tsx) and the death markers (DeathMarkers.tsx):
 // - floor: the highest visible map triangle under each spot within [z - below, z + above]. Map items sit
 //   about 11 units above the floor (the old textured koth_product GLB puts its floors 8 to 20 units below the
 //   same origins), so kits and respawn rings rest on the floor on every pipeline; the marker of a mid-air
@@ -10,7 +10,8 @@
 //
 // Only static map geometry counts. Brush-entity nodes (`useInstance().mapNodes`: doors, trains, func_brush
 // toggles, visualizers) move or toggle with the demo, so they are skipped: the result must not depend on the
-// tick at which the analysis ran. Instanced meshes (the PAK props of props.glb) count per instance.
+// tick at which the analysis ran. Those that never change count (`movingMapNodes`). The 3D skybox of a pack world
+// is skipped as well: it follows the camera. Instanced meshes (the PAK props of props.glb) count per instance.
 //
 // SurfaceJob walks the triangles in slices (`step(budget)`), so neither a map load nor a props.glb arrival
 // pays the whole pass in one frame. Every test is a maximum over triangles, so the result does not depend on
@@ -287,8 +288,9 @@ export class SurfaceJob {
     this.world.updateMatrixWorld(true)
     const visit = (object: THREE.Object3D) => {
       if (!object.visible || this.exclude.has(object)) return
-      // as/perf: the merged copies of static brush entities (map/staticBatch.ts), which are brush-entity geometry
-      if (object.userData?.dribble?.kind === 'staticBrushBatch') return
+      // staticBrushBatch (as/perf, map/staticBatch.ts): merged copies of brush entities whose own nodes are visited
+      const kind = object.userData?.dribble?.kind
+      if (kind === 'staticBrushBatch' || kind === 'skybox3d') return
       const mesh = object as THREE.Mesh
       if (mesh.isMesh) this.addMesh(mesh, overlapsSpot, detectBaked)
       for (const child of object.children) visit(child)

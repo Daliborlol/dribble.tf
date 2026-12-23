@@ -38,7 +38,10 @@ interface InstancedPair {
 
 interface BatchSide {
   meshes: THREE.Mesh[]
-  /** Per mesh: indices sorted by (row, level), and the [start, count] of each (row x 2 + level) in it. */
+  /**
+   * Per mesh: indices sorted by (row, level), and the [start, count] of each (row x 2 + level) in it. With
+   * multi-draw this may be the geometry's own index array, so it is read only.
+   */
   sorted: Uint32Array[]
   ranges: Int32Array[]
   /** Per mesh: the local bounds of each row's vertices (min x, y, z, max x, y, z; empty rows stay inverted). */
@@ -111,7 +114,7 @@ function instancedSide(node: THREE.Object3D): InstancedSide {
   }
 }
 
-function batchSide(node: THREE.Object3D, rowCount: number): BatchSide {
+function batchSide(node: THREE.Object3D, rowCount: number, shareIndex: boolean): BatchSide {
   const meshes = meshesUnder(node).filter(mesh => mesh.geometry.index && mesh.geometry.attributes._prop)
   const sorted: Uint32Array[] = []
   const ranges: Int32Array[] = []
@@ -121,7 +124,8 @@ function batchSide(node: THREE.Object3D, rowCount: number): BatchSide {
     // The runtime bake (propBatch.ts) writes the index already sorted, with its ranges and row bounds.
     const layout = mesh.userData.dribbleLodLayout as LodLayout | undefined
     if (layout && layout.ranges.length === slots * 2 && layout.boxes.length === rowCount * 6) {
-      sorted.push(Uint32Array.from(mesh.geometry.index!.array as ArrayLike<number>))
+      const index = mesh.geometry.index!.array as ArrayLike<number>
+      sorted.push(shareIndex && index instanceof Uint32Array ? index : Uint32Array.from(index))
       ranges.push(layout.ranges)
       boxes.push(layout.boxes)
       continue
@@ -274,7 +278,7 @@ export class PropLodController {
         const pair: BatchPair = {
           kind: 'batch',
           rows,
-          near: batchSide(near, rows.length),
+          near: batchSide(near, rows.length, !!this.multiDrawExt), // only writeBatch rewrites the index
           far: null,
           level: new Int8Array(rows.length).fill(-2),
           writtenLevel: new Int8Array(rows.length).fill(-2),
@@ -386,9 +390,22 @@ export class PropLodController {
         d.n = n
         d.indices = indices
       }
-      mesh.onAfterRender = () => {
-        if (d.n) ext.multiDrawElementsWEBGL(gl.TRIANGLES, d.counts, 0, d.type, d.offsets, 0, d.n)
-        renderer.info.update(d.indices, gl.TRIANGLES, 1)
+      let wireBytes = 0
+      mesh.onAfterRender = (_r, _s, _c, _g, material) => {
+        if ((material as THREE.MeshBasicMaterial).wireframe) {
+          // three has bound its own line index: ab bc ca per triangle, 16 bits wide while every index fits
+          wireBytes ||= mesh.geometry.index!.array.some(i => i >= 65535) ? 4 : 2
+          for (let k = 0; k < d.n; k++) {
+            d.counts[k] *= 2
+            d.offsets[k] = (d.offsets[k] / d.bytes) * 2 * wireBytes
+          }
+          const type = wireBytes === 4 ? gl.UNSIGNED_INT : gl.UNSIGNED_SHORT
+          if (d.n) ext.multiDrawElementsWEBGL(gl.LINES, d.counts, 0, type, d.offsets, 0, d.n)
+          renderer.info.update(d.indices * 2, gl.LINES, 1)
+        } else {
+          if (d.n) ext.multiDrawElementsWEBGL(gl.TRIANGLES, d.counts, 0, d.type, d.offsets, 0, d.n)
+          renderer.info.update(d.indices, gl.TRIANGLES, 1)
+        }
         renderer.info.render.calls--
       }
       this.restores.push(() => {
@@ -520,8 +537,11 @@ export class PropLodController {
         }
         mesh.geometry.setDrawRange(0, n)
         if (n > from) {
+          // three uploads an index only when its mesh draws, so earlier writes of a culled or hidden batch may still wait
+          let start = from
+          for (const pending of index.updateRanges) start = Math.min(start, pending.start)
           index.clearUpdateRanges()
-          index.addUpdateRange(from, n - from)
+          index.addUpdateRange(start, n - start)
           index.needsUpdate = true
         }
         mesh.userData.dribbleLodCount = n

@@ -96,6 +96,8 @@ export const Skybox3D = ({ root, props, mode }: Skybox3DProps) => {
   const info = skyNode?.userData?.dribble as SkyNodeInfo | undefined
   const propsGroupRef = useRef<THREE.Group>(null)
   const clearRef = useRef<THREE.Mesh>(null)
+  /** The cutout copies in use, by the material each was made from. */
+  const cutoutsRef = useRef(new Map<THREE.Material, THREE.Material>())
 
   // Shown while mounted; World's initial visibility hides it again with the next world.
   useEffect(() => {
@@ -107,6 +109,7 @@ export const Skybox3D = ({ root, props, mode }: Skybox3DProps) => {
       if (mesh.isMesh) originals.set(mesh, mesh.material)
     })
     const copies = prepareSkyMeshes(skyNode, owned)
+    cutoutsRef.current = owned
     const savedMatrix = skyNode.matrix.clone()
     skyNode.visible = true
     return () => {
@@ -115,6 +118,7 @@ export const Skybox3D = ({ root, props, mode }: Skybox3DProps) => {
         mesh.material = material
       })
       copies.forEach(material => material.dispose())
+      cutoutsRef.current = new Map()
       skyNode.matrix.copy(savedMatrix)
       skyNode.matrixWorldNeedsUpdate = true
     }
@@ -146,6 +150,10 @@ export const Skybox3D = ({ root, props, mode }: Skybox3DProps) => {
     skyNode.matrixWorldNeedsUpdate = true
     // The props group sits beside the GLB root, whose transform is the identity: the same frame.
     propsGroupRef.current?.position.copy(offset.current)
+    // World's setBrightness knows the originals only. Not in an effect: this component's run before World's.
+    cutoutsRef.current.forEach((cutout, original) => {
+      ;(cutout as THREE.MeshBasicMaterial).lightMapIntensity = (original as THREE.MeshBasicMaterial).lightMapIntensity
+    })
   })
 
   if (!skyNode || !info) return null

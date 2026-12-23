@@ -1,10 +1,14 @@
-// Where each round of the timeline starts and ends. Changes only with the demo and the extras, never with the tick.
+// What the timeline track itself shows under the F5 markers: where each round starts and ends, and the kills. The
+// results change only with the demo, the extras or the marker settings, never with the playback tick.
 
 import type { AsyncParser } from '@components/Analyse/Data/AsyncParser'
 import { ROUND_STATE, RULES } from '@highlander/extras/enums'
 import type { HighlanderExtras } from '@highlander/extras/types'
 
-import { PLAYBACK_OFFSET } from './timelineModel'
+import { deathIndex } from './deaths'
+import { teamOfAt } from './scoreboardModel'
+import { eventsOf } from './stopwatch'
+import { PLAYBACK_OFFSET, type TimelineCategories } from './timelineModel'
 
 // The base parser only returns round ends, so without extras a round starts this long after the previous end, to skip
 // part of the humiliation period
@@ -107,4 +111,35 @@ export function timelineRounds(demo: AsyncParser, x: HighlanderExtras | undefine
     })
   }
   return rounds
+}
+
+/** Playback ticks of the kills by RED and by BLU players. */
+export interface TimelineKills {
+  red: number[]
+  blue: number[]
+}
+
+/**
+ * Kills by team, without suicides and Dead Ringer feigns, and without the kills the marker strip already shows:
+ * `markers` are its enabled categories (medic drops, backstabs).
+ */
+export function timelineKills(
+  demo: AsyncParser,
+  x: HighlanderExtras | undefined,
+  markers: Pick<TimelineCategories, 'medic' | 'spy'>
+): TimelineKills {
+  const drops = new Set<string>()
+  if (x && markers.medic) {
+    for (const e of eventsOf(x, 'medicDeath')) if (e.charged) drops.add(`${e.medic}:${e.tick}`)
+  }
+  const kills: TimelineKills = { red: [], blue: [] }
+  for (const row of deathIndex(demo, x).rows) {
+    if (row.suicide || row.feign) continue
+    if (x && markers.spy && row.kill?.customKill === 2) continue
+    if (drops.size && [-1, 0, 1].some(d => drops.has(`${row.victim}:${row.tick + d}`))) continue
+    const team = teamOfAt(demo, row.killer, row.tick) || row.death.killerTeam
+    if (team === 2) kills.red.push(row.tick + PLAYBACK_OFFSET)
+    else if (team === 3) kills.blue.push(row.tick + PLAYBACK_OFFSET)
+  }
+  return kills
 }

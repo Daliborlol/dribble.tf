@@ -16,6 +16,8 @@ export interface HighlanderSettings {
     objective: boolean; compactStatuses: boolean; statusBadges: boolean; medicPanel: boolean; scoreboard: boolean; roundBanner: boolean
     killfeedMaxLines: number; killfeedFeignDeaths: boolean; killfeedObjectives: boolean
     timelineMarkers: boolean; timelineMedic: boolean; timelineObjective: boolean; timelineSpy: boolean; timelineEngineer: boolean
+    /** round tints and kill ticks on the track itself; shown with timelineMarkers */
+    timelineKills: boolean
   }
   map: { movers: boolean; pickups: boolean; respawnVisualizers: boolean; brightness: number; fog: boolean; deathMarkers: boolean; drops: boolean; staticProps: boolean }
   /** as/tflook: the view-style toggles; VIEW_PRESETS writes them together with a few older keys */
@@ -54,7 +56,7 @@ export const DEFAULT_HIGHLANDER_SETTINGS: HighlanderSettings = {
   hud: {
     objective: true, compactStatuses: true, statusBadges: true, medicPanel: true, scoreboard: true, roundBanner: true,
     killfeedMaxLines: 6, killfeedFeignDeaths: false, killfeedObjectives: true,
-    timelineMarkers: true, timelineMedic: true, timelineObjective: true, timelineSpy: false, timelineEngineer: false,
+    timelineMarkers: true, timelineMedic: true, timelineObjective: true, timelineSpy: false, timelineEngineer: false, timelineKills: true,
   },
   map: { movers: true, pickups: true, respawnVisualizers: false, brightness: 1, fog: false, deathMarkers: true, drops: true, staticProps: true },
   view: {

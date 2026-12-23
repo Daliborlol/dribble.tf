@@ -33,7 +33,12 @@ import { TEAM_HUD } from '@highlander/constants'
 import { useExtras, useHlSetting } from '@highlander/extras/hooks'
 import { timelineStripStats } from '@highlander/hud/timeline'
 import { enabledTimelineMarkers, type TimelineMarker } from '@highlander/objectives/timelineModel'
-import { timelineRounds, type TimelineRound } from '@highlander/objectives/timelineTrack'
+import {
+  timelineKills,
+  timelineRounds,
+  type TimelineKills,
+  type TimelineRound,
+} from '@highlander/objectives/timelineTrack'
 
 export const PLAYBACK_SPEED_OPTIONS = [
   { label: '3×', value: 3 },
@@ -435,7 +440,14 @@ const PlaybackButtons = React.memo((props: PlaybackButtonsProps) => {
 // The timeline's position (react-perf). The bar's edges snap to whole pixels, so while playing the slider only needs a
 // new value when the edge lands on another pixel, a few times a second at most on a long demo. While paused it follows
 // every tick, so stepping and dragging behave as they always did.
-const TimelineSlider = React.memo(({ maxTicks, isMobile, onSeek }: { maxTicks: number; isMobile: boolean; onSeek: (tick: number) => void }) => {
+interface TimelineSliderProps {
+  maxTicks: number
+  isMobile: boolean
+  layers: TimelineLayers | null
+  onSeek: (tick: number) => void
+}
+
+const TimelineSlider = React.memo(({ maxTicks, isMobile, layers, onSeek }: TimelineSliderProps) => {
   const root = useRef<HTMLSpanElement | null>(null)
   const width = useRef(0)
   useLayoutEffect(() => {
@@ -476,13 +488,88 @@ const TimelineSlider = React.memo(({ maxTicks, isMobile, onSeek }: { maxTicks: n
       onValueChange={([next]) => onSeek(next)}
     >
       <Slider.Track
-        className={cn('relative grow rounded-full bg-pp-panel/30', isMobile ? 'h-3' : 'h-2')}
+        className={cn(
+          'relative grow rounded-full',
+          layers ? 'bg-pp-panel/60' : 'bg-pp-panel/30',
+          isMobile ? 'h-3' : 'h-2'
+        )}
       >
-        <Slider.Range className="absolute h-full rounded-full bg-white" />
+        {layers && <RoundTints rounds={layers.rounds} maxTicks={maxTicks} />}
+        <Slider.Range
+          className={
+            layers
+              ? 'absolute h-full rounded-l-full bg-white/25 after:absolute after:-inset-y-[3px] after:right-0 after:w-[2px] after:bg-white after:content-[""]'
+              : 'absolute h-full rounded-full bg-white'
+          }
+        />
+        {layers && <KillTicks kills={layers.kills} maxTicks={maxTicks} />}
       </Slider.Track>
     </Slider.Root>
   )
 })
+
+// The match on the track (`hud.timelineKills`): each round tinted by its winner under the played part, and over it a
+// tick per kill, RED's in the upper half and BLU's in the lower. One path per team, drawn once per demo, extras and
+// setting; nothing here follows the playhead.
+interface TimelineLayers {
+  rounds: TimelineRound[]
+  kills: TimelineKills
+}
+
+const RoundTints = React.memo(({ rounds, maxTicks }: { rounds: TimelineRound[]; maxTicks: number }) => {
+  const percent = (tick: number) => ((Math.min(maxTicks, tick) - 1) / (maxTicks - 1)) * 100
+  return (
+    <div className="pointer-events-none absolute inset-0 overflow-hidden rounded-full" aria-hidden>
+      {rounds.map(round => (
+        <div
+          key={round.tick}
+          className={cn(
+            'absolute inset-y-0 bg-white/10',
+            round.winningTeam === 'red' && 'bg-pp-killfeed-text-red/30',
+            round.winningTeam === 'blue' && 'bg-pp-killfeed-text-blue/30'
+          )}
+          style={{
+            left: `${percent(round.tick)}%`,
+            width: `${Math.max(0, percent(round.endTick) - percent(round.tick))}%`,
+          }}
+        />
+      ))}
+    </div>
+  )
+})
+
+const KillTicks = React.memo(({ kills, maxTicks }: { kills: TimelineKills; maxTicks: number }) => {
+  const path = (ticks: number[], from: number) =>
+    ticks.map(tick => `M${(((tick - 1) / (maxTicks - 1)) * 1000).toFixed(2)} ${from}v1`).join('')
+  const stroke = { fill: 'none', strokeWidth: 1.5, vectorEffect: 'non-scaling-stroke' } as const
+  return (
+    <svg
+      className="pointer-events-none absolute inset-0 h-full w-full rounded-full"
+      viewBox="0 0 1000 2"
+      preserveAspectRatio="none"
+      aria-hidden
+    >
+      <path className="stroke-pp-killfeed-text-red" d={path(kills.red, 0)} {...stroke} />
+      <path className="stroke-pp-killfeed-text-blue" d={path(kills.blue, 1)} {...stroke} />
+    </svg>
+  )
+})
+
+/** What the track shows, or null for the plain bar (Highlander or the setting off, no demo, phones) */
+const useTimelineLayers = (rounds: TimelineRound[], show: boolean): TimelineLayers | null => {
+  const enabled = useHlSetting<boolean>('enabled')
+  const markers = useHlSetting<boolean>('hud.timelineMarkers')
+  const kills = useHlSetting<boolean>('hud.timelineKills')
+  const medic = useHlSetting<boolean>('hud.timelineMedic')
+  const spy = useHlSetting<boolean>('hud.timelineSpy')
+  const x = useExtras()
+  const demo = useInstance(state => state.parsedDemo)
+  const on = show && enabled && markers && kills
+  return useMemo(
+    () => (on && demo ? { rounds, kills: timelineKills(demo, x, { medic, spy }) } : null),
+    [on, demo, x, rounds, medic, spy]
+  )
+}
 
 const DurationText = React.memo(({ maxTicks }: { maxTicks: number }) => {
   const now = useStore(state => getDurationFromTicks(state.playback.tick).formatted)
@@ -561,6 +648,7 @@ export const PlaybackPanel = () => {
     () => (parsedDemo ? timelineRounds(parsedDemo, highlander ? extras : undefined) : []),
     [parsedDemo, highlander, extras]
   )
+  const layers = useTimelineLayers(rounds, !isMobile && maxTicks > 1)
 
   return (
     <div className={cn('group relative m-4 max-w-full rounded-2xl px-6 py-2')}>
@@ -611,7 +699,7 @@ export const PlaybackPanel = () => {
         {/* Timeline slider */}
 
         <div className="relative">
-          <TimelineSlider maxTicks={maxTicks} isMobile={isMobile} onSeek={seekFromPanel} />
+          <TimelineSlider maxTicks={maxTicks} isMobile={isMobile} layers={layers} onSeek={seekFromPanel} />
 
           {/* Highlander timeline markers ([ and ] step through them) */}
           {!isMobile && <HlTimelineMarkers maxTicks={maxTicks} />}

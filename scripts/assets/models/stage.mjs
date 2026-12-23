@@ -45,9 +45,26 @@ function folderReader(dir) {
   }
 }
 
+const pakBsp = (ctx, folder) => path.join(ctx.options.bspDir, `${ctx.publicMapInfo(folder).mapName}.bsp`)
+
+/**
+ * Carries the item `key` and its textures over from the previous build when that read the same VPKs and their files
+ * are still in the pack. Returns their keys, or null when there is nothing to keep.
+ */
+function keepPrevious(ctx, key) {
+  const items = ctx.previous?.builtFrom.fingerprint === ctx.fingerprint ? ctx.previous.items : null
+  if (items?.[key]?.stage !== ctx.stage) return null
+  const keys = [key, ...(items[key].textures ?? [])].filter(k => items[k])
+  if (!keys.every(k => [items[k].file, items[k].webp].filter(Boolean).every(f => ctx.hasPackFile(f)))) return null
+  for (const k of keys) {
+    const { stage: _stage, ...item } = items[k]
+    if (!ctx.manifest.items[k]) ctx.addItem(k, item)
+  }
+  return keys
+}
+
 function extractPak(ctx, bspToGlb, folder) {
-  const info = ctx.publicMapInfo(folder)
-  const bsp = path.join(ctx.options.bspDir, `${info.mapName}.bsp`)
+  const bsp = pakBsp(ctx, folder)
   if (!fs.existsSync(bsp)) throw new Error(`${folder}: ${bsp} not found (pass --bsp-dir)`)
   const dir = path.join(ctx.tmp, `pak-${folder}`)
   fs.rmSync(dir, { recursive: true, force: true })
@@ -123,6 +140,14 @@ export async function run(ctx) {
     let sources = [ctx.vpk]
     let source = 'vpk'
     if (entry.pak) {
+      // Without the BSP the model an earlier build made from it stays, as in the maps stage
+      const kept = fs.existsSync(pakBsp(ctx, entry.pak)) ? null : keepPrevious(ctx, key)
+      if (kept) {
+        for (const k of kept) wanted.add(k)
+        stats.skipped++
+        ctx.log(`${key}: ${pakBsp(ctx, entry.pak)} missing; kept the previous item`)
+        continue
+      }
       try {
         if (!paks.has(entry.pak)) paks.set(entry.pak, extractPak(ctx, bspToGlb, entry.pak))
       } catch (error) {

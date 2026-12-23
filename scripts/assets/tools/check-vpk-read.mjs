@@ -54,12 +54,12 @@ set.vpks.forEach((v, vi) => {
 const sample = picks.slice(0, Math.max(count, picks.length))
 
 fs.mkdirSync(opts.tmp, { recursive: true })
+const tmp = fs.mkdtempSync(path.join(opts.tmp, 'check-vpk-read-'))
 let bad = 0
 for (const [vi, v] of set.vpks.entries()) {
   const mine = sample.filter(p => p.vi === vi)
   if (!mine.length) continue
-  const outDir = path.join(opts.tmp, `ref-${vi}`)
-  fs.rmSync(outDir, { recursive: true, force: true })
+  const outDir = path.join(tmp, `ref-${vi}`)
   const r = spawnSync('python3', ['-I', opts.reference, v.file, 'extract', outDir, ...mine.map(p => p.path)], { encoding: 'utf8', maxBuffer: 64 << 20 })
   if (r.status !== 0) { console.error(r.stderr); process.exit(1) }
   for (const p of mine) {
@@ -70,8 +70,8 @@ for (const [vi, v] of set.vpks.entries()) {
     const st = set.stat(p.path)
     console.log(`${same ? 'same' : 'DIFF'}  ${located.labels[vi]}  ${p.path}  ${ours.length} B  archive ${st.archive ?? 'dir'}  preload ${st.preloadBytes}  sha256 ${sha256(ours).slice(0, 12)}  (${p.why})`)
   }
-  fs.rmSync(outDir, { recursive: true, force: true })
 }
+fs.rmSync(tmp, { recursive: true, force: true })
 console.log(`${sample.length} files compared, ${bad} differ`)
 set.close()
 process.exit(bad ? 1 : 0)

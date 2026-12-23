@@ -8,7 +8,7 @@
   "texture-scale": "0.5",
   "texture-limit": "1024",
   "texture-format": "webp",
-  "skybox-image-format": "webp",
+  "skybox-image-format": "png",
   "keep-vertex-attributes": "true",
   "strict-materials": "false",
   "import-lights": "true",

@@ -20,7 +20,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { openVpkSet, locateTf2Vpks, canonicalJson, sha256, sortKeysDeep } from './lib/vpk.mjs'
-import { createManifest, readManifest, writeManifest, validateManifest, verifyManifestFiles, isPackPath, ITEM_KINDS } from './lib/manifest.mjs'
+import { createManifest, readManifest, writeManifest, validateManifest, verifyManifestFiles, isPackPath, ITEM_KINDS, MANIFEST_FORMAT } from './lib/manifest.mjs'
 import { writeFileAtomic, moveFileAtomic, sha256File, walkFiles, outDirProblem, gitCommit } from './lib/fsutil.mjs'
 import { GENERATOR_VERSION } from './version.mjs'
 
@@ -46,8 +46,10 @@ const USAGE = `usage: build-pack.mjs --tf2 <tf dir | dir with tf/ and hl2/> [--h
   --only      the same as --stages
   --maps      map folders for the maps stage (default all: the bsp-to-glb folders under public/models/maps
               plus ${PACK_WORLD_ONLY_MAPS.join(', ')})
-  --bsp-dir   folder with the map BSPs (default the Steam install)
-  --tmp       scratch dir (default <out>/.tmp); never /tmp
+  --bsp-dir   folder with the map BSPs (default the Steam install); a map whose BSP is not there keeps the entry
+              it has in the pack
+  --tmp       scratch dir (default <out>/.tmp); never /tmp. The build works in its own folder in there and
+              touches nothing else
   --force     rebuild every item, ignoring the previous manifest
   --keep-tmp  keep the scratch dir
   --prune     delete pack files the new manifest does not list (reports/ and dot files stay)
@@ -188,11 +190,17 @@ export async function main(argv) {
   const tmpRoot = path.resolve(o.tmp ?? path.join(out, '.tmp'))
   const tmpProblem = outDirProblem(tmpRoot)
   if (tmpProblem && /under \/tmp/.test(tmpProblem)) { console.error(`refusing --tmp: ${tmpProblem}`); return 2 }
+  const bspDir = path.resolve(o['bsp-dir'] ?? DEFAULT_BSP_DIR)
+  if (o['bsp-dir'] !== undefined && !fs.statSync(bspDir, { throwIfNoEntry: false })?.isDirectory()) {
+    console.error(`--bsp-dir ${bspDir} is not a folder`)
+    return 2
+  }
   if (fs.existsSync(out)) {
     if (!fs.statSync(out).isDirectory()) { console.error(`refusing --out: ${out} is not a directory`); return 2 }
     const entries = fs.readdirSync(out)
-    if (entries.length && !entries.includes('manifest.json') && !entries.includes(MARKER)) {
-      console.error(`refusing --out: ${out} is not empty and holds no asset pack (no manifest.json or ${MARKER})`)
+    // A web app has a manifest.json too, and --prune deletes what the pack manifest does not list.
+    if (entries.length && !entries.includes(MARKER) && readManifest(out).manifest?.format !== MANIFEST_FORMAT) {
+      console.error(`refusing --out: ${out} is not empty and holds no asset pack (no ${MARKER}, no pack manifest.json)`)
       return 2
     }
   }
@@ -207,16 +215,20 @@ export async function main(argv) {
   let release
   try { release = acquireLock(out) } catch (error) { console.error(error.message); return 1 }
 
-  const buildTmp = path.join(tmpRoot, 'build')
+  // In a --tmp that others use too, a name only this builder makes; one per pack, so --out's lock covers it and the
+  // next build removes what a killed one left.
+  const buildTmp = path.join(tmpRoot, o.tmp ? `dribble-pack-build-${sha256(out).slice(0, 12)}` : 'build')
+  const ownTmpRoot = !o.tmp || !fs.existsSync(tmpRoot)
+  const cleanTmp = () => {
+    fs.rmSync(buildTmp, { recursive: true, force: true })
+    try { if (ownTmpRoot && fs.readdirSync(tmpRoot).length === 0) fs.rmdirSync(tmpRoot) } catch { /* gone */ }
+  }
   const stagedRoot = path.join(buildTmp, 'staged')
   let current = 'setup'
   let finishing = false
   const onSignal = signal => {
     console.error(`[assets] ${signal} during ${current}; ${finishing ? 'files were being moved into place, so the previous manifest may list replaced files; rerun the build' : 'manifest.json and the files it lists are unchanged'}`)
-    if (!o.keepTmp && !finishing) {
-      fs.rmSync(buildTmp, { recursive: true, force: true })
-      try { if (fs.readdirSync(tmpRoot).length === 0) fs.rmdirSync(tmpRoot) } catch { /* not ours or gone */ }
-    }
+    if (!o.keepTmp && !finishing) cleanTmp()
     release()
     process.exit(130)
   }
@@ -303,7 +315,7 @@ export async function main(argv) {
         checkout: CHECKOUT,
         generatorVersion: GENERATOR_VERSION,
         fingerprint: builtFrom.fingerprint,
-        options: { stages, maps, bspDir: path.resolve(o['bsp-dir'] ?? DEFAULT_BSP_DIR), force: !incremental, set: structuredClone(o.set), bspToGlb: o['bsp-to-glb'] ?? null },
+        options: { stages, maps, bspDir, force: !incremental, set: structuredClone(o.set), bspToGlb: o['bsp-to-glb'] ?? null },
         manifest,
         previous: prevOk,
         log: stageLog,
@@ -392,10 +404,7 @@ export async function main(argv) {
     return 1
   } finally {
     vpk?.close()
-    if (!o.keepTmp) {
-      fs.rmSync(buildTmp, { recursive: true, force: true })
-      try { if (fs.readdirSync(tmpRoot).length === 0) fs.rmdirSync(tmpRoot) } catch { /* not ours or gone */ }
-    }
+    if (!o.keepTmp) cleanTmp()
     release()
     process.off('SIGINT', onSignal)
     process.off('SIGTERM', onSignal)

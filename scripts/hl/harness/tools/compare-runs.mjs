@@ -19,7 +19,7 @@
 //
 // Exit code, as with diff(1): 0 when both runs did the same thing, 1 when they did not (or, with --max-pct,
 // a shot changed more than p percent), 2 when they could not be compared, 64 for a usage error. The same
-// thing means the same demo header, viewport and manifest structure, and for every step the same step
+// thing means the same demo header, viewport and manifest structure, and for every step a live page, the same step
 // definition, tick, camera mode, focused player and error, a screenshot in both runs or in neither, and,
 // unless the step plays ("play" runs on wall time), the same render tick and player list. Differences in
 // eval results, browser, renderer and console error counts are warnings only: some probes return frame
@@ -198,6 +198,8 @@ for (let i = 0; i < count; i++) {
     if (!equal(row.mode)) failures.push(`mode ${pair(row.mode)}`)
     if (!equal(row.focused)) failures.push(`focused ${pair(row.focused)}`)
     if (!equal(row.error)) failures.push(`error ${pair(row.error.map(e => (e === null ? 'none' : JSON.stringify(e))))}`)
+    // Two blank pages are the same picture, but nothing was compared
+    else if (row.error[0]?.startsWith('page crashed')) failures.push(`both runs: ${row.error[0]}`)
     if (!row.timed && !row.playersSame) failures.push('the player list differs')
     if (!!fileA !== !!fileB) failures.push(`screenshot only in run ${fileA ? 'A' : 'B'}`)
     else if (fileA && !(filesThere[0] && filesThere[1])) {

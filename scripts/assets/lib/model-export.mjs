@@ -33,12 +33,16 @@ const HERE = path.dirname(fileURLToPath(import.meta.url))
 const VTX_SUFFIXES = ['.dx90.vtx', '.dx80.vtx', '.sw.vtx', '.vtx']
 
 /**
- * The bsp-to-glb binary: `explicit`, else $BSP_TO_GLB, else <BSP_TO_GLB_DIR>/target/release/bsp-to-glb,
+ * The bsp-to-glb binary: `explicit` (which must exist: another build may lack patches), else $BSP_TO_GLB, else <BSP_TO_GLB_DIR>/target/release/bsp-to-glb,
  * else ../bsp-to-glb next to this checkout or next to the main checkout of a worktree.
  */
 export function findBspToGlb(explicit) {
+  if (explicit) {
+    const file = path.resolve(explicit)
+    if (!fs.statSync(file, { throwIfNoEntry: false })?.isFile()) throw new Error(`bsp-to-glb not found at ${explicit}`)
+    return file
+  }
   const candidates = []
-  if (explicit) candidates.push(path.resolve(explicit))
   if (process.env.BSP_TO_GLB) candidates.push(path.resolve(process.env.BSP_TO_GLB))
   const rel = path.join('target', 'release', 'bsp-to-glb')
   if (process.env.BSP_TO_GLB_DIR) candidates.push(path.join(path.resolve(process.env.BSP_TO_GLB_DIR), rel))
@@ -47,7 +51,6 @@ export function findBspToGlb(explicit) {
   const common = spawnSync('git', ['-C', checkout, 'rev-parse', '--path-format=absolute', '--git-common-dir'], { encoding: 'utf8' })
   if (common.status === 0) candidates.push(path.join(path.dirname(common.stdout.trim()), '..', 'bsp-to-glb', rel))
   for (const c of candidates) if (fs.existsSync(c)) return c
-  if (explicit) throw new Error(`bsp-to-glb not found at ${explicit}`)
   throw new Error(`bsp-to-glb not found (tried ${candidates.join(', ')}); pass --bsp-to-glb or set BSP_TO_GLB_DIR`)
 }
 

@@ -8,7 +8,9 @@
  *
  * A patch counts as applied when its subject line appears in `git log PINNED_COMMIT..dribble`.
  * An existing `dribble` checkout gets the missing patches applied in file order on top, so a
- * patch added later (0003, the studio exporter fixes) reaches checkouts set up before it.
+ * patch added later (0003, the studio exporter fixes) reaches checkouts set up before it. Commits of
+ * your own on `dribble` stay; when the branch lacks PINNED_COMMIT (the pin moved) it starts over from
+ * the pin, and the old one is kept as `dribble-<its short commit>`.
  *
  * Usage: node scripts/setup-bsp-to-glb.mjs [--dir ../bsp-to-glb] [--jobs 4] [--skip-build true]
  */
@@ -67,7 +69,17 @@ const requireClean = () => {
 if (branch !== 'dribble' || !containsPinned) {
   requireClean()
   git(['cat-file', '-e', `${PINNED_COMMIT}^{commit}`], { allowFail: true, capture: true }).status === 0 || git(['fetch', 'origin'])
-  git(['checkout', '-B', 'dribble', PINNED_COMMIT])
+  const old = git(['rev-parse', '--verify', '--quiet', 'refs/heads/dribble'], { allowFail: true, capture: true }).stdout.trim()
+  if (old && git(['merge-base', '--is-ancestor', PINNED_COMMIT, old], { allowFail: true, capture: true }).status === 0) {
+    git(['checkout', 'dribble', '--'])
+  } else {
+    if (old) {
+      const kept = `dribble-${old.slice(0, 10)}`
+      if (git(['show-ref', '--verify', '--quiet', `refs/heads/${kept}`], { allowFail: true, capture: true }).status !== 0) git(['branch', kept, old])
+      console.log(`Branch 'dribble' lacks the pinned commit; it is kept as '${kept}' and starts over from the pin`)
+    }
+    git(['checkout', '-B', 'dribble', PINNED_COMMIT])
+  }
 }
 const applied = new Set(git(['log', '--format=%s', `${PINNED_COMMIT}..HEAD`], { capture: true }).stdout.split('\n').map(line => line.trim()).filter(Boolean))
 const missingPatches = patches.filter(patch => !applied.has(patchSubject(patch)))

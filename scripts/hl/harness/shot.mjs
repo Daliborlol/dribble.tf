@@ -88,9 +88,12 @@ const ASSETS_IDLE_MS = 30000
 const INTERP_DELAY_TICKS = 2 // DemoViewer renders playback tick - 2
 const CLASS_ORDER = { scout: 1, soldier: 2, pyro: 3, demoman: 4, heavy: 5, engineer: 6, medic: 7, sniper: 8, spy: 9 }
 const MODES = ['rts', 'pov', 'spectator']
-const STEP_FIELDS = new Set(['name', 'tick', 'mode', 'player', 'settings', 'camera', 'speed', 'play', 'reset', 'hideHud', 'eval', 'screenshot'])
+const STEP_FIELDS = new Set(['name', 'tick', 'mode', 'player', 'settings', 'camera', 'speed', 'play', 'reset', 'hideHud', 'eval', 'reload', 'screenshot'])
 const EXIT_USAGE = 2
 const EXIT_GATE = 75 // EX_TEMPFAIL: the memory gate did not open
+
+/** The app crashed: reported by its message, without a stack of the harness. */
+class PageCrash extends Error {}
 
 const HELP = `
 dribble.tf headless harness
@@ -171,10 +174,11 @@ Run
 Plan steps (all fields optional; tick defaults to "50%"):
   {"name":"blu-sniper","tick":"50%","mode":"pov","player":"sniper@blue",
    "settings":{"ui.nameplate.enabled":false},"camera":{"mode":"rts","position":[x,y,z],"target":[x,y,z]},
-   "speed":1,"play":3,"reset":true,"hideHud":false,"eval":"window.__dribble.getState()","screenshot":true}
+   "speed":1,"play":3,"reset":true,"hideHud":false,"eval":"window.__dribble.getState()","reload":false,"screenshot":true}
   "tick" is a playback tick (cache tick + 2) or a percentage of the demo. "play" plays N seconds of wall
   time after seeking; "eval" is a page expression evaluated after seeking/camera setup and before settling
   (so UI it opens is captured); a returned promise is awaited and its JSON result goes to manifest.json.
+  "reload" reloads the page after the settings and waits for the demo again.
   Raw stores: window.__dribble.stores.useStore / useInstance.
 `
 
@@ -396,7 +400,7 @@ if (args.check) {
     if (!locked) console.warn(`[harness] WARNING: flock is not on PATH; running without the lock ${lockFile}`)
     if (args['min-available'] !== undefined) await memoryGate()
     await main(setup).catch(error => {
-      console.error(`[harness] FAILED: ${error instanceof SetupError ? error.message : error?.stack || error}`)
+      console.error(`[harness] FAILED: ${error instanceof SetupError || error instanceof PageCrash ? error.message : error?.stack || error}`)
       process.exitCode = 1
     })
     process.exit(process.exitCode ?? 0)
@@ -740,6 +744,8 @@ async function main({ root, demoPath, plan, initScripts, assetPack, playwright, 
       const url = new URL(request.url())
       if (url.hostname === '127.0.0.1') record('reqfail', `${request.url()} ${request.failure()?.errorText}`)
     })
+    // Errors since the page last had its 3D canvas, see pageCrash
+    let pageErrors = []
     page.on('console', message => {
       let where = ''
       try {
@@ -747,8 +753,16 @@ async function main({ root, demoPath, plan, initScripts, assetPack, playwright, 
         if (loc?.url) where = ` (${path.basename(new URL(loc.url).pathname)}:${loc.lineNumber})`
       } catch {}
       record(message.type(), `${message.text()}${message.type() === 'error' ? where : ''}`)
+      if (message.type() === 'error' && !message.text().startsWith('Failed to load resource')) pageErrors.push({ caught: true, text: message.text() })
     })
-    page.on('pageerror', error => record('pageerror', error?.stack || String(error)))
+    page.on('pageerror', error => {
+      record('pageerror', error?.stack || String(error))
+      pageErrors.push({ text: error?.stack || String(error) })
+    })
+    page.on('crash', () => {
+      record('crash', 'the browser killed the page')
+      pageErrors.push({ text: 'the browser killed the page' })
+    })
     page.on('dialog', async dialog => {
       record('dialog', `${dialog.type()}: ${dialog.message()}`)
       warnings.push(`dialog: ${dialog.message()}`)
@@ -769,6 +783,31 @@ async function main({ root, demoPath, plan, initScripts, assetPack, playwright, 
     const bridge = (fn, arg) => page.evaluate(fn, arg)
     const getState = () => bridge(() => window.__dribble.getState())
 
+    // The viewer mounts its canvas with the first render, demo or not, and keeps it. React removes it with the rest of
+    // the page after an error nothing catches, while the store and the debug bridge live on and answer as if all were
+    // well. `canvasSeen` is false while a page may still be booting: then it takes an error too, and more patience.
+    let canvasSeen = false
+    const pageCrash = async () => {
+      for (let attempt = 0; ; attempt++) {
+        const mounted = await bridge(() => !!document.querySelector('#main-canvas canvas')).catch(() => false)
+        if (mounted) {
+          canvasSeen = true
+          pageErrors = []
+          return null
+        }
+        if (!canvasSeen && !pageErrors.length) return null
+        if (attempt >= (canvasSeen ? 1 : 10)) {
+          const cause = pageErrors.find(error => !error.caught) ?? pageErrors[0]
+          return `page crashed: ${cause?.text.split('\n')[0] ?? 'the 3D canvas is gone, with no error on the console'}`
+        }
+        await sleep(1000)
+      }
+    }
+    const assertAlive = async () => {
+      const crash = await pageCrash()
+      if (crash) throw new PageCrash(crash)
+    }
+
     // 4. load
     const query = new URLSearchParams({ debug: '1', demoUrl: server.demoRoute })
     if (args.perf || args['perf-play']) query.set('perf', 'true')
@@ -777,13 +816,15 @@ async function main({ root, demoPath, plan, initScripts, assetPack, playwright, 
     log(`open ${pageUrl}`)
     await page.goto(pageUrl, { waitUntil: 'domcontentloaded', timeout: 60000 })
     await page.waitForFunction(() => !!window.__dribble, null, { timeout: 60000 }).catch(() => {
-      throw new Error('window.__dribble never appeared: is src/utils/debugBridge.ts imported in src/main.tsx?')
+      const cause = pageErrors[0]?.text.split('\n')[0]
+      throw new Error(`window.__dribble never appeared: ${cause ?? 'is src/utils/debugBridge.ts imported in src/main.tsx?'}`)
     })
 
     const loadDeadline = Date.now() + num(args['load-timeout'], 300) * 1000
     let lastProgress = -1
     let state
     while (true) {
+      await assertAlive()
       state = await getState()
       if (state.parser.error) throw new Error(`demo parse failed: ${state.parser.error}`)
       if (state.parser.progress !== lastProgress && state.parser.status === 'loading') {
@@ -804,7 +845,12 @@ async function main({ root, demoPath, plan, initScripts, assetPack, playwright, 
       bridge(() => window.__dribble?.stores?.useInstance?.getState?.()?.mapStatus?.state ?? null).catch(() => null)
     const mapUnavailable = async () =>
       warnings.some(w => w.includes('Unable to load map')) || ['missing', 'error'].includes(await mapStatusState())
-    while (!(state = await getState()).scene.mapLoaded && Date.now() < mapDeadline && !(await mapUnavailable())) await sleep(300)
+    while (!(state = await getState()).scene.mapLoaded && Date.now() < mapDeadline && !(await mapUnavailable())) {
+      await assertAlive()
+      await sleep(300)
+    }
+    await assertAlive()
+    if (!canvasSeen) throw new PageCrash('the page never showed its 3D canvas')
     if (!state.scene.mapLoaded) {
       warnings.push(`map model for ${state.demo.map} did not load (no GLB for this map?)`)
       log(`WARNING: map model for ${state.demo.map} not loaded; continuing without it`)
@@ -883,6 +929,7 @@ async function main({ root, demoPath, plan, initScripts, assetPack, playwright, 
     // 5. steps
     const steps = buildSteps()
     log(`${steps.length} step(s)`)
+    const crashed = []
     for (let index = 0; index < steps.length; index++) {
       const step = steps[index]
       const tick = resolveTick(step.tick)
@@ -896,12 +943,15 @@ async function main({ root, demoPath, plan, initScripts, assetPack, playwright, 
         if (step.reload) {
           // settings read once at load (ui.antialias, highlander.enabled) persist in IndexedDB: reload and wait for the demo again
           await sleep(800)
+          canvasSeen = false
+          pageErrors = []
           await page.reload({ waitUntil: 'domcontentloaded', timeout: 60000 })
           await page.waitForFunction(() => !!window.__dribble, null, { timeout: 60000 })
           const reloadDeadline = Date.now() + 180000
           while (true) {
             const reloaded = await getState().catch(() => null)
             if (reloaded?.parser?.status === 'done' && reloaded.demo && reloaded.scene.mapLoaded) break
+            await assertAlive()
             if (Date.now() > reloadDeadline) throw new Error('demo did not load again after the reload')
             await sleep(300)
           }
@@ -949,17 +999,30 @@ async function main({ root, demoPath, plan, initScripts, assetPack, playwright, 
         warnings.push(`step ${index} failed: ${entry.error}`)
         log(`step ${index} FAILED: ${entry.error}`)
       }
+      // A crash does not stop the run, a later step may reload the page. Its shots are blank until then.
+      const crash = await pageCrash()
+      if (crash) {
+        if (entry.error !== crash) {
+          warnings.push(`step ${index} failed: ${crash}`)
+          log(`step ${index} FAILED: ${crash}`)
+        }
+        entry.error = crash
+        crashed.push(index)
+      }
       manifest.shots.push(entry)
     }
 
     // 6. perf
     if (args['perf-play']) {
+      await assertAlive()
       manifest.perf = await runPerfPlay({ page, bridge, resolveTick, applyMode, settle, waitAssetsIdle, memory, browserPid, distDir, outDir, log })
+      await assertAlive()
       fs.writeFileSync(path.join(outDir, 'perf.json'), JSON.stringify(manifest.perf, null, 2))
       log(`perf: ${JSON.stringify(manifest.perf.summary)}`)
     }
 
     manifest.memoryMB = { peak: memory.peak(), final: memory.sample() }
+    if (crashed.length) throw new PageCrash(`step(s) ${crashed.join(', ')} ran on a dead page: ${manifest.shots[crashed[0]].error}`)
   } finally {
     // Requests Playwright never settled: error responses whose body nobody read, and requests still open
     // when the run ends (status null, counted as failed).

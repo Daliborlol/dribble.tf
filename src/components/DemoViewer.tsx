@@ -58,6 +58,7 @@ import { isPerfLoggingEnabled, readJsHeapMemoryMb } from '@utils/misc'
 import { useIsMobile } from '@utils/hooks'
 import { cn } from '@utils/styling'
 import { ControlsMode, DrawingTool, SavedSetupCamera } from '@constants/types'
+import { canZoomThrough } from '@utils/playerSpots'
 import { getWorldIntersectionFromScreen } from '@utils/raycast'
 import { getOrbitLimits } from '@utils/scene'
 
@@ -401,6 +402,7 @@ const Controls = () => {
           name="rts"
           attach="controls"
           args={[cameraRef.current, gl.domElement, scene]}
+          canZoomThrough={canZoomThrough}
           {...settings.controls.rts}
         />
       )}

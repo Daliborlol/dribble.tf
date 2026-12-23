@@ -11,8 +11,8 @@ import { isDrawnUnder } from '@utils/raycast'
  *   the centre of the screen (without moving the camera), so rotating swings around what you are
  *   looking at instead of a point in the air.
  * - Dragging to pan keeps the ground you grabbed under the cursor, and zooming goes toward the
- *   cursor, the way map apps and RTS games do. Zooming in again at the closest distance goes on
- *   through a roof into the room below it.
+ *   cursor, the way map apps and RTS games do. Zooming on at the closest distance goes through a
+ *   roof into the room below it.
  * - Mouse: left drag rotates, right or middle drag pans (Ctrl or Cmd swaps the two, and so does
  *   Shift while no move key is down), the wheel zooms, double-click centres on that spot.
  * - Keys (while the canvas has focus): WASD pan, Q/E turn, Shift goes faster, R resets the view.
@@ -40,8 +40,10 @@ type Grab = Hold & { depth: number }
 
 /** A run of wheel events, or a pinch. */
 type ZoomGesture = Hold & {
-  /** The way on when the gesture began at the closest distance: how far, and in which direction */
+  /** The way on from the closest distance: how far, and in which direction */
   passage: { direction: THREE.Vector3; left: number } | null
+  /** What the closest distance has kept the gesture from zooming in: since when, and how much */
+  stopped: { since: number; zoom: number } | null
 }
 
 /** Radians turned by dragging across the full height of the view, at rotate speed 1. */
@@ -66,6 +68,14 @@ const MIN_PAN_DEPTH = 300
 const MAX_GRAB_SPEED = 3
 /** The free height behind a surface that makes it a roof to zoom through, not a floor. */
 const ROOM_HEIGHT = 72
+/** How far away the surface behind it may be: across a building, not across the map. */
+const MAX_PASSAGE = 1000
+/**
+ * A zoom that has stood at the closest distance for this long, in ms, and through this much more zooming in (2 wheel
+ * notches) goes on through the roof: more than the end of a fast scroll, and nothing a steady one has to know about.
+ */
+const STOPPED_MS = 400
+const STOPPED_ZOOM = 0.4
 /** As close to straight above as a pose can be and still have a heading. */
 const STRAIGHT_ABOVE = 1e-6
 /** The mouse buttons' bits in PointerEvent.buttons, by PointerEvent.button. */
@@ -108,6 +118,9 @@ export class RtsControls extends THREE.EventDispatcher<{ change: object }> {
   /** Turning stops here. setLookAt can go straight above, where a share link would lose the heading to its rounding. */
   minPolarAngle = 0.01
   maxPolarAngle = Math.PI / 2.25
+
+  /** Whether zooming in may go through the surface at the first point to the next one, at the second. */
+  canZoomThrough: (surface: THREE.Vector3, behind: THREE.Vector3) => boolean = () => true
 
   /** Where the camera is looking now. Read it; move the camera with setLookAt / setOrbit. */
   readonly target = new THREE.Vector3()
@@ -322,6 +335,10 @@ export class RtsControls extends THREE.EventDispatcher<{ change: object }> {
     return false
   }
 
+  private isClosest() {
+    return this.goal.radius < this.minDistance * 1.01
+  }
+
   /** Points the camera at the current state; true when it moved. */
   private apply() {
     const position = this.positionOf(this.current)
@@ -528,38 +545,61 @@ export class RtsControls extends THREE.EventDispatcher<{ change: object }> {
 
   private startZoom(x: number, y: number): ZoomGesture {
     const point = this.pickGround(x, y, this.goal)
-    const closest = this.goal.radius < this.minDistance * 1.01
-    return { x, y, point, passage: closest ? this.findPassage(x, y) : null }
+    const gesture: ZoomGesture = { x, y, point, passage: null, stopped: null }
+    if (this.isClosest()) this.findPassage(gesture)
+    return gesture
   }
 
   /**
    * The orbit point is on the nearest surface, so zooming in ends in front of every roof. This is
-   * the way on from there: to the next surface with free space in front of it, null if none is.
+   * the way on from there: to the next surface with free space in front of it, if there is one.
    */
-  private findPassage(clientX: number, clientY: number): ZoomGesture['passage'] {
-    const ray = this.rayAt(clientX, clientY, this.goal)
-    if (!ray) return null
+  private findPassage(gesture: ZoomGesture) {
+    const ray = this.rayAt(gesture.x, gesture.y, this.goal)
+    if (!ray) return
+    let surface: THREE.Vector3 | null = null
     let passed = 0
-    for (const { distance } of this.intersectWorld(ray.origin, ray.direction, false)) {
-      if (distance > this.minDistance * 1.1 && distance - passed > ROOM_HEIGHT) {
-        return {
+    for (const { distance, point } of this.intersectWorld(ray.origin, ray.direction, false)) {
+      if (surface && distance > MAX_PASSAGE) return
+      if (distance < this.minDistance * 1.1) surface = point
+      else if (
+        distance - passed > ROOM_HEIGHT &&
+        (!surface || this.canZoomThrough(surface, point))
+      ) {
+        gesture.point = point
+        gesture.passage = {
           direction: ray.direction,
           left: Math.max(distance - this.minDistance, passed + ROOM_HEIGHT / 4),
         }
+        return
       }
       passed = distance
     }
-    return null
   }
 
   private zoomBy(gesture: ZoomGesture, factor: number) {
-    this.zoomAt(gesture.point, factor)
-    if (factor > 1) gesture.passage = null
+    const zoom = -Math.log(factor)
+    if (zoom <= 0 || !this.isClosest()) {
+      gesture.passage = gesture.stopped = null
+      this.zoomAt(gesture.point, factor)
+      return
+    }
+
+    if (!gesture.passage) {
+      const now = performance.now()
+      const stopped = (gesture.stopped ??= { since: now, zoom: 0 })
+      stopped.zoom += zoom
+      if (now - stopped.since < STOPPED_MS || stopped.zoom < STOPPED_ZOOM) return
+      gesture.stopped = null
+      this.findPassage(gesture)
+    }
+
     const { passage } = gesture
-    if (!passage || passage.left <= 0) return
-    const step = Math.min(passage.left, -Math.log(factor) * 2 * this.minDistance)
+    if (!passage) return
+    const step = Math.min(passage.left, zoom * 2 * this.minDistance)
     this.goal.target.addScaledVector(passage.direction, step)
     passage.left -= step
+    if (passage.left <= 0) gesture.passage = null
     this.anchorAt = 'rest'
   }
 

@@ -563,7 +563,13 @@ export const World = (props: WorldProps) => {
     <group ref={ref} name="world" rotation={[Math.PI / 2, 0, 0]} matrixAutoUpdate={false}>
       {mapModel ? <primitive object={mapModel} /> : null}
       {loadedMap?.pack && skybox3d && (mode ?? 'textured') === 'textured' ? (
-        <Skybox3D key={loadedMap.root.uuid} root={loadedMap.root} props={skyProps} mode={mode ?? 'textured'} />
+        <Skybox3D
+          key={loadedMap.root.uuid}
+          root={loadedMap.root}
+          folder={loadedMap.folder}
+          props={skyProps}
+          mode={mode ?? 'textured'}
+        />
       ) : null}
       {mapOverlay ? <primitive object={mapOverlay} /> : null}
       {pakPropsDrawn ? (

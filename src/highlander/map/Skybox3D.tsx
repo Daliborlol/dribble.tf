@@ -9,12 +9,16 @@
 // skybox (an empty mesh at SKY_ORDER + 1) lets the map draw over it. Skybox meshes draw at SKY_ORDER, before
 // every other opaque object; their translucent materials draw as cutouts, because the transparent pass comes
 // after the map. Nothing in the skybox catches raycasts.
+//
+// A map whose skybox has props but no drawable brush faces (koth_product_final, tow_tetsudo_b10c) has no skybox_3d
+// node; its sky_camera then comes from map-meta.json.
 
 import { useEffect, useMemo, useRef } from 'react'
 
 import * as THREE from 'three'
 import { useFrame, useThree } from '@react-three/fiber'
 
+import { useMapMeta } from '@highlander/map/mapMeta'
 import { StaticProps } from '@highlander/map/StaticProps'
 import type { MapRenderMode } from '@highlander/map/bspMaterials'
 
@@ -88,15 +92,19 @@ const SKY_PROPS_DATA = { dribble: { kind: 'skybox3d' } }
 export interface Skybox3DProps {
   /** The loaded pack world (gltf.scene, identity transform inside World's group). */
   root: THREE.Object3D
+  /** The map's folder, for its map-meta.json. */
+  folder: string
   /** The pack's props-sky.glb, or null. */
   props: { url: string; key: string } | null
   mode: MapRenderMode
 }
 
-export const Skybox3D = ({ root, props, mode }: Skybox3DProps) => {
+export const Skybox3D = ({ root, folder, props, mode }: Skybox3DProps) => {
   const camera = useThree(state => state.camera)
   const skyNode = useMemo(() => findSkyboxNode(root), [root])
-  const info = skyNode?.userData?.dribble as SkyNodeInfo | undefined
+  const skyCamera = useMapMeta(skyNode || !props ? '' : folder)?.sky?.camera
+  const info: Pick<SkyNodeInfo, 'skyCameraOrigin' | 'scale'> | undefined =
+    skyNode?.userData.dribble ?? (skyCamera ? { skyCameraOrigin: skyCamera.origin, scale: skyCamera.scale } : undefined)
   const propsGroupRef = useRef<THREE.Group>(null)
   const clearRef = useRef<THREE.Mesh>(null)
   /** The cutout copies in use, by the material each was made from. */
@@ -139,19 +147,21 @@ export const Skybox3D = ({ root, props, mode }: Skybox3DProps) => {
   const eye = useRef(new THREE.Vector3())
   const offset = useRef(new THREE.Vector3())
   useFrame(() => {
-    if (!skyNode || !info || !skyNode.parent) return
+    // The GLB root, or for sky props alone the world group: the root's transform is the identity, so the same frame.
+    const frame = skyNode ? skyNode.parent : propsGroupRef.current?.parent
+    if (!info || !frame) return
     const scale = Number(info.scale) > 0 ? Number(info.scale) : 16
     const [cx, cy, cz] = info.skyCameraOrigin ?? [0, 0, 0]
-    // The camera in the frame of the sky node's parent (the GLB root inside the world group).
     camera.getWorldPosition(eye.current)
-    skyNode.parent.worldToLocal(eye.current)
+    frame.worldToLocal(eye.current)
     offset.current.copy(eye.current).multiplyScalar(1 - 1 / scale)
     offset.current.x -= cx
     offset.current.y -= cz // glTF = (x, z, -y) of Source
     offset.current.z += cy
-    skyNode.matrix.makeTranslation(offset.current.x, offset.current.y, offset.current.z)
-    skyNode.matrixWorldNeedsUpdate = true
-    // The props group sits beside the GLB root, whose transform is the identity: the same frame.
+    if (skyNode) {
+      skyNode.matrix.makeTranslation(offset.current.x, offset.current.y, offset.current.z)
+      skyNode.matrixWorldNeedsUpdate = true
+    }
     propsGroupRef.current?.position.copy(offset.current)
     // World's setBrightness knows the originals only. Not in an effect: this component's run before World's.
     cutoutsRef.current.forEach((cutout, original) => {
@@ -159,7 +169,7 @@ export const Skybox3D = ({ root, props, mode }: Skybox3DProps) => {
     })
   })
 
-  if (!skyNode || !info) return null
+  if (!info || (!skyNode && !props)) return null
   return (
     <>
       <mesh

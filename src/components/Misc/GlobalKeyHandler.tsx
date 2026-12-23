@@ -16,12 +16,18 @@ import { DrawingTool } from '@constants/types'
 
 import { useEventListener } from '@utils/hooks'
 
+// Inputs that take no text; they keep the focus after a click, e.g. in the settings
+const NON_TEXT_INPUT_TYPES = ['checkbox', 'radio', 'range', 'button', 'submit', 'file']
+
 function isTextEntryTarget(target: EventTarget | null) {
   if (!(target instanceof HTMLElement)) return false
+  if (target instanceof HTMLInputElement) return !NON_TEXT_INPUT_TYPES.includes(target.type)
 
   return (
     target.isContentEditable ||
-    !!target.closest('input, textarea, select, [contenteditable="true"], [contenteditable="plaintext-only"]')
+    !!target.closest(
+      'textarea, select, [contenteditable="true"], [contenteditable="plaintext-only"]'
+    )
   )
 }
 
@@ -30,7 +36,7 @@ function isTextEntryTarget(target: EventTarget | null) {
  * any global key press behaviour
  */
 export const GlobalKeyHandler = () => {
-  const keysHeld = useRef(new Map())
+  const isDrawKeyHeld = useRef(false)
 
   const settings = useStore(state => state.settings)
   const drawing = useStore(state => state.drawing)
@@ -43,7 +49,11 @@ export const GlobalKeyHandler = () => {
       try {
         if (isTextEntryTarget(event.target)) return
 
-        switch (keycode(event)) {
+        // Leave Ctrl+F, Cmd+C, Alt+1 and so on to the browser; only undo and redo take Ctrl or Cmd
+        const key = keycode(event)
+        if (event.altKey || ((event.ctrlKey || event.metaKey) && key !== 'z')) return
+
+        switch (key) {
           case 'esc':
             if (mapCenterPickerActive) {
               toggleMapCenterPickerAction(false)
@@ -58,19 +68,19 @@ export const GlobalKeyHandler = () => {
             break
 
           case 'f':
-            if (keysHeld.current.has('f')) return null
-            keysHeld.current.set('f', true)
+            if (event.repeat) break
+            isDrawKeyHeld.current = true
             popUIPanelAction()
             toggleUIDrawingAction()
             break
 
           case 'g':
-            if (keysHeld.current.has('g')) return null
-            keysHeld.current.set('g', true)
+            if (event.repeat) break
             setStickersPanelOpenAction(!drawing.stickersPanelOpen)
             break
 
           case 'c':
+            if (document.pointerLockElement) break // the spectator camera flies down with C
             if (drawing.enabled && drawing.tool === DrawingTool.BRUSH) {
               drawingCanvas?.clear()
             } else if (drawing.stickersPanelOpen) {
@@ -102,45 +112,22 @@ export const GlobalKeyHandler = () => {
     [activePanels, drawing, drawingCanvas, mapCenterPickerActive] // eslint-disable-line react-hooks/exhaustive-deps
   )
 
+  const releaseDrawKey = useCallback(() => {
+    if (!isDrawKeyHeld.current) return
+    isDrawKeyHeld.current = false
+    if (settings.drawing.activation === 'hold') toggleUIDrawingAction(false)
+  }, [settings])
+
   const canvasKeyUp = useCallback(
     (event: KeyboardEvent) => {
-      const key = keycode(event)
-
-      if (isTextEntryTarget(event.target)) {
-        const wasDrawingKeyHeld = keysHeld.current.has('f')
-
-        if (key === 'f') {
-          keysHeld.current.delete('f')
-          if (wasDrawingKeyHeld && settings.drawing.activation === 'hold') {
-            toggleUIDrawingAction(false)
-          }
-        }
-
-        if (key === 'g') {
-          keysHeld.current.delete('g')
-        }
-
-        return
-      }
-
-      switch (key) {
-        case 'f':
-          keysHeld.current.delete('f')
-          if (settings.drawing.activation === 'hold') {
-            toggleUIDrawingAction(false)
-          }
-          break
-
-        case 'g':
-          keysHeld.current.delete('g')
-          break
-      }
+      if (keycode(event) === 'f') releaseDrawKey()
     },
-    [settings]
+    [releaseDrawKey]
   )
 
   useEventListener('keydown', canvasKeyDown, window)
   useEventListener('keyup', canvasKeyUp, window)
+  useEventListener('blur', releaseDrawKey, window) // the keyup of a held F is lost with the window's focus
 
   return null
 }

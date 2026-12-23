@@ -66,6 +66,20 @@ import { getWorldIntersectionFromScreen } from '@utils/raycast'
 THREE.Object3D.DEFAULT_UP.set(0, 0, 1)
 THREE.Cache.enabled = true
 
+// The cache holds the raw files of one map at a time, so a render mode change finds them, and never a blob: entry:
+// GLTFLoader gives every embedded image a URL of its own and revokes it, so its bitmap could never be found again.
+const addToCache = THREE.Cache.add
+let cachedMapFolder: string | undefined
+THREE.Cache.add = function (key: string, file: unknown) {
+  if (key.startsWith('blob:')) return
+  const folder = /\/maps\/([^/]+)\//.exec(key)?.[1]
+  if (folder && folder !== cachedMapFolder) {
+    cachedMapFolder = folder
+    THREE.Cache.clear()
+  }
+  addToCache.call(THREE.Cache, key, file)
+}
+
 // Basic controls for our scene
 extend({ RtsControls, SpectatorControls })
 

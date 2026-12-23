@@ -43,12 +43,14 @@ export type RecentDemo = {
   openedAt: number
   /** demos.tf's id, when it was opened by one. */
   demoId?: string
+  /** The link to its file, when it was opened by one that is not demos.tf's. */
+  demoUrl?: string
   /** Where playback was left. The demo tick stays at its moment when the timeline moves, like a bookmark. */
   left?: { tick: number; demoTick: number }
 }
 
 /** What a demo load knows about its file. */
-export type DemoSource = { name: string; demoId?: string; file?: File }
+export type DemoSource = { name: string; demoId?: string; demoUrl?: string; file?: File }
 
 // Headless runs must neither store demos nor load a stored one in place of a request. ?recents=on is for testing this.
 const isAvailable = () =>
@@ -145,7 +147,9 @@ export const saveRecentDemo = async (demo: AsyncParser, source: DemoSource, buff
       bytes: demo.fileSize,
       ticks: demo.ticks,
       openedAt: Date.now(),
+      // Opened from its file, a demo keeps the link it was opened by before
       ...(source.demoId ? { demoId: source.demoId } : {}),
+      ...(source.demoUrl ? { demoUrl: source.demoUrl } : {}),
     }
     await locked(() => store(recent, file))
   } catch (error) {

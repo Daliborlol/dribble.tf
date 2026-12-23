@@ -188,10 +188,11 @@ export const loadUrlDemoAction = async (
     return null
   }
 
+  const link = request.demoId ? { demoId: request.demoId } : { demoUrl: request.url }
   const demo = await openDemoFileAction(
     fileBuffer,
     load,
-    request.isSample ? undefined : { name: request.name, demoId: request.demoId, file: kept?.file }
+    request.isSample ? undefined : { name: request.name, ...link, file: kept?.file }
   )
   if (!demo) return null
 

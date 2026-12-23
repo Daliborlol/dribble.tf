@@ -15,6 +15,7 @@ import { SavedBookmarks, changeSavedBookmarks, getDemoBookmarksKey } from '@util
 import { getMapFolder } from '@utils/mapAssets'
 import { isDemoFile, readDemoMap } from '@utils/demoFile'
 import { DemoSource, leaveRecentDemo, readRecentDemo, saveRecentDemo } from '@utils/recentDemos'
+import { getDemoPageUrl } from '@utils/matchLink'
 import { clearNotice, reportError } from '@utils/notice'
 import {
   buildSetupShareUrl,
@@ -123,7 +124,11 @@ export const openRecentDemoAction = async (key: string) => {
 
   const { recent, file, buffer } = kept
   const demo = await openDemoFileAction(buffer, load, { name: recent.name, file })
-  if (demo && recent.left) goToTickAction(recent.left.demoTick - demo.startDemoTick)
+  if (!demo) return
+
+  // The address bar still has the link of the demo before it, which a reload would open and a copy would share
+  window.history.replaceState(window.history.state, '', getDemoPageUrl(recent))
+  if (recent.left) goToTickAction(recent.left.demoTick - demo.startDemoTick)
 }
 
 /**

@@ -145,7 +145,7 @@ export const PovLayer = React.memo(() => {
   const tf2Fov = useHlSetting<boolean>('pov.tf2Fov')
   const viewmodelOn = useHlSetting<boolean>('pov.viewmodel')
   const settingsFov = useStore(s => s.settings.camera.fov)
-  const settingsFar = useStore(s => s.settings.camera.far)
+  const settingsFar = useStore(s => s.settings.ui.viewDistance || 15000)
   const registryVersion = useActorRegistryVersion()
   const { size } = useThree()
 
@@ -221,6 +221,7 @@ export const PovLayer = React.memo(() => {
   })
   const showBeam = beamTargetEntity > 0 && !!getActor(beamTargetEntity)
 
+  // Priority -2: after the actors have moved (-3) and before everything that reads the camera (Actors.tsx)
   useFrame(state => {
     const active = state.camera as THREE.PerspectiveCamera
     lastActiveCamera = active
@@ -268,7 +269,7 @@ export const PovLayer = React.memo(() => {
       origin.addScaledVector(_forward, BEAM_FALLBACK_FORWARD)
       origin.z -= BEAM_FALLBACK_DOWN + HEAL_BEAM_OFFSET
     }
-  })
+  }, -2)
 
   if (!showBeam) return null
   return (

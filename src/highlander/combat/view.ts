@@ -2,18 +2,18 @@
 // hitscan tracers seen from the shooter's own eyes).
 //
 // `playerViewAt` is a pure function of the base caches: position and view angles at floor(tickF) lerped toward the
-// next tick, like the actors. The rendering resolver replaces the position with the actor's drawn group position
-// (the actors smooth their motion during playback), so a flame stays in the pyro's hands. While paused both agree.
+// next tick, like the actors. The rendering resolver replaces the position with the actor's drawn group position, so a
+// flame stays in the pyro's hands. While paused both agree.
 
 import * as THREE from 'three'
 
 import type { AsyncParser } from '@components/Analyse/Data/AsyncParser'
 import { getState, useInstance } from '@zus/store'
 import { getActor } from '@highlander/scene/actorRegistry'
-import { getEyeHeight } from '@highlander/scene/eyeHeight'
+import { eyeHeightBetween } from '@highlander/scene/eyeHeight'
+import { jumpStart } from '@highlander/scene/playerJumps'
 
 const DEG = Math.PI / 180
-const TELEPORT_DISTANCE = 4096
 
 export interface PlayerView {
   p: number
@@ -77,7 +77,6 @@ export function playerViewAt(demo: AsyncParser, p: number, tickF: number, out: P
   const last = Math.max(0, demo.ticks - 1)
   const t0 = Math.min(Math.max(Math.floor(tickF), 0), last)
   const t1 = Math.min(t0 + 1, last)
-  const f = Math.min(Math.max(tickF - t0, 0), 1)
 
   const meta = pc.metaCache.getMeta(p, t0)
   out.p = p
@@ -88,21 +87,23 @@ export function playerViewAt(demo: AsyncParser, p: number, tickF: number, out: P
   out.drawn = !!pc.connectedCache.get(p, t0) && (meta.teamId === 2 || meta.teamId === 3)
   out.fromActor = false
 
-  const a = pc.positionCache.getPosition(p, t0)
+  const jumpFrom = jumpStart(demo, p, t0)
+  const from = jumpFrom >= 0 ? jumpFrom : t0
+  const a = pc.positionCache.getPosition(p, from)
   const b = pc.positionCache.getPosition(p, t1)
   _a.set(a.x, a.y, a.z)
   _b.set(b.x, b.y, b.z)
-  if (f > 0 && _a.distanceTo(_b) <= TELEPORT_DISTANCE) out.pos.copy(_a).lerp(_b, f)
-  else out.pos.copy(_a)
+  const f = jumpFrom >= 0 ? 0 : Math.min(Math.max(tickF - t0, 0), 1)
+  out.pos.copy(_a).lerp(_b, f)
 
-  let ang0 = pc.viewAnglesCache.getAngles(p, t0)
+  let ang0 = pc.viewAnglesCache.getAngles(p, from)
   let ang1 = pc.viewAnglesCache.getAngles(p, t1)
   const zero = (v: { x: number; y: number; z: number }) => v.x === 0 && v.y === 0 && v.z === 0
   if (zero(ang0)) ang0 = ang1
   if (zero(ang1)) ang1 = ang0
   setViewVectors(out, lerpAngle(ang0.x, ang1.x, f), lerpAngle(ang0.y, ang1.y, f))
 
-  out.eye = getEyeHeight(out.entityId, out.classId, t0)
+  out.eye = eyeHeightBetween(out.entityId, out.classId, from, t0 + 1, f)
   return true
 }
 

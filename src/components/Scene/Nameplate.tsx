@@ -102,7 +102,7 @@ const HighlanderNameplate = (props: NameplateProps & { extra: NameplateExtra }) 
 
   // A spy drawn as his disguise wears the disguise's name, health, class and team
   const shownClass = extra.classOverride ?? classId
-  const { percentage } = parseClassHealth(shownClass, extra.healthOverride ?? health)
+  const { percentage } = parseClassHealth(shownClass, extra.healthOverride ?? health, extra.maxHealth)
   const { disguise } = extra
 
   return (

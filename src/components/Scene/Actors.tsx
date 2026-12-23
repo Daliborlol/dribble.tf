@@ -12,6 +12,7 @@ import type { AsyncParser } from '@components/Analyse/Data/AsyncParser'
 import { Vector } from '@components/Analyse/Data/Types'
 
 import { HealBeam } from '@components/Scene/HealBeam'
+import { motionSpan } from '@components/Scene/heldTicks'
 import { Nameplate } from '@components/Scene/Nameplate'
 import { CachedPlayer } from '@components/Analyse/Data/PlayerCache'
 
@@ -21,18 +22,17 @@ import { CLASS_MAP } from '@constants/mappings'
 import {
   cameraQuaternionFromSourceAnglesDeg,
   yawQuaternionFromDegrees,
-  smoothingAlpha,
 } from '@utils/geometry'
 import { getAsset } from '@utils/misc'
 import { playersAt, renderTickOf, useStoreValue } from '@utils/tickData'
-import { useEventListener } from '@utils/hooks'
 
 import { registerActor, unregisterActor, getActor, useActorRegistryVersion } from '@highlander/scene/actorRegistry'
 import { actorFxAt, type ActorFx, type NameplateExtra } from '@highlander/scene/actorFx'
 import { frameTime, type FrameTime } from '@highlander/combat/time'
 import { useFxSettings } from '@highlander/players/fxSettings'
 import { filterPlateTags } from '@highlander/view/plateTags'
-import { getEyeHeight } from '@highlander/scene/eyeHeight'
+import { eyeHeightBetween, getEyeHeight } from '@highlander/scene/eyeHeight'
+import { jumpStart } from '@highlander/scene/playerJumps'
 import { getHlSetting, useExtras, useHlSetting } from '@highlander/extras/hooks'
 import type { HighlanderExtras } from '@highlander/extras/types'
 import { getPovSubject, povSubjectCached } from '@highlander/pov/subject'
@@ -63,9 +63,12 @@ export const ActorDimensions = new THREE.Vector3(49, 49, 83)
 export const AimLineSize = 150
 const _cameraWorldPosition = new THREE.Vector3()
 const _actorWorldPosition = new THREE.Vector3()
-const RENDER_POSITION_SMOOTH_SECONDS = 0.04
-const RENDER_ROTATION_SMOOTH_SECONDS = 0.03
-const TELEPORT_LERP_DISTANCE = 4096
+
+// Frame order, whatever the mount order: the actors move, then the POV cameras are placed (PovLayer, -2), then the
+// plates are ranked (-1), then everything at the default priority (viewmodel, heal beams, tracers, plates) reads this
+// frame's transforms. Only priorities above 0 would take the render over from react-three-fiber.
+const MOVE_PRIORITY = -3
+const DECLUTTER_PRIORITY = -1
 
 /**
  * Resolve view angles that may erroneously be all-zero from the parser.
@@ -299,8 +302,8 @@ export const Actors = () => {
   const roster = useStore(state => (demo ? playersAt(demo, renderTickOf(state.playback.tick)).roster : ''))
   const actors = useMemo(() => (roster ? roster.split(',').map(Number) : NO_ACTORS), [roster])
 
-  // Nameplate declutter (contract 5 X1): once per frame, before the actors' own callbacks (negative priority),
-  // show the 12 plates nearest the camera plus the focused, followed, hovered and pinned ones.
+  // Nameplate declutter (contract 5 X1): once per frame, before the plates' own callbacks, show the 12 plates nearest
+  // the camera plus the focused, followed, hovered and pinned ones.
   useEffect(() => trackPointer(gl.domElement), [gl])
   useFrame(state => {
     const enabled = getHlSetting<boolean>('enabled') !== false
@@ -312,7 +315,7 @@ export const Actors = () => {
     const focusOnly = enabled && getHlSetting<string>('view.plates') === 'focus'
     const pov = scene.controls.mode === 'pov'
     declutterPlates(state.camera, state.size.width, state.size.height, { enabled, focusedEntityId, subjectEntityId, playing, focusOnly, pov })
-  }, -1)
+  }, DECLUTTER_PRIORITY)
 
   // Focus re-resolution. Actors are keyed by entity id, so a player who leaves the drawn list (disconnect,
   // spectator, team switch) and comes back is a new group, and the focus would stay on the detached old one.
@@ -415,11 +418,9 @@ export const Actor = React.memo(({ demo, entityId }: { demo: AsyncParser; entity
   const nameplateRef = useRef<HTMLDivElement>(null)
   const nameplateApplied = useRef<{ element: HTMLDivElement | null; opacity: number }>({ element: null, opacity: 1 })
   const lastGoodViewAngles = useRef<Vector>({ x: 0, y: 0, z: 0 })
-  const lerpedPosition = useRef(new THREE.Vector3())
-  const hasPositionInit = useRef(false)
+  const span = useRef<{ demo: AsyncParser | null; tick: number; ticks: [number, number] }>({ demo: null, tick: -1, ticks: [0, 1] })
   const beamOrigin = useMemo(() => new THREE.Vector3(), [])
   const appliedEmissive = useRef(0)
-  const [changing, setChanging] = useState<boolean>(false)
 
   const plateEnabled = useSyncExternalStore(subscribeSettings, selectPlateEnabled)
   const plateName = useSyncExternalStore(subscribeSettings, selectPlateName)
@@ -540,7 +541,7 @@ export const Actor = React.memo(({ demo, entityId }: { demo: AsyncParser; entity
     }
   })
 
-  useFrame((_, delta) => {
+  useFrame(() => {
     if (!actorRef.current || !bodyRef.current || !playerAimRef.current) return
 
     // Actor group is position-only; rotations are applied to children.
@@ -559,74 +560,53 @@ export const Actor = React.memo(({ demo, entityId }: { demo: AsyncParser; entity
       applyEmissive(bodyRef.current, emissiveNow)
     }
 
+    // The two ticks to draw him between: this one and the next, or the ends of a hold (a late command of his) while
+    // interpolating. Paused, or with interpolation off, tickF is the tick itself. Across a respawn or teleport he stays
+    // where he was until the tick that has him at the new place.
+    const { playback, settings } = getState()
+    const p = demo.playerIndexOfEntity(entityId)
+    const jumpFrom = jumpStart(demo, p, tick)
+    let from = tick
+    let to = tick + 1
+    if (jumpFrom >= 0) from = jumpFrom
+    else if (playback.playing && settings.scene.interpolateFrames !== false) {
+      if (span.current.demo !== demo || span.current.tick !== tick) {
+        span.current = { demo, tick, ticks: motionSpan(demo, p, tick) }
+      }
+      ;[from, to] = span.current.ticks
+    }
+    const stateAt = (t: number): Pick<CachedPlayer, 'position' | 'viewAngles'> => {
+      if (t === tick) return row
+      if (t === tick + 1) return next ?? row
+      const { positionCache, viewAnglesCache } = demo.playerCache
+      return { position: positionCache.getPosition(p, t), viewAngles: viewAnglesCache.getAngles(p, t) }
+    }
+    const a = stateAt(from)
+    const b = stateAt(to)
+
+    _position.set(a.position.x, a.position.y, a.position.z)
+    _positionNext.set(b.position.x, b.position.y, b.position.z)
+    const lerpProgress = jumpFrom >= 0 ? 0 : (tickF - from) / (to - from)
+
+    actorRef.current.position.copy(_position).lerp(_positionNext, lerpProgress)
+    beamOrigin.copy(actorRef.current.position)
+
     // Resolve zero-valued view angles (parser bug) by falling back to last non-zero angles
-    const viewAngles = resolveViewAngles(row.viewAngles, lastGoodViewAngles)
-    let viewAnglesNext = next?.viewAngles ?? row.viewAngles
+    const viewAngles = resolveViewAngles(a.viewAngles, lastGoodViewAngles)
+    let viewAnglesNext = b.viewAngles
     if (viewAnglesNext.x === 0 && viewAnglesNext.y === 0 && viewAnglesNext.z === 0) {
       viewAnglesNext = viewAngles
     }
-    const position = row.position
-    const positionNext = next?.position ?? row.position
-    // Source QAngle convention (degrees): x=pitch, y=yaw, z=roll
-    const pitchDeg = viewAngles.x
-    const yawDeg = viewAngles.y
-    const rollDeg = viewAngles.z
-    beamOrigin.set(position.x, position.y, position.z)
-
-    // Skip interpolation when disabled or paused
-    const { playback, settings } = getState()
-    if (settings.scene.interpolateFrames === false || playback.playing === false) {
-      actorRef.current.position.set(position.x, position.y, position.z)
-      hasPositionInit.current = true
-      bodyRef.current.quaternion.copy(yawQuaternionFromDegrees(yawDeg))
-      playerAimRef.current.position.set(0, 0, getEyeHeight(entityId, row.classId, tick))
-      playerAimRef.current.quaternion.copy(
-        cameraQuaternionFromSourceAnglesDeg({ pitch: pitchDeg, yaw: yawDeg, roll: rollDeg })
-      )
-      return
-    }
-
-    playerAimRef.current.position.set(0, 0, getEyeHeight(entityId, row.classId, tick))
-
-    const lerpProgress = tickF - tick
-    _position.set(position.x, position.y, position.z)
-    _positionNext.set(positionNext.x, positionNext.y, positionNext.z)
-    const didTeleport = _position.distanceTo(_positionNext) > TELEPORT_LERP_DISTANCE
-    const wasInitialized = hasPositionInit.current
-    const positionBlend = smoothingAlpha(delta, RENDER_POSITION_SMOOTH_SECONDS)
-    const rotationBlend = smoothingAlpha(delta, RENDER_ROTATION_SMOOTH_SECONDS)
-
-    // Position interpolation
-    if (didTeleport) {
-      lerpedPosition.current.copy(_position)
-    } else {
-      lerpedPosition.current.copy(_position).lerp(_positionNext, lerpProgress)
-    }
-
-    if (didTeleport || !wasInitialized) {
-      actorRef.current.position.copy(lerpedPosition.current)
-    } else {
-      actorRef.current.position.lerp(lerpedPosition.current, positionBlend)
-    }
-    hasPositionInit.current = true
 
     // Body: yaw-only quaternion
-    const bodyTarget = yawQuaternionFromDegrees(yawDeg)
-      .clone()
+    bodyRef.current.quaternion
+      .copy(yawQuaternionFromDegrees(viewAngles.y))
       .slerp(yawQuaternionFromDegrees(viewAnglesNext.y), lerpProgress)
-    if (didTeleport || !wasInitialized) {
-      bodyRef.current.quaternion.copy(bodyTarget)
-    } else {
-      bodyRef.current.quaternion.slerp(bodyTarget, rotationBlend)
-    }
 
-    // Aim/camera: full view angles
-    const camTarget = cameraQuaternionFromSourceAnglesDeg({
-      pitch: pitchDeg,
-      yaw: yawDeg,
-      roll: rollDeg,
-    })
-      .clone()
+    // Aim/camera: full view angles. Source QAngle convention (degrees): x=pitch, y=yaw, z=roll
+    playerAimRef.current.position.set(0, 0, eyeHeightBetween(entityId, row.classId, from, to, lerpProgress))
+    playerAimRef.current.quaternion
+      .copy(cameraQuaternionFromSourceAnglesDeg({ pitch: viewAngles.x, yaw: viewAngles.y, roll: viewAngles.z }))
       .slerp(
         cameraQuaternionFromSourceAnglesDeg({
           pitch: viewAnglesNext.x,
@@ -635,22 +615,7 @@ export const Actor = React.memo(({ demo, entityId }: { demo: AsyncParser; entity
         }),
         lerpProgress
       )
-    if (didTeleport || !wasInitialized) {
-      playerAimRef.current.quaternion.copy(camTarget)
-    } else {
-      playerAimRef.current.quaternion.slerp(camTarget, rotationBlend)
-    }
-  })
-
-  // Kinda hacky solution to fix player models not updating when they change class,
-  // which is due to how PlayerModel handles caching of loaded GLTF models. So this
-  // solution relies of quickly remounting the PlayerModel with the updated team/classId
-  // values. It doesn't appear to trigger any network refetches, so this should be ok
-  useEffect(() => {
-    setChanging(true)
-    const timer = setTimeout(() => setChanging(false), 10)
-    return () => clearTimeout(timer)
-  }, [modelTeam, modelClassId])
+  }, MOVE_PRIORITY)
 
   return (
     <group name="actor" ref={actorRef} userData={user}>
@@ -658,8 +623,9 @@ export const Actor = React.memo(({ demo, entityId }: { demo: AsyncParser; entity
 
       <group name="playerBody" ref={bodyRef} scale={[1, 1, fx.scaleZ]}>
         <Suspense fallback={null}>
-          {modelTeam && modelClassId && !changing ? (
+          {modelTeam && modelClassId ? (
             <PlayerModel
+              key={`${modelTeam}-${modelClassId}`}
               visible={alive && !isFocusedPOV && !fx.hidden}
               team={modelTeam}
               classId={modelClassId}
@@ -798,15 +764,13 @@ export const POVCamera = React.memo(({}: POVCameraProps) => {
   const ref = useRef<THREE.PerspectiveCamera>(null)
 
   const settings = useSyncExternalStore(subscribeSettings, readSettings)
+  const size = useThree(state => state.size)
 
-  const updateCamera = () => {
+  useEffect(() => {
     if (!ref.current) return
-    ref.current.aspect = window.innerWidth / window.innerHeight
+    ref.current.aspect = size.width / Math.max(1, size.height)
     ref.current.updateProjectionMatrix()
-  }
-
-  useEffect(updateCamera, [settings])
-  useEventListener('resize', updateCamera, window)
+  }, [settings, size.width, size.height])
 
   // The viewmodel is portalled under this camera, about 200 nodes. drei's Html calls camera.updateMatrixWorld() once per
   // plate every frame, and the declutter pass once more: a direct call (no force) updates the camera's own matrices
@@ -829,6 +793,7 @@ export const POVCamera = React.memo(({}: POVCameraProps) => {
       name="povCamera"
       ref={ref}
       {...settings?.camera}
+      far={settings.ui.viewDistance || 15000}
       position={[0, 0, 0]}
       rotation={[0, 0, 0]}
     />

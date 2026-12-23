@@ -2,8 +2,9 @@
 // plus the focused player's, the POV subject's, the hovered player's and every pinned plate (F1 sets
 // NameplateExtra.pinned for disguised or disguising spies, cloaked spies, spies below 100 cloak, ubered players and a
 // MEDIC! call). Only plates on screen compete for the NAMEPLATE_CAP slots: a player behind the camera or outside the
-// view never takes a slot from a visible one. The pass runs once per frame before the actors' own frame callbacks
-// and only toggles `display` on the plates' DOM nodes, so it adds no React work.
+// view never takes a slot from a visible one. The pass runs once per frame, after the actors and the POV camera have
+// moved and before the plates' own frame callbacks, and only toggles `display` on the plates' DOM nodes, so it adds no
+// React work.
 //
 // The hovered player is the one whose body or plate is under the mouse pointer: his screen-space hull (feet to the
 // top of the plate, as wide as the 48-unit player hull) contains the pointer; the nearest such player wins. This is
@@ -216,6 +217,8 @@ function applyMoving(entry: PlateEntry, on: boolean) {
   const state = entry.moving
   if (state.element === wrapper && state.on === on) return
   if (state.element && state.element !== wrapper && state.on) state.element.style.removeProperty('will-change')
+  // A remounted plate has a new wrapper without a z-index
+  if (state.element !== wrapper) entry.zWritten = -1
   state.element = wrapper
   state.on = on
   if (!wrapper) return
@@ -226,7 +229,9 @@ function applyMoving(entry: PlateEntry, on: boolean) {
 export function declutterPlates(camera: THREE.Camera, width: number, height: number, opts: DeclutterOptions): void {
   passes++
   for (const entry of entries.values()) applyMoving(entry, !!opts.playing)
-  camera.updateMatrixWorld()
+  // With its parents: the POV camera hangs under an actor who has just moved, and everything that runs after this pass
+  // in the frame (the plates, view culling) reads camera.matrixWorld
+  camera.updateWorldMatrix(true, false)
   _camera.setFromMatrixPosition(camera.matrixWorld)
   order.length = 0
   for (const entry of entries.values()) {
@@ -338,6 +343,7 @@ export function nameplateExtraEqual(a: NameplateExtra | undefined, b: NameplateE
     a.opacity !== b.opacity ||
     a.pinned !== b.pinned ||
     a.nameOverride !== b.nameOverride ||
+    a.maxHealth !== b.maxHealth ||
     a.healthOverride !== b.healthOverride ||
     a.classOverride !== b.classOverride ||
     a.teamOverride !== b.teamOverride

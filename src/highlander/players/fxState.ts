@@ -5,7 +5,7 @@
 // and the fx.* probes.
 
 import type { AsyncParser } from '@components/Analyse/Data/AsyncParser'
-import { CLASS_MAP } from '@constants/mappings'
+import { CLASS_MAP, HEALTH_MAP } from '@constants/mappings'
 import { CLOAK_TINT, HULL, TEAM_FX, teamKey } from '@highlander/constants'
 import { COND, condSet, HL } from '@highlander/extras/enums'
 import {
@@ -14,6 +14,7 @@ import {
   hasLocalTables,
   invisAt,
   loadoutAt,
+  maxHealthAt,
   miscAt,
   weaponStateAt,
   type DisguiseState,
@@ -290,6 +291,13 @@ export function computeNameplateExtra(input: FxInput, state: FxState): Nameplate
     extra.healthOverride = disguise.health
     extra.classOverride = disguise.cls
     extra.teamOverride = teamKey(disguise.team) ?? undefined
+    any = true
+  }
+
+  // Items that change the maximum health; a spy drawn as his disguise keeps the class value
+  const maxHealth = drawnAsDisguise ? null : maxHealthAt(x, demo, p, tick)
+  if (maxHealth !== null && maxHealth !== HEALTH_MAP[classId]) {
+    extra.maxHealth = maxHealth
     any = true
   }
 

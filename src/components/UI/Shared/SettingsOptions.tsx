@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { clamp } from 'lodash'
 
 import { cn } from '@utils/styling'
@@ -70,6 +70,8 @@ export const SliderOption = ({
   // callback when appropriate (i.e. enter / up / down / blurred)
   const [val, setVal] = useState(value)
   const inputFields = { min: min, max: max, step: step }
+  // The browser steps the number after the keydown, so an arrow applies the value in onChange
+  const isStepping = useRef(false)
 
   useEffect(() => {
     setVal(value)
@@ -96,13 +98,15 @@ export const SliderOption = ({
           inputClassName
         )}
         value={val}
-        onChange={({ target }) => setVal(Number(target.value))}
+        onChange={({ target }) =>
+          isStepping.current ? callback(Number(target.value)) : setVal(Number(target.value))
+        }
         onBlur={() => callback(val)}
         onKeyDown={({ key }) => {
           if (key === 'Enter') callback(val)
-          if (key === 'ArrowUp') callback(val)
-          if (key === 'ArrowDown') callback(val)
+          isStepping.current = key === 'ArrowUp' || key === 'ArrowDown'
         }}
+        onKeyUp={() => (isStepping.current = false)}
         {...inputFields}
       />
     </Option>
@@ -127,7 +131,7 @@ export const ToggleOption = ({ label, keyCode, checked, disabled, onChange }: To
   }
 
   return (
-    <Option label={label} keyCode={keyCode} onClickLabel={callback}>
+    <Option label={label} keyCode={keyCode} onClickLabel={disabled ? undefined : callback}>
       <input
         type="checkbox"
         className="h-4 w-4"

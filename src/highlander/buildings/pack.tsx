@@ -384,10 +384,12 @@ export class PackBuilding {
         this.type === BUILDING_TYPE.SENTRY ? `sapper_sentry${level}` : this.type === BUILDING_TYPE.DISPENSER ? 'sapper_dispenser' : 'sapper_teleporter'
       const sapper = this.copy(name)
       if (sapper && attachmentLocal(body, 'build_point_0', _m)) {
+        // the clip first: its first play resets every node of the copy, the one placed here included
+        sapper.play(sapper.clipNamed('@idle'), tickF * ipt, true)
         _m.decompose(sapper.object.position, sapper.object.quaternion, sapper.object.scale)
         sapper.object.scale.setScalar(1)
-        const idle = sapper.clipNamed('@idle')
-        sapper.play(idle, tickF * ipt, true)
+        // a teleporter's build point sits on the pad's own bone, which lies on its side while it is built and turns later
+        if (this.type === BUILDING_TYPE.TELEPORTER) sapper.object.quaternion.identity()
         sapper.object.visible = true
         f.sapper = sapper
       }

@@ -1,13 +1,15 @@
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { pipeline } from 'node:stream'
+import { pipeline, type Duplex } from 'node:stream'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 
-import { defineConfig, type Plugin } from 'vite'
+import { defineConfig, type Plugin, type PreviewServer, type ViteDevServer } from 'vite'
 import react from '@vitejs/plugin-react'
 import tsconfigPaths from 'vite-tsconfig-paths'
 import { nodePolyfills } from 'vite-plugin-node-polyfills'
+
+import { LiveServer } from './server/src/live.ts'
 
 // Serves the local TF2 asset pack at /tf2-assets/ in `npm run dev` and `vite preview` (asset contract 3.3).
 // The pack lives outside the repo (DRIBBLE_ASSET_PACK, default ~/tf2-pack), never under public/, so it never
@@ -96,9 +98,52 @@ function assetPackPlugin(): Plugin {
   }
 }
 
+// Runs the live session server (server/) inside `npm run dev` and `vite preview`, at /live on the same address. The
+// hosted site gets one only when it is built with VITE_LIVE_URL (src/live/config.ts).
+const LIVE_PREFIX = '/live'
+
+function livePlugin(): Plugin {
+  const pathBelow = (url: string) =>
+    url === LIVE_PREFIX || url.startsWith(LIVE_PREFIX + '/') || url.startsWith(LIVE_PREFIX + '?')
+      ? url.slice(LIVE_PREFIX.length) || '/'
+      : null
+
+  const mount = ({ httpServer, middlewares }: ViteDevServer | PreviewServer) => {
+    if (!httpServer) return
+    let live: LiveServer | undefined
+    // Not before it listens: when Vite restarts, the new server is configured while the old one still writes its sessions
+    httpServer.once('listening', () => {
+      live = new LiveServer({ dataDir: process.env.LIVE_DATA || path.resolve('server/data') })
+      // A large demo on a slow line takes longer than the 5 minutes that are the default
+      if ('requestTimeout' in httpServer) httpServer.requestTimeout = 0
+    })
+    const close = () => live?.close()
+    httpServer.once('close', close)
+    process.once('exit', close) // Ctrl+C ends the process without closing the server
+
+    middlewares.use((req, res, next) => {
+      const url = pathBelow(req.url ?? '')
+      if (url === null || !live) return next()
+      void live.request(req, res, url)
+    })
+    httpServer.on('upgrade', (req: IncomingMessage, socket: Duplex, head: Buffer) => {
+      const url = pathBelow(req.url ?? '')
+      if (url === null) return // Vite's own socket
+      if (live) live.upgrade(req, socket, head, url)
+      else socket.destroy()
+    })
+  }
+
+  return { name: 'dribble-live', configureServer: mount, configurePreviewServer: mount }
+}
+
 // https://vitejs.dev/config/
 export default defineConfig({
-  plugins: [react(), tsconfigPaths(), nodePolyfills({ include: ['events'] }), assetPackPlugin()],
+  plugins: [react(), tsconfigPaths(), nodePolyfills({ include: ['events'] }), assetPackPlugin(), livePlugin()],
+  server: {
+    // The stored sessions of the live server: every drawing would reload the page
+    watch: { ignored: ['**/server/data/**'] },
+  },
   build: {
     // Vite writes files under 4 KB into the script as base64. For the kill icons that was a third of the main bundle,
     // while a match shows a few dozen of them. skull.png stands in for unknown icons, crit.png is a background.

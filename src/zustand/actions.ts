@@ -22,7 +22,7 @@ import {
   readRecentDemo,
   saveRecentDemo,
 } from '@utils/recentDemos'
-import { getDemoPageUrl } from '@utils/matchLink'
+import { replaceDemoPageUrl } from '@utils/matchLink'
 import { clearNotice, reportError } from '@utils/notice'
 import {
   buildSetupShareUrl,
@@ -124,7 +124,8 @@ export const onUploadDemoAction = async (files: File[]) => {
     return
   }
 
-  await openDemoFileAction(fileBuffer, load, { name: demoFile.name, file: demoFile })
+  const demo = await openDemoFileAction(fileBuffer, load, { name: demoFile.name, file: demoFile })
+  if (demo) replaceDemoPageUrl()
 }
 
 /** Opens a demo kept in this browser (@utils/recentDemos) where playback was left. */
@@ -169,8 +170,7 @@ export const openRecentDemoAction = async (key: string) => {
   const demo = await openDemoFileAction(buffer, load, { name: recent.name, file })
   if (!demo) return
 
-  // The address bar still has the link of the demo before it, which a reload would open and a copy would share
-  window.history.replaceState(window.history.state, '', getDemoPageUrl(recent))
+  replaceDemoPageUrl(recent)
   if (recent.left) goToTickAction(recent.left.demoTick - demo.startDemoTick)
 }
 

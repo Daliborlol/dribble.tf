@@ -5,7 +5,7 @@ import * as Tooltip from '@radix-ui/react-tooltip'
 import { TogglePanel, TogglePanelButton } from '@components/UI/Shared/TogglePanel'
 import { FaTrashIcon, TiInfoLargeIcon } from '@components/Misc/Icons'
 
-import { useInstance, useStore } from '@zus/store'
+import { getState, useInstance, useStore } from '@zus/store'
 import {
   toggleShortcutsAction,
   toggleUIPanelAction,
@@ -17,7 +17,7 @@ import {
 import { getDemoBookmarksKey } from '@utils/bookmarks'
 import { getAsset, isTouchScreen } from '@utils/misc'
 import { loadUrlDemoAction } from '@utils/embed'
-import { openMatchLink } from '@utils/matchLink'
+import { openMatchLink, replaceDemoPageUrl } from '@utils/matchLink'
 import { clearNotice } from '@utils/notice'
 import { RecentDemo, deleteRecentDemo, listRecentDemos } from '@utils/recentDemos'
 import { getDurationFromTicks } from '@utils/parser'
@@ -185,7 +185,8 @@ export const AboutPanel = () => {
 
   const onClickMapName = async (mapName: string) => {
     clearNotice()
-    loadEmptySceneMapAction(mapName)
+    await loadEmptySceneMapAction(mapName)
+    if (getState().scene.map === mapName && !useInstance.getState().parsedDemo) replaceDemoPageUrl()
   }
 
   useEffect(() => {

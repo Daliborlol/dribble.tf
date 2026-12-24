@@ -51,6 +51,8 @@ type ZoomGesture = Hold & {
 
 /** Radians turned by dragging across the full height of the view, at rotate speed 1. */
 const ROTATE_PER_VIEW_HEIGHT = 0.6 * 2 * Math.PI
+/** How many pixels a drag has to go to turn the view: a click, a tap and the last finger of a pinch slip a little. */
+const TURN_START_PIXELS = 4
 /** Zoom per pixel of wheel scroll, and per pixel of trackpad pinch (sent as Ctrl + wheel). */
 const WHEEL_ZOOM_PER_PIXEL = 0.002
 const PINCH_ZOOM_PER_PIXEL = 0.01
@@ -143,6 +145,8 @@ export class RtsControls extends THREE.EventDispatcher<{ change: object }> {
     | null = null
   private lastDownAt = -Infinity
   private touches = new Map<number, { x: number; y: number }>()
+  /** How far this drag, or the finger that is down, has gone without turning the view; null once it turns. */
+  private slip: { x: number; y: number } | null = null
   private pinch: (ZoomGesture & Grab & { distance: number }) | null = null
   private keys = new Set<string>()
   private wheel: (ZoomGesture & { time: number }) | null = null
@@ -271,8 +275,9 @@ export class RtsControls extends THREE.EventDispatcher<{ change: object }> {
     if (this.isSettled()) {
       copyState(current, goal)
       if (this.anchorAt === 'rest' && !this.isInteracting()) {
-        this.anchorAt = this.anchor(goal) ? null : 'turn'
+        this.anchorAt = this.anchor(goal) ? 'turn' : null
         copyState(current, goal)
+        this.leaveHill()
       }
     }
 
@@ -372,37 +377,76 @@ export class RtsControls extends THREE.EventDispatcher<{ change: object }> {
 
   /**
    * Moves the orbit point to the ground at the centre of the view, keeping the camera where it
-   * is. Skipped when that ground is out of reach or outside the limits, which would move it. False
-   * when it is nearer than the closest distance, which leaves the orbit point behind it.
+   * is. Skipped when that ground is out of reach or outside the limits, which would move it. When it
+   * is nearer than `nearest`, the orbit point stays behind it, and the spot in view is returned.
    */
-  private anchor(state: OrbitState): boolean {
+  private anchor(state: OrbitState, nearest = this.minDistance): THREE.Vector3 | null {
     const position = this.positionOf(state)
     const direction = state.target.clone().sub(position).normalize()
     const hit = this.raycastWorld(position, direction)
-    if (!hit) return true
+    if (!hit) return null
 
     const distance = hit.distanceTo(position)
-    if (distance < this.minDistance) return distance > this.minDistance * 0.99
-    if (distance > this.maxDistance) return true
-    if (this.limits && !this.limits.containsPoint(new THREE.Vector2(hit.x, hit.y))) return true
+    if (distance > this.maxDistance) return null
+    if (this.limits && !this.limits.containsPoint(new THREE.Vector2(hit.x, hit.y))) return null
+    if (distance < nearest) return hit.distanceTo(state.target) > 1 ? hit : null
 
     state.target.copy(hit)
     state.radius = distance
-    return true
+    return null
   }
 
   /** Before a turn: anchors both where the camera is and where it is heading. */
   private anchorToTurn() {
     if (!this.anchorAt) return
-    const { goal } = this
-    this.anchor(this.current)
-    if (!this.anchor(goal) && this.isClosest()) {
-      // Low in a room the orbit point can be under the floor, and the turn would take the camera there
-      const floor = this.raycastWorld(this.positionOf(goal), DOWN)
-      if (floor) goal.target.z = Math.max(goal.target.z, floor.z)
+    const { goal, minDistance } = this
+    this.anchor(this.current, 1)
+    const near = this.anchor(goal)
+    if (near) {
+      // Around a point far behind that surface the turn would take the camera through it
+      const camera = this.positionOf(goal)
+      const back = camera.clone().sub(goal.target).normalize()
+      const behind = this.raycastWorld(camera, back)
+      const missing = minDistance - near.distanceTo(camera)
+      if (!this.isClosest() && (!behind || behind.distanceTo(camera) > missing)) {
+        // The camera backs off to the closest distance from it
+        goal.target.copy(near)
+      } else {
+        // Low in a room the orbit point can be under the floor, and the turn would take the camera there
+        goal.target.copy(camera).addScaledVector(back, -minDistance)
+        const floor = this.raycastWorld(camera, DOWN)
+        if (floor) goal.target.z = Math.max(goal.target.z, floor.z)
+      }
+      goal.radius = minDistance
     }
-    this.anchorAt = null
+    // The turn does not get it out of a hill
+    this.anchorAt = this.hillOver() ? 'rest' : null
     this.apply()
+  }
+
+  /**
+   * The ground over a camera that a pan took into a hill. Surfaces are only there from the front, so the camera has
+   * nothing below it then and nothing in view. Null anywhere else, such as in a room or under a bridge.
+   */
+  private hillOver() {
+    const { goal } = this
+    const position = this.positionOf(goal)
+    if (this.raycastWorld(position, DOWN)) return null
+    if (this.raycastWorld(position, goal.target.clone().sub(position).normalize())) return null
+    position.z += this.maxDistance
+    return this.intersectWorld(position, DOWN, false).pop()?.point ?? null
+  }
+
+  /** Raises a camera that has come to rest inside a hill to as high over it as the view is zoomed out. */
+  private leaveHill() {
+    const { goal } = this
+    const ground = this.hillOver()
+    if (!ground) return
+    const height = Math.min(goal.radius, this.panDepth) * Math.cos(goal.phi)
+    goal.target.z += ground.z + height - this.positionOf(goal).z
+    this.anchorAt = 'rest'
+    // Other ground is under the pointer now
+    this.wheel = null
   }
 
   //
@@ -488,6 +532,15 @@ export class RtsControls extends THREE.EventDispatcher<{ change: object }> {
   //
 
   private rotateBy(dx: number, dy: number) {
+    const { slip } = this
+    if (slip) {
+      // Once it is a turn, it makes up for what was held back
+      dx = slip.x += dx
+      dy = slip.y += dy
+      if (Math.hypot(dx, dy) < TURN_START_PIXELS) return
+      this.slip = null
+      this.anchorToTurn()
+    }
     const height = this.domElement.clientHeight || 1
     const speed = (ROTATE_PER_VIEW_HEIGHT * this.rotateSpeed) / height
     this.goal.theta -= dx * speed
@@ -699,7 +752,7 @@ export class RtsControls extends THREE.EventDispatcher<{ change: object }> {
 
     if (event.pointerType === 'touch') {
       this.touches.set(event.pointerId, { x: event.clientX, y: event.clientY })
-      if (this.touches.size === 1) this.anchorToTurn()
+      this.slip = { x: 0, y: 0 }
       if (this.touches.size === 2) this.startPinch()
       return
     }
@@ -720,7 +773,7 @@ export class RtsControls extends THREE.EventDispatcher<{ change: object }> {
     // Shift swaps the buttons, but not in flight, where it is the boost
     const swap = event.ctrlKey || event.metaKey || (event.shiftKey && !this.isMoving())
     const mode = (button === 0 ? swap : !swap) ? 'pan' : 'rotate'
-    if (mode === 'rotate') this.anchorToTurn()
+    this.slip = { x: 0, y: 0 }
 
     const buttons = event.buttons || BUTTON_BITS[button]
     const point = mode === 'pan' ? this.pickGround(x, y, this.goal) : null
@@ -775,9 +828,9 @@ export class RtsControls extends THREE.EventDispatcher<{ change: object }> {
     if (event.pointerType === 'touch') {
       if (!this.touches.delete(event.pointerId)) return
       this.pinch = null
-      if (this.touches.size === 2) this.startPinch()
       // The finger that stays goes on turning the view
-      if (this.touches.size === 1) this.anchorToTurn()
+      this.slip = { x: 0, y: 0 }
+      if (this.touches.size === 2) this.startPinch()
       return
     }
 

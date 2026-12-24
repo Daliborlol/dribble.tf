@@ -19,6 +19,7 @@ export interface NameplateExtra {
   opacity?: number
   pinned?: boolean             // exempt from the distance fade (S0) and the nearest-12 cap (X1)
   nameOverride?: string        // spy drawn as his disguise: the disguise target's name
+  maxHealth?: number           // set when the player's items change the class maximum
   healthOverride?: number      // spy drawn as his disguise: disguise health
   classOverride?: number       // spy drawn as his disguise: disguise class
   teamOverride?: string        // spy drawn as his disguise: disguise team, 'red' | 'blue' (F1 addition)

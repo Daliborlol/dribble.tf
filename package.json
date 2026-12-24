@@ -22,6 +22,7 @@
     "react-dom": "^18.2.0",
     "react-dropzone": "^11.2.4",
     "three": "^0.163.0",
+    "three-mesh-bvh": "^0.7.8",
     "worker-loader": "^2.0.0",
     "zustand": "^4.5.2"
   },

@@ -6,6 +6,8 @@
 // running extras worker and makes any late message from it a no-op.
 
 import type { AsyncParser } from '@components/Analyse/Data/AsyncParser'
+import { pausedTicks } from '@components/Analyse/Data/Pauses'
+import { userAt } from '@components/Analyse/Data/Stays'
 import { registerHlProbe } from '@highlander/debug'
 import { itemName, wearableDefs } from '@highlander/items'
 import { getState, useInstance } from '@zus/store'
@@ -44,6 +46,9 @@ function stopWorker(): void {
   running.worker.terminate()
   running = null
 }
+
+/** False while the status is 'loading' when a newer demo load has ended the parse: no result comes any more. */
+export const isHighlanderExtrasRunning = () => running !== null
 
 /** D4: terminate a running extras parse. Any message it still sends is dropped. True when a parse was running. */
 export function cancelHighlanderExtras(): boolean {
@@ -86,7 +91,8 @@ export async function startHighlanderExtras(buffer: ArrayBuffer, parsedDemo: Asy
     const options = {
       startTick: parsedDemo.startTick,
       tickBase: parsedDemo.tickBase,
-      ticks: parsedDemo.ticks,
+      // the parser stores events by demo tick and drops those past the end; hydrate() moves them back
+      ticks: parsedDemo.ticks + pausedTicks(parsedDemo.pauses),
       intervalPerTick: parsedDemo.intervalPerTick,
       playerEntityIds: Array.from(parsedDemo.playerEntityIds()),
       groups: plan.groups,
@@ -157,7 +163,7 @@ export async function startHighlanderExtras(buffer: ArrayBuffer, parsedDemo: Asy
     worker.onmessageerror = () => fail('extras result could not be read')
 
     worker.postMessage(
-      { buffer, options, sceneOrigin: { ...parsedDemo.world.boundaryMin }, map: parsedDemo.header.map },
+      { buffer, options, sceneOrigin: { ...parsedDemo.world.boundaryMin }, pauses: parsedDemo.pauses, map: parsedDemo.header.map },
       [buffer]
     )
   } catch (error) {
@@ -196,16 +202,16 @@ function playersAt(tickArg?: number) {
   const tick = Math.max(0, Math.floor(tickArg ?? renderTickNow()))
   const rows = []
   for (let p = 0; p < demo.nextMappedPlayer; p++) {
-    const ref = demo.entityPlayerMap.get(p)
-    if (!ref) continue
-    const base = demo.playerCache.getPlayer(tick, p, ref.user as any)
+    const user = userAt(demo, p, tick)
+    if (!user) continue
+    const base = demo.playerCache.getPlayer(tick, p, user)
     const flags = getters.flagsAt(x, p, tick)
     const weapon = getters.activeWeaponAt(x, p, tick, base.classId)
     const disguise = getters.disguiseAt(x, p, tick)
     rows.push({
       p,
-      entityId: ref.user.entityId,
-      name: ref.user.name,
+      entityId: user.entityId,
+      name: user.name,
       team: base.teamId,
       classId: base.classId,
       health: base.health,

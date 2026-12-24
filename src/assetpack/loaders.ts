@@ -226,7 +226,8 @@ export function shareEyeMaterial(root: Object3D): void {
  * (as/perf; player models only, called by models.ts): a pack player draws 4 to 8 meshes, often several with the
  * same material (the scout's body parts, the pyro's five), and every draw costs the renderer the same whatever its
  * size. Attributes become float arrays (skin indices 16-bit), which the shader reads as the same values; triangle
- * order within the merged mesh is the old draw order. Meshes of hidden bodygroups keep their own mesh.
+ * order within the merged mesh is the old draw order. Meshes of hidden bodygroups keep their own mesh, and so do the
+ * parts an item can switch (playerBodygroups.ts).
  */
 export function mergeSkinnedByMaterial(root: Object3D): number {
   const groups = new Map<string, SkinnedMesh[]>()
@@ -234,6 +235,7 @@ export function mergeSkinnedByMaterial(root: Object3D): number {
     const mesh = node as SkinnedMesh
     if (!mesh.isSkinnedMesh || !mesh.skeleton || Array.isArray(mesh.material)) return
     if (node.userData?.defaultBodygroup === false || !mesh.visible || mesh.children.length) return
+    if (node.userData?.itemBodygroup) return
     const material = mesh.material as Material
     if (material.transparent) return
     const geometry = mesh.geometry as BufferGeometry
@@ -330,8 +332,30 @@ function stripMorphTargets(root: Object3D): void {
   })
 }
 
-export async function loadPackModel(url: string): Promise<PackModel> {
+/**
+ * Adds the non-default models of bodygroups `parts` (indices) beside the default ones, hidden. The exporter keeps
+ * those nodes outside the GLB's scene, so GLTFLoader does not build them on its own.
+ */
+async function attachAlternates(gltf: GLTF, parts: ReadonlySet<number>): Promise<void> {
+  const defs = (gltf.parser.json.nodes ?? []) as { extras?: { defaultBodygroup?: boolean; sourceBodyPart?: number } }[]
+  let parent: Object3D = gltf.scene
+  gltf.scene.traverse(node => {
+    if (node.parent && node.userData?.sourceBodyPart !== undefined) parent = node.parent
+  })
+  for (let i = 0; i < defs.length; i++) {
+    const extras = defs[i].extras
+    if (extras?.defaultBodygroup !== false || !parts.has(extras.sourceBodyPart ?? -1)) continue
+    const node = (await gltf.parser.getDependency('node', i)) as Object3D
+    if (node.parent) continue
+    node.visible = false
+    parent.add(node)
+  }
+}
+
+/** Loads a pack model; `parts` names the bodygroups whose other models the caller will switch to (none by default). */
+export async function loadPackModel(url: string, parts?: ReadonlySet<number>): Promise<PackModel> {
   const [{ clone }, gltf] = await Promise.all([loadLibs(), loadPackGltf(url)])
+  if (parts?.size) await attachAlternates(gltf, parts)
   let skinned = false
   gltf.scene.traverse(node => {
     if ((node as any).isSkinnedMesh) skinned = true

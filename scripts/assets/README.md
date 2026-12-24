@@ -22,15 +22,15 @@ flock <lock> npm run assets:build -- --tf2 <tf2-assets>/tf --hl2 <tf2-assets>/hl
 
 | option | meaning |
 |---|---|
-| `--out <dir>` | pack directory, default `~/tf2-pack`. Refused inside any git work tree, under `/tmp`, and when the directory is not empty but holds no pack. |
+| `--out <dir>` | pack directory, default `~/tf2-pack`. Refused inside any git work tree, under `/tmp`, and when the directory is not empty but holds no pack (neither the `.dribble-asset-pack` marker nor a pack's `manifest.json`; another program's `manifest.json` does not count). |
 | `--stages maps,models,viewmodels,shading,particles` | stages to run, always in that order; `none` runs none. `--only` is the same option. Default: every stage that exists. |
 | `--maps <folder,...>` / `all` | folders for the maps stage. `all` (default) is the bsp-to-glb folders under `public/models/maps/` (`conversion.json` `pipeline: 'bsp-to-glb'`) plus `koth_product_final` (`PACK_WORLD_ONLY_MAPS`: its public folder keeps the older textured GLB, its pack entry gets a bsp-to-glb world, lightmap, `conversion.json`, `props-stock.glb` and `props-pak.glb`, without `publicProps`). An unknown folder exits 2. |
-| `--bsp-dir <dir>` | map BSPs, default the Steam install's `tf/maps/`. |
-| `--tmp <dir>` | scratch dir, default `<out>/.tmp`, removed after the build. Never under `/tmp`. |
+| `--bsp-dir <dir>` | map BSPs, default the Steam install's `tf/maps/`, then `tf/download/maps/`, where TF2 puts maps it downloaded from servers. A path that is no folder exits 2. A map whose BSP is not in there keeps its entry, and one from other VPKs stops the build (see below). |
+| `--tmp <dir>` | scratch dir, default `<out>/.tmp`, removed after the build. Never under `/tmp`. In a dir you give, the build works in a folder of its own (`dribble-pack-build-<hash of --out>`) and deletes only that, plus the dir itself when it created it. |
 | `--force` | ignore the previous manifest and rebuild every item. |
 | `--prune` | delete pack files the new manifest does not list. |
 | `--keep-tmp` | keep the scratch dir. |
-| `--bsp-to-glb <binary>` | the patched bsp-to-glb; default `$BSP_TO_GLB`, `$BSP_TO_GLB_DIR/target/release/bsp-to-glb`, or `../bsp-to-glb` next to this checkout or next to the main checkout of a worktree. |
+| `--bsp-to-glb <binary>` | the patched bsp-to-glb; a path that does not exist fails the build. Default `$BSP_TO_GLB`, `$BSP_TO_GLB_DIR/target/release/bsp-to-glb`, or `../bsp-to-glb` next to this checkout or next to the main checkout of a worktree. |
 | `--set key=value` | a stage option (repeatable); the value is parsed as JSON when it can be. |
 | `--stage-dir <dir>` | load `<stage>/stage.mjs` from another folder (tests, `tools/fixture-stages`). |
 
@@ -58,6 +58,16 @@ Run big builds under the shared lock (`flock <lock> ...`, called directly) and c
   whenever the VPK fingerprint is the same, so `--force --stages maps` keeps the model items. After a generator
   bump they are kept with a warning naming the stages to rebuild; built from other VPKs they are dropped, again
   with a warning.
+- A texture that two stages use is one item. `models` and `viewmodels` reuse the other's when it is at least as large
+  as their own export would be; else they write it again and own it from then on (`foreignItemServes`). Neither makes
+  the other's smaller, so a fresh build and an incremental one end with the same file. What the maps stage wrote always
+  stays, and it writes the props' textures that the models of `models/list.mjs` use too at the cap of that stage.
+- A map without its BSP keeps the entry, the files and the textures an earlier build of the same VPKs gave it, with
+  `--force` too, and so does the payload cart of `models/list.mjs`, which comes out of a BSP. The log says `missing;
+  kept the previous entry`. An entry from other VPKs cannot stay, so there the build ends with exit 1 before it changes
+  the pack: pass a `--bsp-dir` that has the map, or leave it out of `--maps` to drop its entry (and, for that of
+  `tow_tetsudo_b10c`, the cart). Only a map that has nothing in the pack is left out. The props of the maps a build does
+  make never replace a texture that the world of such a map, or of one `--maps` leaves out, draws with.
 
 ## Layout and manifest
 
@@ -88,7 +98,7 @@ A stage is `scripts/assets/<stage>/stage.mjs` exporting `async run(ctx)`. It may
 |---|---|
 | `vpk` | the VPK set: `has(path)`, `read(path)` (CRC checked), `readHead(path, n)`, `stat(path)`, `list(prefix)`, `fingerprint()` |
 | `out`, `tmp`, `checkout` | pack dir, this stage's scratch dir, the repository checkout |
-| `options` | `{ stages, maps, bspDir, force, set, bspToGlb }`; `force` is true when this stage must rebuild everything (`--force`, other VPKs or another generator version) |
+| `options` | `{ stages, maps, bspDirs, force, set, bspToGlb }`; `force` is true when this stage must rebuild everything (`--force`, other VPKs or another generator version) |
 | `manifest`, `previous` | the manifest being built (carry-over included) and the previous valid manifest or null |
 | `stagePath(rel)`, `writeFile(rel, data)` | where to write pack file `rel`; it is moved into place at the end |
 | `setMap(folder, entry)`, `removeMap(folder)` | manifest `maps` entries; `sizes` are taken from the staged file, else filled from the pack file when missing |
@@ -96,6 +106,7 @@ A stage is `scripts/assets/<stage>/stage.mjs` exporting `async run(ctx)`. It may
 | `setOptions(obj)` | this stage's entry of manifest `options` (only what changes output) |
 | `inputKey(parts)`, `hasPackFile(rel)` | incremental builds |
 | `publicMapInfo(folder)` | `mapName`, `props` and the whole public `conversion.json` of a map folder |
+| `bspPath(mapName)` | the BSP in the first of `options.bspDirs` that has it, else a path that does not exist |
 | `log`, `generatorVersion`, `fingerprint` | |
 
 Put timings in the stage's return value or in `reports/<stage>/`, not in the manifest: `check-determinism.mjs`
@@ -170,7 +181,7 @@ bytes per class. Other options: `viewmodelClasses=[...]`, `textureMaxSize` (arms
 | `node scripts/assets/tools/test-vmt.mjs` | the VMT rules on hand-written materials, patches included |
 | `node scripts/assets/tools/vtf-survey.mjs --tf2 <dir>` | every VTF header, and the computed mip-chain size against the file size |
 | `node scripts/assets/tools/export-model.mjs --tf2 <dir> --model <mdl> --work <dir> --out <glb>` | one model through the export and the post stage |
-| `node scripts/assets/tools/test-build.mjs --tf2 <dir> --base <dir outside git and /tmp>` | the builder end to end: refusals, empty builds, fixture builds twice, incremental rebuild, planted failure, `--force`, failures in the last step (unwritten listed file, absolute path in stats) with replaced files staged, `--force` of one stage, a rewritten carried map file, SIGINT |
+| `node scripts/assets/tools/test-build.mjs --tf2 <dir> --base <dir outside git and /tmp>` | the builder end to end: refusals, empty builds, fixture builds twice (one with a `--tmp` that holds files of its own), incremental rebuild, planted failure, `--force`, failures in the last step (unwritten listed file, absolute path in stats) with replaced files staged, `--force` of one stage, a rewritten carried map file, SIGINT |
 
 `tools/fixture-stages/` holds a `models` stage that exports real models through `lib/model-export.mjs` and a `maps`
 stage that writes placeholder GLBs with real manifest map entries. They load only through `--stage-dir` and exist

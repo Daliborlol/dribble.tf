@@ -8,7 +8,6 @@ import { EffectComposer, Outline, Selection } from '@react-three/postprocessing'
 import { BlendFunction } from 'postprocessing'
 
 // Scene items
-// @ts-ignore
 import { RtsControls } from '@components/Controls/RtsControls'
 // @ts-ignore
 import { SpectatorControls } from '@components/Controls/SpectatorControls'
@@ -18,7 +17,7 @@ import { Actors } from '@components/Scene/Actors'
 import { Projectiles } from '@components/Scene/Projectiles'
 import { World } from '@components/Scene/World'
 import { Skybox } from '@components/Scene/Skybox'
-import { Stickers } from '@components/Scene/Stickers'
+import { clearStickerAtlas, Stickers, StickersFallback } from '@components/Scene/Stickers'
 import { AsyncParser } from './Analyse/Data/AsyncParser'
 
 // UI Panels
@@ -33,6 +32,7 @@ import { SetupsPanel } from '@components/UI/SetupsPanel'
 import { FpsCounter } from '@components/UI/FpsCounter'
 import { Crosshair } from '@components/UI/Crosshair'
 import { MapOffsetDebugPanel } from '@components/UI/MapOffsetDebugPanel'
+import { CameraButton } from '@components/UI/CameraButton'
 
 // Highlander roots (contract section 6.4)
 import { HighlanderScene } from '@highlander/scene/HighlanderScene'
@@ -42,6 +42,7 @@ import { HudLayout } from '@highlander/hud/HudLayout'
 
 import { motion } from 'framer-motion'
 import { AiFillFastForwardIcon } from '@components/Misc/Icons'
+import { ErrorBoundary, FailurePanel, FaultNotice } from '@components/Misc/ErrorBoundary'
 
 // Actions & utils
 import { useStore, getState, useInstance } from '@zus/store'
@@ -49,14 +50,19 @@ import {
   changeControlsModeAction,
   forceShowPanelAction,
   goToTickAction,
+  jumpToRtsCamera,
   playbackJumpAction,
   setSceneRtsCenterAction,
 } from '@zus/actions'
-import { isPerfLoggingEnabled, readJsHeapMemoryMb } from '@utils/misc'
+import { isPerfLoggingEnabled, isTouchScreen, readJsHeapMemoryMb } from '@utils/misc'
 import { useIsMobile } from '@utils/hooks'
+import '@utils/fileLoader'
 import { cn } from '@utils/styling'
 import { ControlsMode, DrawingTool, SavedSetupCamera } from '@constants/types'
+import { canZoomThrough } from '@utils/playerSpots'
 import { getWorldIntersectionFromScreen } from '@utils/raycast'
+import { getOrbitLimits } from '@utils/scene'
+import { MAX_FRAME_MS } from '@utils/tickData'
 
 //
 // ─── THREE SETTINGS & ELEMENTS ──────────────────────────────────────────────────
@@ -66,12 +72,28 @@ import { getWorldIntersectionFromScreen } from '@utils/raycast'
 THREE.Object3D.DEFAULT_UP.set(0, 0, 1)
 THREE.Cache.enabled = true
 
+// The cache holds the raw files of one map at a time, so a render mode change finds them, and never a blob: entry:
+// GLTFLoader gives every embedded image a URL of its own and revokes it, so its bitmap could never be found again.
+const addToCache = THREE.Cache.add
+let cachedMapFolder: string | undefined
+THREE.Cache.add = function (key: string, file: unknown) {
+  if (key.startsWith('blob:')) return
+  const folder = /\/maps\/([^/]+)\//.exec(key)?.[1]
+  if (folder && folder !== cachedMapFolder) {
+    cachedMapFolder = folder
+    THREE.Cache.clear()
+  }
+  addToCache.call(THREE.Cache, key, file)
+}
+
 // Basic controls for our scene
 extend({ RtsControls, SpectatorControls })
 
 const SPECTATOR_CAMERA_OFFSET = new THREE.Vector3(0, 45, 150)
-const RTS_CAMERA_OFFSET = new THREE.Vector3(0, 250, 1000)
-const RTS_TARGET_DISTANCE = 1500
+// From a player's POV to the RTS camera: this far behind him, and this many radians from straight above
+const RTS_POV_DISTANCE = 1000
+const RTS_POV_ANGLE = 0.9
+const TAP_MAX_TRAVEL_PX = 10
 const ENABLE_DEBUG_MAP_OFFSET = false
 const MARKER_COLOR = '#37ff5f'
 
@@ -79,10 +101,7 @@ const MARKER_COLOR = '#37ff5f'
 // update, about once per frame while playing. Each reads its own state through hooks, so skipping the parent's
 // re-render changes nothing they draw.
 //
-// Only components whose store selectors return primitives, props or immutably updated state can be wrapped. The
-// UPDATE_SETTINGS_OPTION reducer runs lodash set() on a shallow clone of the settings, so a nested settings object
-// keeps its reference while its fields change in place; a memoized component that selects one never re-renders.
-// Crosshair selects settings.ui.crosshair, so it is not wrapped and re-renders with DemoViewer as before X1.
+// Only components whose store selectors return primitives, props or immutably updated state can be wrapped.
 const MemoLights = memo(Lights)
 const MemoCanvasKeyHandler = memo(CanvasKeyHandler)
 const MemoWorld = memo(World)
@@ -133,7 +152,7 @@ const getFocusedViewTransform = (focusedObject?: THREE.Object3D) => {
 // This component is messy af but whatever yolo
 const Controls = () => {
   const cameraRef = useRef<THREE.PerspectiveCamera>(null)
-  const controlsRef = useRef<any>()
+  const controlsRef = useRef<RtsControls>(null)
   const spectatorRef = useRef<any>()
   const pendingSetupCameraRef = useRef<SavedSetupCamera | null>(null)
   const skipSpectatorAutoEnableRef = useRef(false)
@@ -144,12 +163,10 @@ const Controls = () => {
   const controlsMode = useStore(state => state.scene.controls.mode)
   const bounds = useStore(state => state.scene.bounds)
   const drawingEnabled = useStore(state => state.drawing.enabled)
-  const drawingTool = useStore(state => state.drawing.tool)
   const stickerDragActive = useStore(state => state.drawing.stickerDrag.active)
   const focusedObject = useInstance(state => state.focusedObject)
   const lastFocusedPOV = useInstance(state => state.lastFocusedPOV)
   const povCameraOverride = useInstance(state => state.povCameraOverride)
-  const isStickersToolActive = drawingEnabled && drawingTool === DrawingTool.STICKERS
 
   // Keep a reference of our scene in the store's instances for easy access
   useEffect(() => {
@@ -181,14 +198,8 @@ const Controls = () => {
     const newPos = focusedView?.position ?? bounds.defaultRtsCenter
     let cameraOffset = bounds.defaultCameraOffset
 
-    if (focusedView) {
-      if (controlsMode === 'rts') {
-        cameraOffset = RTS_CAMERA_OFFSET.clone().applyQuaternion(focusedView.quaternion)
-      }
-
-      if (controlsMode === 'spectator') {
-        cameraOffset = SPECTATOR_CAMERA_OFFSET.clone().applyQuaternion(focusedView.quaternion)
-      }
+    if (focusedView && controlsMode === 'spectator') {
+      cameraOffset = SPECTATOR_CAMERA_OFFSET.clone().applyQuaternion(focusedView.quaternion)
     }
 
     cameraRef.current.position.copy(newPos).add(cameraOffset)
@@ -196,16 +207,26 @@ const Controls = () => {
     cameraRef.current.far = settings.ui.viewDistance || 15000
 
     if (controlsMode === 'rts' && controlsRef.current) {
-      const nextTarget = focusedView
-        ? cameraRef.current.position
-            .clone()
-            .add(focusedView.direction.clone().multiplyScalar(RTS_TARGET_DISTANCE))
-        : bounds.defaultRtsCenter.clone()
+      const controls = controlsRef.current
+      controls.setBounds(getOrbitLimits(bounds))
 
-      controlsRef.current.target.copy(nextTarget)
-      cameraRef.current.lookAt(nextTarget)
-      controlsRef.current.update()
-      controlsRef.current.saveState()
+      // The map's overview is what R and a second 3 go back to
+      controls.setLookAt(
+        bounds.defaultRtsCenter.clone().add(bounds.defaultCameraOffset),
+        bounds.defaultRtsCenter
+      )
+      controls.saveState()
+
+      // From a POV: orbit the player's feet, from behind him
+      if (focusedView && lastFocusedPOV) {
+        const { x, y } = focusedView.direction
+        controls.setOrbit({
+          target: lastFocusedPOV.getWorldPosition(new THREE.Vector3()),
+          radius: RTS_POV_DISTANCE,
+          theta: Math.hypot(x, y) > 1e-3 ? Math.atan2(-y, -x) : 0,
+          phi: RTS_POV_ANGLE,
+        })
+      }
     }
 
     if (controlsMode === 'spectator' && spectatorRef.current) {
@@ -215,6 +236,8 @@ const Controls = () => {
         cameraRef.current.lookAt(bounds.defaultRtsCenter)
       }
 
+      // Set before enable(): Firefox ignores an exitPointerLock() while its lock request is still pending
+      spectatorRef.current.allowPointerLock = !drawingEnabled
       spectatorRef.current.listen()
       if (skipSpectatorAutoEnableRef.current) {
         spectatorRef.current.disable()
@@ -239,12 +262,12 @@ const Controls = () => {
   useEffect(() => {
     if (!spectatorRef.current) return
 
-    spectatorRef.current.allowPointerLock = !isStickersToolActive
+    spectatorRef.current.allowPointerLock = !drawingEnabled
 
-    if (isStickersToolActive && spectatorRef.current.isEnabled()) {
+    if (drawingEnabled && spectatorRef.current.isEnabled()) {
       spectatorRef.current.disable()
     }
-  }, [controlsMode, isStickersToolActive])
+  }, [controlsMode, drawingEnabled])
 
   const captureSetupCamera = useCallback((): SavedSetupCamera | null => {
     if (!cameraRef.current) return null
@@ -284,16 +307,20 @@ const Controls = () => {
   const tryApplyPendingSetupCamera = useCallback(() => {
     if (!pendingSetupCameraRef.current || !cameraRef.current) return false
 
+    // A setup that loaded its map gets here before this component has rendered the new scene. The camera reset above
+    // would then undo it, so it waits for the effect below, which runs after the reset.
+    const { bounds: liveBounds, controls } = getState().scene
+    if (liveBounds !== bounds || controls.mode !== controlsMode) return false
+
     const pendingCamera = pendingSetupCameraRef.current
 
     if (pendingCamera.mode === 'rts') {
       if (controlsMode !== ControlsMode.RTS || !controlsRef.current) return false
 
-      cameraRef.current.position.set(...pendingCamera.position)
-      controlsRef.current.target.set(...pendingCamera.target)
-      cameraRef.current.lookAt(controlsRef.current.target)
-      controlsRef.current.update()
-      controlsRef.current.saveState()
+      controlsRef.current.setLookAt(
+        new THREE.Vector3(...pendingCamera.position),
+        new THREE.Vector3(...pendingCamera.target)
+      )
       pendingSetupCameraRef.current = null
       return true
     }
@@ -306,29 +333,21 @@ const Controls = () => {
     cameraRef.current.updateMatrixWorld()
     pendingSetupCameraRef.current = null
     return true
-  }, [controlsMode])
+  }, [bounds, controlsMode])
 
   const applySetupCamera = useCallback(
     (camera: SavedSetupCamera) => {
       pendingSetupCameraRef.current = camera
 
-      if (camera.mode === 'spectator') {
-        skipSpectatorAutoEnableRef.current = true
-      }
-
-      if (camera.mode === 'rts' && controlsMode !== ControlsMode.RTS) {
-        changeControlsModeAction(ControlsMode.RTS)
-        return
-      }
-
-      if (camera.mode === 'spectator' && controlsMode !== ControlsMode.SPECTATOR) {
-        changeControlsModeAction(ControlsMode.SPECTATOR)
+      if (getState().scene.controls.mode !== camera.mode) {
+        if (camera.mode === 'spectator') skipSpectatorAutoEnableRef.current = true
+        changeControlsModeAction(camera.mode)
         return
       }
 
       tryApplyPendingSetupCamera()
     },
-    [controlsMode, tryApplyPendingSetupCamera]
+    [tryApplyPendingSetupCamera]
   )
 
   useEffect(() => {
@@ -346,9 +365,9 @@ const Controls = () => {
     tryApplyPendingSetupCamera()
   }, [bounds, controlsMode, tryApplyPendingSetupCamera])
 
-  useFrame(() => {
-    if (controlsRef.current) controlsRef.current.update()
-    if (spectatorRef.current) spectatorRef.current.update()
+  useFrame((_, delta) => {
+    if (controlsRef.current) controlsRef.current.update(delta)
+    if (spectatorRef.current) spectatorRef.current.update(delta)
 
     if (
       ENABLE_DEBUG_MAP_OFFSET &&
@@ -382,8 +401,9 @@ const Controls = () => {
           ref={controlsRef}
           name="rts"
           attach="controls"
-          args={[cameraRef.current, gl.domElement]}
-          {...settings.controls}
+          args={[cameraRef.current, gl.domElement, scene]}
+          canZoomThrough={canZoomThrough}
+          {...settings.controls.rts}
         />
       )}
 
@@ -394,7 +414,8 @@ const Controls = () => {
           name="spectator"
           attach="controls"
           args={[cameraRef.current, gl.domElement]}
-          {...settings.controls}
+          lookSpeed={settings.controls.lookSpeed}
+          moveSpeed={settings.controls.moveSpeed}
         />
       )}
     </>
@@ -458,55 +479,70 @@ const MapCenterMarker = () => {
   )
 }
 
-// Double-tap seek overlay for mobile (YouTube-style)
+// Double-tap seek for phones and tablets (YouTube-style)
 const DOUBLE_TAP_SEEK_TICKS = 50
 const DOUBLE_TAP_TIMEOUT = 300
+const TAP_MAX_MS = 350
 
 const DoubleTapSeek = memo(() => {
-  const isMobile = useIsMobile()
-  const lastTapRef = useRef<{ time: number; side: 'left' | 'right' } | null>(null)
+  const active = useIsMobile() || isTouchScreen()
   const [ripple, setRipple] = useState<{ side: 'left' | 'right'; key: number } | null>(null)
 
-  const handleTap = useCallback((e: React.TouchEvent<HTMLDivElement>) => {
-    // Only respond to single-finger taps
-    if (e.touches.length > 1) return
+  // The taps are read from the window: a layer over the scene would take the camera's touches
+  useEffect(() => {
+    if (!active) return
+    let start: { x: number; y: number; time: number } | null = null
+    let last: { side: 'left' | 'right'; time: number } | null = null
 
-    const touch = e.changedTouches[0]
-    const side = touch.clientX < window.innerWidth / 2 ? 'left' : 'right'
-    const now = Date.now()
-
-    if (
-      lastTapRef.current &&
-      lastTapRef.current.side === side &&
-      now - lastTapRef.current.time < DOUBLE_TAP_TIMEOUT
-    ) {
-      // Double tap detected
-      e.preventDefault()
-      if (side === 'right') {
-        playbackJumpAction('seekForward')
-      } else {
-        playbackJumpAction('seekBackward')
-      }
-      setRipple({ side, key: now })
-      lastTapRef.current = null
-    } else {
-      lastTapRef.current = { time: now, side }
+    const onPointerDown = (event: PointerEvent) => {
+      // A second finger is not primary and clears the start: a pinch is no tap
+      const onScene = event.target instanceof Element && !!event.target.closest('#main-canvas')
+      start =
+        onScene && event.isPrimary && event.pointerType === 'touch'
+          ? { x: event.clientX, y: event.clientY, time: performance.now() }
+          : null
     }
-  }, [])
 
-  if (!isMobile) return null
+    const onPointerUp = (event: PointerEvent) => {
+      const time = performance.now()
+      const tapped =
+        start &&
+        event.isPrimary &&
+        time - start.time < TAP_MAX_MS &&
+        Math.hypot(event.clientX - start.x, event.clientY - start.y) < TAP_MAX_TRAVEL_PX
+      start = null
+      if (!tapped || !useInstance.getState().parsedDemo) {
+        last = null
+        return
+      }
+
+      const side = event.clientX < window.innerWidth / 2 ? 'left' : 'right'
+      if (last && last.side === side && time - last.time < DOUBLE_TAP_TIMEOUT) {
+        last = null
+        playbackJumpAction(side === 'right' ? 'seekForward' : 'seekBackward')
+        setRipple({ side, key: time })
+      } else {
+        last = { side, time }
+      }
+    }
+
+    window.addEventListener('pointerdown', onPointerDown)
+    window.addEventListener('pointerup', onPointerUp)
+    return () => {
+      window.removeEventListener('pointerdown', onPointerDown)
+      window.removeEventListener('pointerup', onPointerUp)
+    }
+  }, [active])
+
+  if (!active) return null
 
   return (
-    <div
-      className="ui-layer pointer-events-auto z-10"
-      onTouchEnd={handleTap}
-      style={{ touchAction: 'manipulation' }}
-    >
+    <div className="ui-layer pointer-events-none z-10">
       {/* Ripple feedback */}
       {ripple && (
         <div
           className={cn(
-            'absolute inset-y-0 flex items-center justify-center',
+            'pointer-events-none absolute inset-y-0 flex items-center justify-center',
             ripple.side === 'left' ? 'left-0 w-1/2' : 'right-0 w-1/2'
           )}
         >
@@ -540,7 +576,8 @@ const FocusedPlayerLayer = memo((props: { demo: AsyncParser; intervalPerTick: nu
     <div
       className={cn(
         'ui-layer items-end justify-center',
-        isMobile ? 'bottom-[12vh]' : 'bottom-[20vh]'
+        // on phones above the playback bar and its button row
+        isMobile ? 'bottom-[max(12vh,10.5rem)]' : 'bottom-[20vh]'
       )}
     >
       <FocusedPlayer {...props} />
@@ -553,6 +590,7 @@ const FocusedPlayerLayer = memo((props: { demo: AsyncParser; intervalPerTick: nu
 // about, setups, match killfeed and bookmarks panels.
 const PanelToolbar = memo(({ hasDemoLoaded }: { hasDemoLoaded: boolean }) => {
   const isMobile = useIsMobile()
+  const coarsePointer = window.matchMedia('(pointer: coarse)').matches
 
   if (isMobile) {
     return (
@@ -563,6 +601,7 @@ const PanelToolbar = memo(({ hasDemoLoaded }: { hasDemoLoaded: boolean }) => {
           <SetupsPanel />
           {hasDemoLoaded && <MatchKillfeedPanel />}
           {hasDemoLoaded && <BookmarksPanel />}
+          <CameraButton />
         </div>
       </div>
     )
@@ -593,6 +632,13 @@ const PanelToolbar = memo(({ hasDemoLoaded }: { hasDemoLoaded: boolean }) => {
           <BookmarksPanel />
         </div>
       )}
+
+      {/* The camera modes have keys only; without a keyboard POV would have no way back */}
+      {coarsePointer && (
+        <div className="ui-layer hl-autohide m-4 mt-64 items-start justify-start">
+          <CameraButton />
+        </div>
+      )}
     </>
   )
 })
@@ -610,7 +656,6 @@ class DemoViewer extends Component<DemoViewerProps> {
   private readonly antialias = useStore.getState().settings.ui.antialias !== false
 
   settingsSub = function () {}
-  canvasRef = createRef<HTMLCanvasElement>()
   uiLayers = createRef<HTMLDivElement>()
 
   // Perf logging
@@ -619,8 +664,10 @@ class DemoViewer extends Component<DemoViewerProps> {
 
   // Timing variables for animation loop
   elapsedTime = 0
+  lastSpeed = getState().playback.speed
   lastTimestamp = 0
-  lastTouchPos = { x: 0, y: 0 }
+  animationFrame = 0
+  tapStart: { x: number; y: number } | null = null
 
   // Only the settings: playback.tick changes on every frame, and no render depends on it here (react-perf)
   state = {
@@ -643,16 +690,12 @@ class DemoViewer extends Component<DemoViewerProps> {
     this.settingsSub = useStore.subscribe((state, prev) => {
       if (state.settings !== prev.settings) this.setState({ settings: state.settings })
     })
-
-    // Force tabIndex (r3f seems to ignore it if provided in props) as this is how
-    // we can ensure separation of Global and Canvas-only keyboard events when certain
-    // elements are in focus (e.g. when menu is open, we don't want to trigger Canvas events)
-    // https://github.com/pmndrs/react-three-fiber/issues/1238
-    this.canvasRef.current?.setAttribute('tabindex', '0')
   }
 
   componentWillUnmount() {
     this.settingsSub()
+    // A second viewer (after a retry) would otherwise play next to this one, at twice the speed
+    cancelAnimationFrame(this.animationFrame)
   }
 
   //
@@ -669,7 +712,10 @@ class DemoViewer extends Component<DemoViewerProps> {
     const millisPerTick = 1000 * intervalPerTick * (1 / playback.speed)
     const frameDelta = timestamp - this.lastTimestamp
 
-    this.elapsedTime += frameDelta
+    // The part of a tick waited for so far stays the same part at another speed
+    this.elapsedTime *= this.lastSpeed / playback.speed
+    this.lastSpeed = playback.speed
+    this.elapsedTime += THREE.MathUtils.clamp(frameDelta, 0, MAX_FRAME_MS)
 
     if (playback.playing) {
       if (this.elapsedTime >= millisPerTick) {
@@ -704,17 +750,21 @@ class DemoViewer extends Component<DemoViewerProps> {
 
     this.lastTimestamp = timestamp
 
-    requestAnimationFrame(this.animate)
+    this.animationFrame = requestAnimationFrame(this.animate)
   }
 
   onPointerDown = (event: React.PointerEvent<HTMLDivElement>) => {
-    this.lastTouchPos = { x: event.clientX, y: event.clientY }
+    // A second finger is not primary: the gesture is a pinch then, and neither finger's release a tap
+    this.tapStart = event.isPrimary ? { x: event.clientX, y: event.clientY } : null
   }
 
   onPointerUp = (event: React.PointerEvent<HTMLDivElement>) => {
+    const start = this.tapStart
+    this.tapStart = null
     const pointerMoved =
-      Math.abs(event.clientX - this.lastTouchPos.x) >= 10 ||
-      Math.abs(event.clientY - this.lastTouchPos.y) >= 10
+      !start ||
+      Math.abs(event.clientX - start.x) >= TAP_MAX_TRAVEL_PX ||
+      Math.abs(event.clientY - start.y) >= TAP_MAX_TRAVEL_PX
 
     if (useInstance.getState().mapCenterPickerActive) {
       if (pointerMoved) {
@@ -764,72 +814,116 @@ class DemoViewer extends Component<DemoViewerProps> {
   render() {
     const { settings } = this.state
     const { demo, map } = this.props
+    // Not the demo itself: React and the DOM keep the props of an earlier render, some for as long as the page is open.
+    // The parts that are given the demo, or that the Highlander switch can mount while one is shown, have it in their
+    // key (see HighlanderScene).
+    const demoId = demo?.id ?? 0
     // Cap Retina/high-density DPR so fill-rate does not erase later draw-call wins.
     const canvasDpr =
       typeof window === 'undefined' ? 1 : Math.min(window.devicePixelRatio || 1, 1.25)
 
     return (
-      <div className="h-screen w-screen">
-        <Canvas
-          ref={this.canvasRef}
-          id="main-canvas"
-          gl={{ alpha: true, antialias: this.antialias }}
-          dpr={canvasDpr}
-          onCreated={({ scene }) => {
-            // The root never moves. Composing its matrix every frame would mark it dirty, and three's scene update
-            // then forces every descendant, the frozen world included.
-            scene.matrixAutoUpdate = false
+      <div className="h-full w-full">
+        <ErrorBoundary
+          name="3D view"
+          resetKey={demoId}
+          // The POV camera and the focused player belong to the scene that is gone
+          onRetry={() => {
+            jumpToRtsCamera()
+            useInstance.getState().setLastFocusedPOV(undefined)
           }}
-          onContextMenu={e => e.preventDefault()}
-          onPointerDown={this.onPointerDown}
-          onPointerUp={this.onPointerUp}
+          fallback={(error, retry) => (
+            <FailurePanel title="The 3D view stopped working" error={error} onRetry={retry} />
+          )}
         >
-          {/* Base scene elements */}
+          <Canvas
+            id="main-canvas"
+            gl={{ alpha: true, antialias: this.antialias }}
+            dpr={canvasDpr}
+            // Every touch on the scene is the camera's; in POV mode no controls are there to keep the browser from
+            // panning and zooming the page
+            style={{ touchAction: 'none' }}
+            onCreated={({ scene, gl, internal }) => {
+              // r3f has just replaced this `internal` by a copy, but the useThree listeners of the first components keep
+              // it for good, and with it the list of frame callbacks both share, those of the first demo's actors too
+              internal.subscribers = []
 
-          <MemoLights map={map} />
-          <Controls />
-          <PerfProbe enabled={this.perfLoggingEnabled} />
-          <MemoCanvasKeyHandler />
+              // The root never moves. Composing its matrix every frame would mark it dirty, and three's scene update
+              // then forces every descendant, the frozen world included.
+              scene.matrixAutoUpdate = false
 
-          {/* World Map */}
+              // Force tabIndex (r3f seems to ignore it if provided in props) as this is how
+              // we can ensure separation of Global and Canvas-only keyboard events when certain
+              // elements are in focus (e.g. when menu is open, we don't want to trigger Canvas events)
+              // https://github.com/pmndrs/react-three-fiber/issues/1238
+              gl.domElement.setAttribute('tabindex', '0')
+            }}
+            onContextMenu={e => e.preventDefault()}
+            onPointerDown={this.onPointerDown}
+            onPointerUp={this.onPointerUp}
+          >
+            {/* Base scene elements */}
 
-          <Suspense fallback={null}>
-            <MemoWorld map={map} mode={settings.scene.mode} />
-          </Suspense>
+            <ErrorBoundary name="Lights" notify resetKey={demoId}>
+              <MemoLights map={map} />
+            </ErrorBoundary>
+            <Controls />
+            <PerfProbe enabled={this.perfLoggingEnabled} />
+            <MemoCanvasKeyHandler />
 
-          {ENABLE_DEBUG_MAP_OFFSET && <MapCenterMarker />}
+            {/* World Map */}
 
-          <MemoStickers />
+            <ErrorBoundary name="Map" notify resetKey={map}>
+              <Suspense fallback={null}>
+                <MemoWorld map={map} mode={settings.scene.mode} />
+              </Suspense>
+            </ErrorBoundary>
 
-          {/* Skybox */}
+            {ENABLE_DEBUG_MAP_OFFSET && <MapCenterMarker />}
 
-          {settings.ui.showSkybox && <MemoSkybox map={map} />}
+            <ErrorBoundary name="Stickers" notify resetKey={map} onRetry={clearStickerAtlas} fallback={<StickersFallback />}>
+              <Suspense fallback={<StickersFallback />}>
+                <MemoStickers />
+              </Suspense>
+            </ErrorBoundary>
 
-          {/* Actors */}
+            {/* Skybox */}
 
-          <Suspense fallback={null}>
-            <Selection>
-              <Actors />
+            <ErrorBoundary name="Skybox" notify resetKey={map}>
+              <MemoSkybox map={map} showBackground={settings.ui.showSkybox} />
+            </ErrorBoundary>
 
-              <OutlineComposer enabled={settings.ui.playerOutlines} antialias={this.antialias} />
-            </Selection>
-          </Suspense>
+            {/* Actors */}
 
-          {/* Projectiles */}
+            <Suspense fallback={null}>
+              <Selection>
+                <ErrorBoundary name="Players" notify resetKey={demoId}>
+                  <Actors />
+                </ErrorBoundary>
 
-          <Projectiles intervalPerTick={demo?.intervalPerTick ?? 0.015} />
+                <ErrorBoundary name="Player outlines" notify>
+                  <OutlineComposer enabled={settings.ui.playerOutlines} antialias={this.antialias} />
+                </ErrorBoundary>
+              </Selection>
+            </Suspense>
 
-          {/* Highlander scene layers */}
+            {/* Projectiles */}
 
-          <HighlanderScene />
-        </Canvas>
+            <ErrorBoundary name="Projectiles" notify resetKey={demoId}>
+              <Projectiles intervalPerTick={demo?.intervalPerTick ?? 0.015} />
+            </ErrorBoundary>
+
+            {/* Highlander scene layers */}
+
+            <HighlanderScene />
+          </Canvas>
+        </ErrorBoundary>
 
         {/* Normal React (non-THREE.js) UI elements */}
 
         {settings.ui.showStats && <MemoFpsCounter />}
 
-        <div className="ui-layer pointer-events-none items-center justify-center">
-          {/* Not memoized: it selects settings.ui.crosshair, which settings changes mutate in place */}
+        <div className="ui-layer hud-keep pointer-events-none items-center justify-center">
           <Crosshair />
         </div>
 
@@ -838,9 +932,11 @@ class DemoViewer extends Component<DemoViewerProps> {
 
           <ControlsAutoHide target={this.uiLayers} />
 
-          <div className="ui-layer hl-autohide mb-4 items-end justify-center text-center">
-            <MemoPlaybackPanel />
-          </div>
+          <ErrorBoundary name="Playback bar" notify resetKey={demoId}>
+            <div className="ui-layer hl-autohide mb-4 items-end justify-center text-center">
+              <MemoPlaybackPanel />
+            </div>
+          </ErrorBoundary>
 
           {ENABLE_DEBUG_MAP_OFFSET && (
             <div className="ui-layer m-4 items-start justify-end">
@@ -851,19 +947,34 @@ class DemoViewer extends Component<DemoViewerProps> {
           )}
 
           {demo && (
-            <div className="ui-layer m-4 items-end justify-start">
-              <ChatHud parser={demo} />
-            </div>
+            <ErrorBoundary key={`chat-${demoId}`} name="Chat" notify>
+              {/* phones have the player strip there */}
+              <div className="ui-layer m-4 items-end justify-start max-md:hidden">
+                <ChatHud parser={demo} />
+              </div>
+            </ErrorBoundary>
           )}
 
           {/* Killfeed and player statuses */}
-          <HudLayout demo={demo} intervalPerTick={demo?.intervalPerTick ?? 0.015} />
+          <ErrorBoundary key={`lists-${demoId}`} name="Killfeed and player lists" notify>
+            <HudLayout demo={demo} intervalPerTick={demo?.intervalPerTick ?? 0.015} />
+          </ErrorBoundary>
 
-          {demo && <FocusedPlayerLayer demo={demo} intervalPerTick={demo?.intervalPerTick ?? 0.015} />}
+          {demo && (
+            <ErrorBoundary key={`followed-${demoId}`} name="Followed player" notify>
+              <FocusedPlayerLayer demo={demo} intervalPerTick={demo?.intervalPerTick ?? 0.015} />
+            </ErrorBoundary>
+          )}
 
-          <HighlanderHud />
+          <ErrorBoundary key={`highlander-${demoId}`} name="Highlander HUD" notify>
+            <HighlanderHud />
+          </ErrorBoundary>
 
-          <PanelToolbar hasDemoLoaded={!!demo} />
+          <ErrorBoundary name="Panels" notify resetKey={demoId}>
+            <PanelToolbar hasDemoLoaded={!!demo} />
+          </ErrorBoundary>
+
+          <FaultNotice />
         </div>
       </div>
     )

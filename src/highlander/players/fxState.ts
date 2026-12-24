@@ -5,7 +5,8 @@
 // and the fx.* probes.
 
 import type { AsyncParser } from '@components/Analyse/Data/AsyncParser'
-import { CLASS_MAP } from '@constants/mappings'
+import { userAt } from '@components/Analyse/Data/Stays'
+import { CLASS_MAP, HEALTH_MAP } from '@constants/mappings'
 import { CLOAK_TINT, HULL, TEAM_FX, teamKey } from '@highlander/constants'
 import { COND, condSet, HL } from '@highlander/extras/enums'
 import {
@@ -14,6 +15,7 @@ import {
   hasLocalTables,
   invisAt,
   loadoutAt,
+  maxHealthAt,
   miscAt,
   weaponStateAt,
   type DisguiseState,
@@ -271,9 +273,9 @@ export function className(classId: number): string {
   return name && name !== 'empty' ? name.charAt(0).toUpperCase() + name.slice(1) : ''
 }
 
-function playerName(demo: AsyncParser, p: number): string | undefined {
+function playerName(demo: AsyncParser, p: number, tick: number): string | undefined {
   if (!(p >= 0) || p === 255) return undefined
-  return demo.entityPlayerMap.get(p)?.user.name
+  return userAt(demo, p, tick)?.name
 }
 
 /** Nameplate items (section 5 F1). Identity overrides apply whenever the spy is drawn as his disguise. */
@@ -286,10 +288,17 @@ export function computeNameplateExtra(input: FxInput, state: FxState): Nameplate
 
   // A spy drawn as his disguise wears the disguise's name, health, class and team on the plate as well
   if (drawnAsDisguise && disguise) {
-    extra.nameOverride = playerName(demo, disguise.target)
+    extra.nameOverride = playerName(demo, disguise.target, tick)
     extra.healthOverride = disguise.health
     extra.classOverride = disguise.cls
     extra.teamOverride = teamKey(disguise.team) ?? undefined
+    any = true
+  }
+
+  // Items that change the maximum health; a spy drawn as his disguise keeps the class value
+  const maxHealth = drawnAsDisguise ? null : maxHealthAt(x, demo, p, tick)
+  if (maxHealth !== null && maxHealth !== HEALTH_MAP[classId]) {
+    extra.maxHealth = maxHealth
     any = true
   }
 
@@ -326,7 +335,7 @@ export function computeNameplateExtra(input: FxInput, state: FxState): Nameplate
     const disguised = (flags & HL.DISGUISED) !== 0
     const cls = disguising ? disguise.desiredCls || (disguised ? disguise.cls : 0) : disguise.cls
     const team = disguising ? disguise.desiredTeam || (disguised ? disguise.team : 0) : disguise.team
-    extra.disguise = { cls, team, disguising, targetName: disguising ? undefined : playerName(demo, disguise.target), health: disguising ? undefined : disguise.health }
+    extra.disguise = { cls, team, disguising, targetName: disguising ? undefined : playerName(demo, disguise.target, tick), health: disguising ? undefined : disguise.health }
     any = true
   }
 
@@ -431,6 +440,8 @@ export interface OverlayState {
   milk: boolean
   gas: boolean
   marked: boolean
+  /** a nameplate on screen says so with a lasting MARKED tag: no skull there */
+  markedOnPlate: boolean
   stun: boolean
   overheal: boolean
   teleport: boolean
@@ -438,7 +449,7 @@ export interface OverlayState {
   smokeTick: number | null
   /** CLOAKED falling-edge tick while the decloak ring lasts, else null */
   decloakTick: number | null
-  /** nameplates are shown: they cover the space above the head, so the stun stars and the skull move below them */
+  /** view.plates 'all' with nameplates on: the stun stars keep clear of the plates, also of those past the X1 cap */
   plates: boolean
 }
 
@@ -498,21 +509,23 @@ export function computeOverlays(input: FxInput, state: FxState): OverlayState | 
     milk: debuffs && on(HL.MILKED),
     gas: debuffs && state.gas,
     // The game hides the mark-for-death icon on stealthed and disguised players (C_TFPlayer::UpdatedMarkedForDeathEffect).
-    // While nameplates show the Highlander items, the plate's MARKED tag (with a skull) carries it instead: the plate
-    // covers the space above the head where the skull would float.
-    marked: debuffs && !unseen && on(HL.MARKED) && !state.cloaked && !on(HL.DISGUISED) && !(s.nameplates && s.nameplateExtras),
+    marked: debuffs && !unseen && on(HL.MARKED) && !state.cloaked && !on(HL.DISGUISED),
+    // Where every plate keeps its tags, the plate's MARKED tag (with a skull) carries it instead: the plate covers the
+    // space above the head where the skull would float. The TF2 look hides most plates and drops the tag after 2 s, and
+    // the X1 cap hides the plates of the farthest players, who keep the skull.
+    markedOnPlate: s.nameplates && s.nameplateExtras && s.platesAll && s.plateTagsStay,
     stun: debuffs && !unseen && on(HL.STUNNED),
     overheal: overheal && !unseen && on(HL.OVERHEALED),
     teleport: overheal && !unseen && on(HL.TELEPORTED),
     smokeTick,
     decloakTick,
-    plates: s.nameplates,
+    plates: s.nameplates && s.platesAll,
   }
   return o
 }
 
-/** Names of the overlay effects in `o` that draw at `tickF` (the fx.overlays probe). */
-export function overlayNames(o: OverlayState | null, tickF: number): string[] {
+/** Names of the overlay effects in `o` that draw at `tickF` (the fx.overlays probe), with his nameplate on screen or not. */
+export function overlayNames(o: OverlayState | null, tickF: number, plateShown: boolean): string[] {
   if (!o) return []
   const names: string[] = []
   if (o.quickfix) names.push('quickfix')
@@ -527,7 +540,7 @@ export function overlayNames(o: OverlayState | null, tickF: number): string[] {
   if (o.jarate) names.push('jarate')
   if (o.milk) names.push('milk')
   if (o.gas) names.push('gas')
-  if (o.marked) names.push('marked')
+  if (o.marked && !(o.markedOnPlate && plateShown)) names.push('marked')
   if (o.stun) names.push('stun')
   if (o.overheal) names.push('overheal')
   if (o.teleport) names.push('teleport')

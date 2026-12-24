@@ -15,7 +15,6 @@ import {
 import { STICKER_CLASS_IDS } from '@constants/stickers'
 import { CLASS_ORDER_MAP } from '@constants/mappings'
 import {
-  ControlsMode,
   StickerAnnotation,
   StickerDefinition,
   StickerSymbol,
@@ -57,11 +56,23 @@ type SceneStickerProps = {
   dragPreviewPositionRef?: MutableRefObject<THREE.Vector3 | null>
 }
 
+/** Drops the atlas from the loader's cache, a failed one included: the next mount asks for it again. */
+export const clearStickerAtlas = () => useLoader.clear(THREE.TextureLoader, classIconsAtlasUrl)
+
+/** While the atlas loads, or when it failed. Nothing here can end a drag from the palette, and one that stays open
+ * holds the camera. */
+export const StickersFallback = () => {
+  const dragging = useStore(state => state.drawing.stickerDrag.active)
+  useEffect(() => {
+    if (dragging) cancelStickerDragAction()
+  }, [dragging])
+  return null
+}
+
 export const Stickers = () => {
   const { camera, gl, scene } = useThree()
   const isMobile = useIsMobile()
 
-  const controlsMode = useStore(state => state.scene.controls.mode)
   const stickers = useStore(state => state.drawing.stickerHistory.present)
   const stickerDrag = useStore(state => state.drawing.stickerDrag)
   const selectedStickerId = useStore(state => state.drawing.selectedStickerId)
@@ -72,8 +83,7 @@ export const Stickers = () => {
     [classIconsAtlas.image]
   )
   const ringTexture = useMemo(() => createStickerRingTexture(), [])
-  // The canvas textures are this component's own: freed when replaced and on unmount. Before the isMobile return,
-  // so these hooks run on every render.
+  // The canvas textures are this component's own: freed when replaced and on unmount.
   useEffect(() => () => Object.values(stickerTextures).forEach(texture => texture.dispose()), [stickerTextures])
   useEffect(() => () => ringTexture.dispose(), [ringTexture])
   const dragCursorRef = useRef<{ screenX: number; screenY: number } | null>(null)
@@ -85,18 +95,22 @@ export const Stickers = () => {
   const dragPlaneAnchorRef = useRef(new THREE.Vector3())
   const dragPlaneIntersectionRef = useRef(new THREE.Vector3())
 
-  if (isMobile) {
-    return null
-  }
+  // Phones show the stickers of a saved or shared setup, but cannot place or move any. isMobile changes when a phone
+  // is turned or a window resized, so nothing here may return before the last hook.
+  const interactionEnabled = !isMobile
 
-  const interactionEnabled =
-    controlsMode === ControlsMode.RTS || controlsMode === ControlsMode.SPECTATOR
+  // The window became phone-sized in the middle of a drag
+  useEffect(() => {
+    if (!interactionEnabled && stickerDrag.active) cancelStickerDragAction()
+  }, [interactionEnabled, stickerDrag.active])
 
   useEffect(() => {
     if (!interactionEnabled || stickerDrag.active) return
 
     const handlePointerDownCapture = (event: PointerEvent) => {
       if (event.button !== 0) return
+      // In flight the hidden cursor stays where it was; a sticker there is not what was clicked
+      if (document.pointerLockElement) return
       if (isStickerPanelPointerEvent(event)) return
 
       const stickerId = isSceneCanvasPointerEvent(event, gl.domElement)
@@ -116,10 +130,7 @@ export const Stickers = () => {
         return
       }
 
-      const currentControls = (useInstance.getState().threeScene as any).controls
-      if (currentControls) {
-        currentControls.enabled = false
-      }
+      disableRtsControls()
 
       event.preventDefault()
       event.stopImmediatePropagation()
@@ -143,10 +154,7 @@ export const Stickers = () => {
   useEffect(() => {
     if (!interactionEnabled || !stickerDrag.active) return
 
-    const currentControls = (useInstance.getState().threeScene as any).controls
-    if (currentControls) {
-      currentControls.enabled = false
-    }
+    disableRtsControls()
 
     dragCursorRef.current = {
       screenX: stickerDrag.screenX,
@@ -885,6 +893,12 @@ function getWorldSpaceSizeForScreenPixels(
   }
 
   return pixelSize
+}
+
+/** Not the spectator camera: its `enabled` says that it holds the mouse, which only its disable() gives back. */
+function disableRtsControls() {
+  const { controls } = useInstance.getState().threeScene as any
+  if (controls?.name === 'rts') controls.enabled = false
 }
 
 function isSceneCanvasPointerEvent(event: PointerEvent, sceneCanvas: HTMLCanvasElement): boolean {

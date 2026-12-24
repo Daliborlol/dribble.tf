@@ -18,6 +18,9 @@ export const selectPlaybackTick = (state: StoreState) => state.playback.tick
 export const useRenderTick = () => useStore(selectRenderTick)
 export const usePlaybackTick = () => useStore(selectPlaybackTick)
 
+/** DemoViewer's playback: a longer frame (a hidden tab, a stall while loading) moves it on by this much at most. */
+export const MAX_FRAME_MS = 250
+
 /** A value derived from the store, compared by `isEqual`: the selector runs on every store update, the caller renders when the value changes. */
 export const useStoreValue = <T,>(selector: (state: StoreState) => T, isEqual?: (a: T, b: T) => boolean): T =>
   useStoreWithEqualityFn(useStore, selector, isEqual)
@@ -34,7 +37,10 @@ export interface TickPlayers {
 const memo = new WeakMap<AsyncParser, [TickPlayers | null, TickPlayers | null]>()
 
 function build(demo: AsyncParser, tick: number): TickPlayers {
-  const list = demo.getPlayersAtTick(tick).filter(({ connected, teamId }) => connected && (teamId === 2 || teamId === 3))
+  // `connected` is stored per 16 ticks, positions per tick: a player who just left is at 0,0,0, which means no data
+  const list = demo
+    .getPlayersAtTick(tick)
+    .filter(({ connected, teamId, position: { x, y, z } }) => connected && (teamId === 2 || teamId === 3) && (x !== 0 || y !== 0 || z !== 0))
   const byEntity = new Map<number, CachedPlayer>()
   let roster = ''
   for (const player of list) {

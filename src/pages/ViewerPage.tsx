@@ -5,20 +5,23 @@ import { motion } from 'framer-motion'
 import { IoArrowForwardSharpIcon } from '@components/Misc/Icons'
 import { GlobalKeyHandler } from '@components/Misc/GlobalKeyHandler'
 import { DemoDropzone } from '@components/Misc/DemoDropzone'
-import { UrlDemoNotice } from '@components/Misc/UrlDemoNotice'
+import { LoadNotice } from '@components/Misc/LoadNotice'
 import { DemoDrawing } from '@components/Misc/DemoDrawing'
+import { ErrorBoundary, FailurePanel } from '@components/Misc/ErrorBoundary'
 import { DemoViewer } from '@components/DemoViewer'
 import {
   POVCameraTipPanel,
   SpectatorCameraTipPanel,
   RtsCameraTipPanel,
 } from '@components/UI/CameraTipPanels'
+import { HudHidden } from '@components/UI/HudHidden'
 
 import { useStore, useInstance } from '@zus/store'
 import { applySetupAction } from '@zus/actions'
 import { useIsMobile } from '@utils/hooks'
+import { isTouchScreen } from '@utils/misc'
 
-const ViewerPage = () => {
+const Viewer = () => {
   const parser = useStore(state => state.parser)
   const parsedDemo = useInstance(state => state.parsedDemo)
   const loadedMap = useStore(state => state.scene.map)
@@ -57,14 +60,16 @@ const ViewerPage = () => {
   //
 
   return (
-    <div className="antialiased">
+    // The visible height where the browser knows it (100vh reaches behind a phone's address bar), and the box every
+    // .ui-layer is placed in, so the HUD and the canvas share a centre
+    <div className="relative h-screen w-screen antialiased supports-[height:100dvh]:h-dvh">
       <GlobalKeyHandler />
 
       <DemoViewer demo={parsedDemo} map={loadedMap} />
 
       {/* Downloads overlay */}
       {loadingDownloads.length > 0 && (
-        <div className="ui-layer m-4 items-start justify-center">
+        <div className="ui-layer hud-keep m-4 items-start justify-center">
           <div className="flex flex-col gap-2">
             {loadingDownloads.map(download => (
               <motion.div
@@ -91,7 +96,10 @@ const ViewerPage = () => {
                     </div>
 
                     <div>
-                      {download.name} ... {download.progress.toFixed(1)}%
+                      {download.name} ...{' '}
+                      {download.received
+                        ? `${(download.received / (1024 * 1024)).toFixed(1)}MB`
+                        : `${download.progress.toFixed(1)}%`}
                     </div>
                   </div>
                 </div>
@@ -102,7 +110,7 @@ const ViewerPage = () => {
       )}
 
       {/* Parsing demo overlay */}
-      <div className="ui-layer top-20 items-start justify-center">
+      <div className="ui-layer hud-keep top-20 items-start justify-center">
         <motion.div
           className="pointer-events-none inline-flex rounded-lg bg-pp-panel/80 px-5 py-2"
           animate={parser.status === 'loading' ? { opacity: 1, y: 0 } : { opacity: 0, y: -20 }}
@@ -113,11 +121,12 @@ const ViewerPage = () => {
         </motion.div>
       </div>
 
-      {/* Status for a demo requested via the URL */}
-      <UrlDemoNotice />
+      {/* A demo or map that does not load */}
+      <LoadNotice />
 
-      {/* Camera tip panels overlays - hidden on mobile (keyboard shortcuts not relevant) */}
-      {!isMobile && (
+      {/* Camera tip panels overlays - they list the mouse and the keys, so not on touch screens. The About panel and the
+          Keys tab have the gestures; here they would cover the RED column */}
+      {!isMobile && !isTouchScreen() && (
         <div className="ui-layer pointer-events-none bottom-0 right-0 items-end justify-end overflow-hidden p-4 [&>div]:pointer-events-none">
           <POVCameraTipPanel />
           <SpectatorCameraTipPanel />
@@ -126,18 +135,30 @@ const ViewerPage = () => {
       )}
 
       {/* Drawing overlay */}
-      <div className="ui-layer">
+      <div className="ui-layer hud-keep">
         <DemoDrawing />
       </div>
 
       {/* Dropzone overlay */}
-      {parser.status !== 'loading' && (
-        <div className="ui-layer">
-          <DemoDropzone />
-        </div>
-      )}
+      <div className="ui-layer hud-keep">
+        <DemoDropzone />
+      </div>
+
+      <HudHidden />
     </div>
   )
 }
+
+// The parsed demo lives in the store: a retry shows it again without another parse
+const ViewerPage = () => (
+  <ErrorBoundary
+    name="Viewer"
+    fallback={(error, retry) => (
+      <FailurePanel className="h-screen" title="The viewer stopped working" error={error} onRetry={retry} />
+    )}
+  >
+    <Viewer />
+  </ErrorBoundary>
+)
 
 export { ViewerPage }

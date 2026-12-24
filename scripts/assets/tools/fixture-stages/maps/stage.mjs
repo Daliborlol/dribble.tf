@@ -34,7 +34,7 @@ export async function run(ctx) {
   const glb = await placeholderGlb(set.fixtureMapVariant ?? 0)
   for (const folder of folders) {
     const info = ctx.publicMapInfo(folder)
-    const bsp = path.join(ctx.options.bspDir, `${info.mapName}.bsp`)
+    const bsp = ctx.bspPath(info.mapName)
     const entry = {
       mapName: info.mapName,
       publicProps: info.props,

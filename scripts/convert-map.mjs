@@ -1189,7 +1189,7 @@ const downscaledTextureScale = parseNormalizedScaleArg(
   getArg('downscaled-texture-scale', null),
   'downscaled-texture-scale'
 )
-const skyboxImageFormat = String(getArg('skybox-image-format', 'webp')).toLowerCase()
+const skyboxImageFormat = String(getArg('skybox-image-format', 'png')).toLowerCase()
 const requestedKeepVertexAttributes = toBool(getArg('keep-vertex-attributes', 'true'), true)
 const skipSkybox = toBool(getArg('skip-skybox', 'true'), true)
 const requireSkybox = toBool(getArg('require-skybox', 'true'), true)
@@ -1243,7 +1243,7 @@ ensureDir(decompileDir)
 ensureDir(outDir)
 
 const sourceBspPath = path.resolve(String(bspPathArg))
-const bspFileName = path.basename(sourceBspPath)
+const bspFileName = path.basename(sourceBspPath).replace(/\.bz2$/i, '')
 const bspPath = path.join(tempDir, bspFileName)
 
 if (!fs.existsSync(sourceBspPath)) {
@@ -1255,16 +1255,14 @@ if (isLikelyBzip2File(sourceBspPath)) {
   console.log('Detected bzip2-compressed BSP, decompressing...')
   const bspBz2Path = path.join(tempDir, `${bspFileName}.bz2`)
   fs.copyFileSync(sourceBspPath, bspBz2Path)
-  const decompressedName = bspFileName.replace(/\.bz2$/i, '')
-  const decompressedPath = path.join(tempDir, decompressedName)
   try {
     runCommand(sevenZip, ['x', '-y', `-o${tempDir}`, bspBz2Path])
   } catch {
     console.warn('7zip extraction failed; falling back to bunzip2...')
     runCommand('bunzip2', ['-fk', bspBz2Path])
   }
-  if (!fs.existsSync(decompressedPath)) {
-    throw new Error(`BSP decompression failed: expected ${decompressedPath}`)
+  if (!fs.existsSync(bspPath)) {
+    throw new Error(`BSP decompression failed: expected ${bspPath}`)
   }
 } else {
   fs.copyFileSync(sourceBspPath, bspPath)
@@ -1852,14 +1850,9 @@ if (metadataOnly) {
         if (!fs.existsSync(lmOutput)) {
           console.warn('Lightmap injector did not produce output; skipping.')
         } else if (fs.statSync(lmOutput).size > chunkedSizeBefore) {
+          // The lightmaps are inside the GLB; nothing loads lightmap_atlas.png, so it stays in
+          // the temporary directory instead of being published next to the map.
           fs.copyFileSync(lmOutput, chunkedOutput)
-          // Copy atlas PNG to output dir (separate file - Three.js loads it independently)
-          const atlasSrc = path.join(lightmapDataPath, 'lightmap_atlas.png')
-          const atlasDst = path.join(outDir, 'lightmap_atlas.png')
-          if (fs.existsSync(atlasSrc)) {
-            fs.copyFileSync(atlasSrc, atlasDst)
-            console.log(`Lightmap atlas: ${atlasDst}`)
-          }
           console.log('Lightmap injection complete.')
         } else {
           console.warn('Lightmap GLB was not larger than chunked source; skipping.')
@@ -1889,6 +1882,7 @@ if (metadataOnly) {
     const step1 = path.join(tempDir, `${mapName}_gt_instance.glb`)
     const step2 = path.join(tempDir, `${mapName}_gt_joined.glb`)
     const step3 = path.join(tempDir, `${mapName}_gt_resized.glb`)
+    const step4 = path.join(tempDir, `${mapName}_gt_meshopt.glb`)
 
     console.log('gltf-transform: flattening instances...')
     runCommand(gltfTransformBin, ['instance', texturedOutput, step1])
@@ -1899,10 +1893,16 @@ if (metadataOnly) {
     console.log('gltf-transform: resizing textures to 128x128...')
     runCommand(gltfTransformBin, ['resize', step2, step3, '--width', '128', '--height', '128'])
 
-    fs.copyFileSync(step3, texturedOutput)
+    // Compresses geometry with EXT_meshopt_compression (World.tsx decodes it with three's
+    // MeshoptDecoder): about 3.5x smaller, geometry being most of a map. See meshopt-map.mjs
+    // for why not the CLI's `meshopt`.
+    console.log('meshopt compression...')
+    runCommand(process.execPath, [path.join(repoRoot, 'scripts', 'meshopt-map.mjs'), step3, step4])
+
+    fs.copyFileSync(step4, texturedOutput)
     console.log('gltf-transform post-processing complete.')
 
-    for (const f of [step1, step2, step3]) {
+    for (const f of [step1, step2, step3, step4]) {
       if (fs.existsSync(f)) fs.unlinkSync(f)
     }
   }

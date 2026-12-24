@@ -13,6 +13,8 @@ import * as THREE from 'three'
 import { useFrame } from '@react-three/fiber'
 
 import { useHlSetting } from '@highlander/extras/hooks'
+import { getMapNodeInfo } from '@highlander/map/mapNodes'
+import { isFixedBrush } from '@highlander/map/staticBatch'
 import { useInstance } from '@zus/store'
 
 import { SURFACE_TRIANGLES_PER_FRAME } from './constants'
@@ -22,9 +24,13 @@ import { SurfaceJob, type Spot, type SpotSurface, type SurfaceOptions } from './
 export const getWorldGroup = (): THREE.Object3D | undefined =>
   useInstance.getState().threeScene?.getObjectByName('world')
 
-/** Brush-entity nodes move or toggle with the demo, so the analysis skips them (surface.ts). */
+/** Fixed brushes players and kits can stand on (the pads of proot's kits); they fall through a func_illusionary. */
+const isFixedFloor = (node: THREE.Object3D): boolean =>
+  isFixedBrush(node) && getMapNodeInfo(node)?.classname !== 'func_illusionary'
+
+/** The brush-entity nodes that may move or toggle with the demo, which the analysis skips (surface.ts). */
 export const movingMapNodes = (): ReadonlySet<THREE.Object3D> =>
-  new Set(useInstance.getState().mapNodes?.values() ?? [])
+  new Set([...(useInstance.getState().mapNodes?.values() ?? [])].filter(node => !isFixedFloor(node)))
 
 interface Done {
   job: SurfaceJob

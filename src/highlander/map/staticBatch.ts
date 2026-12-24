@@ -29,13 +29,15 @@ interface Part {
   matrix: THREE.Matrix4
 }
 
-function batchable(node: THREE.Object3D): boolean {
+/** A shown brush entity no input can address and no parent can carry: it stays as the converter wrote it. */
+export function isFixedBrush(node: THREE.Object3D): boolean {
   const info = node.userData?.dribble
   if (!info || info.kind !== 'brushEntity' || !BATCH_CLASSES.has(info.classname)) return false
   if (info.targetname || info.parentname) return false
-  if (info.initiallyVisible === false || info.renderMode === 10 || info.hiddenByDefault === true) return false
-  return node.visible
+  return info.initiallyVisible !== false && info.renderMode !== 10 && info.hiddenByDefault !== true
 }
+
+const batchable = (node: THREE.Object3D): boolean => isFixedBrush(node) && node.visible
 
 function attributeKey(geometry: THREE.BufferGeometry): string | null {
   if (geometry.groups.length > 1 || Object.keys(geometry.morphAttributes).length) return null

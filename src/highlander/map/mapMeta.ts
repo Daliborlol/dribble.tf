@@ -4,7 +4,7 @@
 // scene = Source - sceneOrigin, where sceneOrigin is the demo's boundaryMin after ParseWorker applied any
 // OVERWRITE_MAP_BOUNDARIES shift (koth_product_final, tow_tetsudo_b10c), i.e. parsedDemo.world.boundaryMin.
 
-import { useEffect, useState } from 'react'
+import { useEffect, useSyncExternalStore } from 'react'
 import * as THREE from 'three'
 
 import {
@@ -217,6 +217,14 @@ export interface MapMeta {
 
 const pending = new Map<string, Promise<MapMeta | null>>()
 const resolved = new Map<string, MapMeta | null>()
+const listeners = new Set<() => void>()
+
+const subscribe = (listener: () => void) => {
+  listeners.add(listener)
+  return () => {
+    listeners.delete(listener)
+  }
+}
 
 const isMapMeta = (value: unknown): value is MapMeta =>
   !!value &&
@@ -257,7 +265,10 @@ export function fetchMapMeta(map: string): Promise<MapMeta | null> {
           return null
         }
         const meta = isMapMeta(json) ? json : null
-        if (pending.get(folder) === created) resolved.set(folder, meta)
+        if (pending.get(folder) === created) {
+          resolved.set(folder, meta)
+          listeners.forEach(listener => listener())
+        }
         return meta
       })
       .catch(error => {
@@ -281,29 +292,32 @@ export function getLoadedMapMeta(map: string): MapMeta | null | undefined {
   return folder ? resolved.get(folder) : null
 }
 
+/** Waits (ms) before a failed request is made again; after the last one it needs another component or map. */
+const RETRY_DELAYS = [3000, 10000, 30000]
+
 /** Hook; null while loading and for maps without map-meta.json. */
 export function useMapMeta(map: string): MapMeta | null {
-  const [state, setState] = useState<{ map: string; meta: MapMeta | null }>(() => ({
-    map,
-    meta: getLoadedMapMeta(map) ?? null,
-  }))
+  // From the cache, whoever's request filled it
+  const meta = useSyncExternalStore(subscribe, () => getLoadedMapMeta(map) ?? null)
 
   useEffect(() => {
+    let retries = 0
+    let timer: ReturnType<typeof setTimeout> | undefined
     let cancelled = false
-    const apply = (meta: MapMeta | null) =>
-      setState(prev => (prev.map === map && prev.meta === meta ? prev : { map, meta }))
-    const cached = getLoadedMapMeta(map)
-    if (cached !== undefined) apply(cached)
-    else
-      fetchMapMeta(map).then(meta => {
-        if (!cancelled) apply(meta)
-      })
+    const load = async () => {
+      if (getLoadedMapMeta(map) !== undefined) return
+      await fetchMapMeta(map)
+      const failed = getLoadedMapMeta(map) === undefined
+      if (failed && !cancelled && retries < RETRY_DELAYS.length) timer = setTimeout(load, RETRY_DELAYS[retries++])
+    }
+    load()
     return () => {
       cancelled = true
+      clearTimeout(timer)
     }
   }, [map])
 
-  return state.map === map ? state.meta : (getLoadedMapMeta(map) ?? null)
+  return meta
 }
 
 /** Raw Source position to scene space (scene = Source - sceneOrigin). */

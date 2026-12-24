@@ -25,14 +25,15 @@ import { resolveMaterial, vmtBaseTexture, vmtAlpha } from '../lib/vmt.mjs'
 import { vtfReflectivity, parseVtfHeader, VTF_FLAGS } from '../lib/vtf.mjs'
 import { sha256 } from '../lib/vpk.mjs'
 import { MODEL_LIST } from './list.mjs'
-import { mdlPoseParams } from './mdl.mjs'
-import { exportVtf } from './texture-export.mjs'
+import { mdlBodygroupEvents, mdlPoseParams } from './mdl.mjs'
+import { exportVtf, foreignItemServes } from './texture-export.mjs'
 import { loadSchema } from '../lib/schema.mjs'
 import { thirdPersonModels, worldWeaponEntries, thirdPersonPoses } from './thirdperson.mjs'
 import { buildPlayerModels } from './players.mjs'
 
 const TEXTURE_EXPORT_VERSION = 1
 const MODEL_EXPORT_VERSION = 3 // 2: rest pose from the default sequence; 3: triangle winding reversed
+const BODYGROUP_EVENTS_VERSION = 1 // buildings only: sequences[].bodygroups
 const round = v => Math.round(v * 1e5) / 1e5
 
 /** A `read(path)` source over a folder of extracted PAK files. */
@@ -45,9 +46,32 @@ function folderReader(dir) {
   }
 }
 
+const pakBsp = (ctx, folder) => ctx.bspPath(ctx.publicMapInfo(folder).mapName)
+
+/**
+ * Carries the item `key`, which comes out of the BSP of map `folder`, and its textures over from the previous build when
+ * that read the same VPKs and their files are still in the pack. Returns their keys, or null when there is nothing to
+ * keep. Throws for one from other VPKs, as the maps stage does, unless --maps leaves its map out.
+ */
+function keepPrevious(ctx, key, folder) {
+  const items = ctx.previous?.items
+  if (items?.[key]?.stage !== ctx.stage) return null
+  const keys = [key, ...(items[key].textures ?? [])].filter(k => items[k])
+  if (!keys.every(k => [items[k].file, items[k].webp].filter(Boolean).every(f => ctx.hasPackFile(f)))) return null
+  if (ctx.previous.builtFrom.fingerprint !== ctx.fingerprint) {
+    if (!ctx.options.maps.includes(folder)) return null
+    throw new Error(`this pack has ${key} from other VPKs, and it cannot be built again, because the BSP of ${folder} is not in ${ctx.options.bspDirs.join(' or ')}. ` +
+      'Pass a --bsp-dir that has it (TF2 keeps maps downloaded from servers in tf/download/maps), or drop the model by leaving that map out of --maps')
+  }
+  for (const k of keys) {
+    const { stage: _stage, ...item } = items[k]
+    if (!ctx.manifest.items[k]) ctx.addItem(k, item)
+  }
+  return keys
+}
+
 function extractPak(ctx, bspToGlb, folder) {
-  const info = ctx.publicMapInfo(folder)
-  const bsp = path.join(ctx.options.bspDir, `${info.mapName}.bsp`)
+  const bsp = pakBsp(ctx, folder)
   if (!fs.existsSync(bsp)) throw new Error(`${folder}: ${bsp} not found (pass --bsp-dir)`)
   const dir = path.join(ctx.tmp, `pak-${folder}`)
   fs.rmSync(dir, { recursive: true, force: true })
@@ -123,6 +147,14 @@ export async function run(ctx) {
     let sources = [ctx.vpk]
     let source = 'vpk'
     if (entry.pak) {
+      // Without the BSP the model an earlier build made from it stays, as in the maps stage
+      const kept = fs.existsSync(pakBsp(ctx, entry.pak)) ? null : keepPrevious(ctx, key, entry.pak)
+      if (kept) {
+        for (const k of kept) wanted.add(k)
+        stats.skipped++
+        ctx.log(`${key}: ${pakBsp(ctx, entry.pak)} missing; kept the previous item`)
+        continue
+      }
       try {
         if (!paks.has(entry.pak)) paks.set(entry.pak, extractPak(ctx, bspToGlb, entry.pak))
       } catch (error) {
@@ -138,7 +170,8 @@ export async function run(ctx) {
     if (!mdl) { stats.failed.push({ model: key, error: 'not found' }); ctx.removeItem(key); continue }
     const parts = ['.vvd', '.dx90.vtx', '.ani'].map(ext => { const d = readFirst(sources, base + ext); return d ? sha256(d) : null })
     const entryMaxSize = entry.textureMaxSize ?? maxSize
-    const inputKey = ctx.inputKey({ model: key, entry, mdl: sha256(mdl), parts, tool, maxSize: entryMaxSize, textureExport: TEXTURE_EXPORT_VERSION, modelExport: MODEL_EXPORT_VERSION })
+    const isBuilding = entry.role === 'building'
+    const inputKey = ctx.inputKey({ model: key, entry, mdl: sha256(mdl), parts, tool, maxSize: entryMaxSize, textureExport: TEXTURE_EXPORT_VERSION, modelExport: MODEL_EXPORT_VERSION, ...(isBuilding ? { bodygroupEvents: BODYGROUP_EVENTS_VERSION } : {}) })
     const file = `${base}.glb`
     const prev = ctx.previous?.items?.[key]
     let materials
@@ -158,11 +191,12 @@ export async function run(ctx) {
         const anims = studio.animations ?? []
         const clipNames = new Set()
         const sequences = []
+        const bodygroupEvents = isBuilding ? mdlBodygroupEvents(mdl) : {}
         for (const seq of studio.sequences ?? []) {
           const anim = anims[seq.animationIndices?.[0]]
           const keep = entry.clips === 'sequences' && seq.name !== 'ref' && anim
           if (keep) for (const ai of seq.animationIndices ?? []) if (anims[ai]) clipNames.add(anims[ai].name)
-          sequences.push({ name: seq.name, frames: anim?.frameCount ?? 0, fps: anim?.fps ?? 30, clip: keep ? anim.name : null })
+          sequences.push({ name: seq.name, frames: anim?.frameCount ?? 0, fps: anim?.fps ?? 30, clip: keep ? anim.name : null, ...(bodygroupEvents[seq.name] ? { bodygroups: bodygroupEvents[seq.name] } : {}) })
         }
         const firstSeq = (studio.sequences ?? [])[0]
         const restPoseClip = anims[firstSeq?.animationIndices?.[0]]?.name ?? null
@@ -236,9 +270,9 @@ export async function run(ctx) {
       if (wanted.has(tkey)) continue
       wanted.add(tkey)
       const existing = ctx.manifest.items[tkey]
-      if (existing && existing.stage && existing.stage !== ctx.stage) { stats.textures.reused++; continue }
       const vtfPath = `materials/${tkey}.vtf`
       const vtf = readFirst(sources, vtfPath)
+      if (existing?.stage && existing.stage !== ctx.stage && foreignItemServes(existing, vtf, entryMaxSize)) { stats.textures.reused++; continue }
       if (!vtf) { stats.textures.unsupported.push({ key: tkey, reason: 'missing' }); ctx.removeItem(tkey); continue }
       const tInputKey = ctx.inputKey({ texture: tkey, vtf: sha256(vtf), maxSize: entryMaxSize, textureExport: TEXTURE_EXPORT_VERSION })
       const prevT = ctx.previous?.items?.[tkey]

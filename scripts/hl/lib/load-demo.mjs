@@ -182,10 +182,12 @@ export async function loadDemo(root, demoPath, { tmp = os.tmpdir(), extras = tru
     const wasmMod = await import(pathToFileURL(path.join(pkgDir, 'hlextras.js')).href)
     const wasm = wasmMod.initSync({ module: fs.readFileSync(path.join(pkgDir, 'hlextras_bg.wasm')) })
     // loadExtras.ts's options, every group (the memory plan is not applied)
+    const pauses = parsed.pauses ?? [] // older checkouts have none
+    const paused = pauses.length ? Math.max(0, pauses.at(-1).eventTick - pauses.at(-1).tick) : 0
     const options = {
       startTick: parsed.startTick,
       tickBase: parsed.tickBase,
-      ticks: parsed.ticks,
+      ticks: parsed.ticks + paused,
       intervalPerTick: parsed.intervalPerTick,
       playerEntityIds: Array.from(parsed.playerEntityIds()),
       wearableDefs: wearableDefs(),
@@ -197,7 +199,7 @@ export async function loadDemo(root, demoPath, { tmp = os.tmpdir(), extras = tru
     file = null
     const raw = wasmMod.parse_demo_extras_input(input, options, () => {})
     if (typeof raw === 'string' || !raw) throw new Error(`extras parse failed: ${raw}`)
-    x = hydrate(raw, { ...parsed.world.boundaryMin })
+    x = hydrate(raw, { ...parsed.world.boundaryMin }, pauses)
     extrasMs = performance.now() - t1
   }
 

@@ -22,11 +22,28 @@ export const focusMainCanvas = debounce((): void => {
       ?.getElementsByTagName('canvas')
       .item(0)
 
-    mainCanvas?.focus?.()
+    mainCanvas?.focus?.({ preventScroll: true })
   } catch (error) {
     console.error(error)
   }
 }, 20)
+
+/**
+ * Focus the canvas when nothing else has the keyboard: the playback and camera keys
+ * listen on it only. A text field, slider or button that has the focus keeps it, and an
+ * embed does not take the focus from the page around it.
+ */
+
+export const focusMainCanvasIfIdle = (): void => {
+  const focused = document.activeElement
+  if (focused && focused !== document.body) return
+  if (window.self !== window.top && !document.hasFocus()) return
+
+  focusMainCanvas()
+}
+
+/** The main pointer is a finger: a phone or tablet, not a laptop that also has a touch screen. */
+export const isTouchScreen = (): boolean => window.matchMedia('(pointer: coarse)').matches
 
 /**
  * Conditionally fetch map file from either 1. local assets or 2. Cloudfront

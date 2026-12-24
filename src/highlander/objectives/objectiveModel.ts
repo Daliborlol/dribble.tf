@@ -122,7 +122,7 @@ export interface ObjectiveView {
   mode: ObjectiveMode
   timer: TimerView | null
   overtime: boolean
-  /** OVERTIME flashes every 33 ticks */
+  /** OVERTIME flashes every 33 ticks; false outside overtime */
   overtimeOn: boolean
   koth: { blu: ClockView | null; red: ClockView | null; point: PointView | null } | null
   payload: PayloadView | null
@@ -356,7 +356,6 @@ export function headerAt(x: HighlanderExtras, tick: number): HeaderView {
       stopwatch: false,
     }
   }
-  const games = gamesWonAt(x, tick)
   const { game, decidedWin } = stopwatchGameAt(x, tick)
   const rules = rulesAt(x, tick)
   const center = decidedWin
@@ -365,8 +364,8 @@ export function headerAt(x: HighlanderExtras, tick: number): HeaderView {
       ? `Game ${game}, overtime`
       : `Game ${game}, half ${stopwatchHalfAt(x, tick)}`
   return {
-    red: { team: RED, name: redName, value: games.get(redName) ?? 0 },
-    blu: { team: BLU, name: bluName, value: games.get(bluName) ?? 0 },
+    red: { team: RED, name: redName, value: gamesWonAt(x, RED, tick) },
+    blu: { team: BLU, name: bluName, value: gamesWonAt(x, BLU, tick) },
     center,
     stopwatch: true,
   }
@@ -388,7 +387,7 @@ export function objectiveViewAt(x: HighlanderExtras, meta: MapMeta | null | unde
     mode,
     timer: rules && available.timers ? timerViewAt(x, rules.hudTimer, (flags & RULES.IN_SETUP) !== 0, tick) : null,
     overtime,
-    overtimeOn: Math.floor(tick / 33) % 2 === 0,
+    overtimeOn: overtime && Math.floor(tick / 33) % 2 === 0,
     koth: null,
     payload: null,
     points: null,

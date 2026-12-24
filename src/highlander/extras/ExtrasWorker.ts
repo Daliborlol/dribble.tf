@@ -30,7 +30,7 @@ onmessage = async (event: MessageEvent) => {
     const raw = parse_demo_extras_input(input, data.options, (p: number) => postMessage({ type: 'progress', progress: p }))
     if (typeof raw === 'string' || !raw) return postMessage({ type: 'error', error: raw || 'extras parse failed' })
     ;(raw as ExtrasRaw).meta.parseMs = performance.now() - t0
-    const extras = hydrate(raw as ExtrasRaw, data.sceneOrigin)
+    const extras = hydrate(raw as ExtrasRaw, data.sceneOrigin, data.pauses)
     postMessage(
       { type: 'result', extras, ms: performance.now() - t0, wasmMemoryBytes: wasm.memory.buffer.byteLength },
       collectBuffers(extras)

@@ -18,10 +18,12 @@ import {
   CrosshairStyle,
   Download,
   DrawingActivation,
+  Notice,
   ParserStatus,
   SavedSetup,
   SavedSetupCamera,
   SceneMode,
+  SettingsTab,
   UIPanelType,
 } from '@constants/types'
 import { DrawingState, createInitialDrawingState } from './drawing'
@@ -57,6 +59,8 @@ export type InstanceState = {
     capture: () => SavedSetupCamera | null
     apply: (camera: SavedSetupCamera) => void
   }
+  notice?: Notice
+  setNotice: (notice?: Notice) => void
   setThreeScene: (threeScene: THREE.Scene) => void
   setParsedDemo: (parsedDemo: AsyncParser | undefined) => void
   setDrawingCanvas: (drawingCanvas: CanvasDraw) => void
@@ -91,12 +95,14 @@ export type InstanceState = {
   setPovCameraOverride: (camera?: THREE.Camera) => void
   scopeActive: boolean                      // F4 ScopeOverlay visible; the base Crosshair hides while true
   setScopeActive: (active: boolean) => void
-  scoreboardOpen: boolean                   // Tab held (S0 key handler); F5 Scoreboard shows while true
+  scoreboardOpen: boolean                   // Tab held (S0 key handler) or a click on the objective HUD; F5 Scoreboard shows while true
   setScoreboardOpen: (open: boolean) => void
   mapNodes?: Map<number, THREE.Object3D>    // M1: brush-entity parent nodes by bspModelIndex
   setMapNodes: (nodes?: Map<number, THREE.Object3D>) => void
   mapStatus: { state: 'idle' | 'loading' | 'ready' | 'missing' | 'error'; message?: string; folder?: string; pipeline?: string }
   setMapStatus: (status: InstanceState['mapStatus']) => void
+  mapRetries: number                        // World loads the map again when it changes
+  retryMap: () => void
   actorRegistryVersion: number              // bumped when an actor mounts or unmounts
   bumpActorRegistryVersion: () => void
 }
@@ -124,6 +130,8 @@ const useInstance = create<InstanceState>()((set, get) => ({
     currentCluster: null,
   },
   setupCameraBridge: undefined,
+  notice: undefined,
+  setNotice: notice => set({ notice }),
   setThreeScene: (threeScene: THREE.Scene) => set({ threeScene }),
   setParsedDemo: (parsedDemo: AsyncParser | undefined) => set({ parsedDemo }),
   setDrawingCanvas: (drawingCanvas: CanvasDraw) => set({ drawingCanvas }),
@@ -176,6 +184,8 @@ const useInstance = create<InstanceState>()((set, get) => ({
   setMapNodes: mapNodes => set({ mapNodes }),
   mapStatus: { state: 'idle' },
   setMapStatus: mapStatus => set({ mapStatus }),
+  mapRetries: 0,
+  retryMap: () => set(state => ({ mapRetries: state.mapRetries + 1 })),
   actorRegistryVersion: 0,
   bumpActorRegistryVersion: () => set(state => ({ actorRegistryVersion: state.actorRegistryVersion + 1 })),
 }))
@@ -230,10 +240,14 @@ export type StoreState = {
       fov: number
     }
     controls: {
-      panSpeed: number
-      rotateSpeed: number
-      zoomSpeed: number
-      enableDamping: boolean
+      /** The RTS camera. Speeds are multipliers: 1 is the default feel. */
+      rts: {
+        rotateSpeed: number
+        zoomSpeed: number
+        keyPanSpeed: number
+        /** Ease the camera toward where it is going, rather than jumping there. */
+        smoothing: boolean
+      }
       lookSpeed: number
       moveSpeed: number
     }
@@ -257,9 +271,11 @@ export type StoreState = {
       playerOutlines: boolean
       antialias: boolean
       showStats: boolean
+      showChat: boolean
       showSkybox: boolean
       viewDistance: number
       killfeedSeekBuffer: number
+      recentDemos: boolean
     }
     highlander: HighlanderSettings
     assets: AssetSettings
@@ -267,6 +283,9 @@ export type StoreState = {
   bookmarks: number[]
   ui: {
     activePanels: UIPanelType[]
+    settingsTab: SettingsTab
+    keysShown: boolean // key ?: the settings show the Keys tab, and settingsTab again the next time they open
+    hudHidden: boolean // key U; not a setting, so a reload always brings the HUD back
   }
   eventHistory: {
     type: string
@@ -321,11 +340,12 @@ export const initialState: StoreState = {
       fov: 90,
     },
     controls: {
-      // RTS camera settings
-      panSpeed: 5,
-      rotateSpeed: 3,
-      zoomSpeed: 5,
-      enableDamping: true,
+      rts: {
+        rotateSpeed: 1,
+        zoomSpeed: 1,
+        keyPanSpeed: 1,
+        smoothing: true,
+      },
 
       // Spectator camera settings
       lookSpeed: 3,
@@ -351,11 +371,12 @@ export const initialState: StoreState = {
       playerOutlines: false,
       antialias: true,
       showStats: true,
+      showChat: true,
       showSkybox: true,
       viewDistance: 15000,
       killfeedSeekBuffer: 2,
+      recentDemos: true,
     },
-    // Deep clone: the settings reducer shallow-clones and mutates nested objects in place.
     highlander: cloneDeep(DEFAULT_HIGHLANDER_SETTINGS),
     assets: cloneDeep(DEFAULT_ASSET_SETTINGS),
   },
@@ -364,6 +385,9 @@ export const initialState: StoreState = {
 
   ui: {
     activePanels: [UIPanelType.ABOUT],
+    settingsTab: 'hud',
+    keysShown: false,
+    hudHidden: false,
   },
 
   eventHistory: [],

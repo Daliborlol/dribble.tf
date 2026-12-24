@@ -16,11 +16,10 @@ import { openVpk, openVpkSet, crc32 } from '../lib/vpk.mjs'
 
 const argv = process.argv.slice(2)
 const opt = k => { const i = argv.indexOf(`--${k}`); return i >= 0 ? argv[i + 1] : undefined }
-const tmp = opt('tmp')
-if (!tmp) { console.error('usage: test-vpk.mjs --tmp <dir> [--reference <vpk.py>]'); process.exit(2) }
+if (!opt('tmp')) { console.error('usage: test-vpk.mjs --tmp <dir> [--reference <vpk.py>]'); process.exit(2) }
 const reference = opt('reference')
-fs.rmSync(tmp, { recursive: true, force: true })
-fs.mkdirSync(tmp, { recursive: true })
+fs.mkdirSync(opt('tmp'), { recursive: true })
+const tmp = fs.mkdtempSync(path.join(opt('tmp'), 'test-vpk-'))
 
 const bytes = (n, seed) => Buffer.from(Array.from({ length: n }, (_, i) => (i * 31 + seed * 7) & 255))
 const FILES = [

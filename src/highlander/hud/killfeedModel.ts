@@ -6,8 +6,9 @@
 // no image request ever 404s and no row builds a `new URL` per render.
 
 import type { AsyncParser } from '@components/Analyse/Data/AsyncParser'
+import { userAt } from '@components/Analyse/Data/Stays'
 import { KILL_ICON_ALIASES } from '@constants/killIconAliases'
-import { DEATH_FLAG } from '@highlander/extras/enums'
+import { DEATH_FLAG, isHeadshot } from '@highlander/extras/enums'
 import type { HighlanderExtras } from '@highlander/extras/types'
 import { deathIndex, lowerBoundOf } from '@highlander/objectives/deaths'
 import { prettyPointName } from '@highlander/objectives/format'
@@ -69,7 +70,7 @@ export interface KillfeedLine {
   iconName: string
   /** 2 crit, 1 mini-crit */
   crit: number
-  /** customKill 1 / 2 of the matched kill event */
+  /** customKill of the matched kill event: isHeadshot / 2 */
   headshot: boolean
   backstab: boolean
   /** "HS" text badge: a headshot whose weapon has no headshot icon */
@@ -104,14 +105,13 @@ export function killfeedModel(demo: AsyncParser, x: HighlanderExtras | undefined
   if (cached && cached.x === x && cached.key === key) return cached.model
 
   const actor = (p: number, entityId: number, name: string, tick: number, fallbackTeam: number): FeedActor => {
-    const team = p >= 0 ? teamOfAt(demo, p, tick) : 0
+    const team = p >= 0 ? teamOfAt(demo, p, tick, x) : 0
     return { entityId, name, team: team === 2 || team === 3 ? team : fallbackTeam }
   }
   const playerActor = (p: number, tick: number): FeedActor | null => {
     if (!(p >= 0) || p === NONE_U8) return null
-    const ref = demo.entityPlayerMap.get(p)
-    if (!ref) return null
-    return actor(p, ref.user.entityId, ref.user.name, tick, 0)
+    const user = userAt(demo, p, tick)
+    return user ? actor(p, user.entityId, user.name, tick, 0) : null
   }
 
   const lines: KillfeedLine[] = []
@@ -127,7 +127,7 @@ export function killfeedModel(demo: AsyncParser, x: HighlanderExtras | undefined
     const icon = weaponIcon(d.weapon)
     let url = icon.url
     let hsBadge = false
-    if (kill?.customKill === 1) {
+    if (isHeadshot(kill?.customKill)) {
       const hs = headshotIcon(icon.name)
       if (hs) url = hs
       else hsBadge = true
@@ -146,7 +146,7 @@ export function killfeedModel(demo: AsyncParser, x: HighlanderExtras | undefined
       icon: url,
       iconName: icon.name,
       crit: kill?.critType ?? 0,
-      headshot: kill?.customKill === 1,
+      headshot: isHeadshot(kill?.customKill),
       backstab: kill?.customKill === 2,
       hsBadge,
       dom: (flags & DEATH_FLAG.DOMINATION) !== 0,
@@ -185,7 +185,7 @@ export function killfeedModel(demo: AsyncParser, x: HighlanderExtras | undefined
     }
     for (const e of eventsOf(x, 'captured')) {
       const names = e.cappers
-        .map(p => demo.entityPlayerMap.get(p)?.user.name)
+        .map(p => userAt(demo, p, e.tick)?.name)
         .filter((n): n is string => !!n)
       const shown = names.slice(0, 3).join(', ')
       const more = names.length > 3 ? ` +${names.length - 3}` : ''

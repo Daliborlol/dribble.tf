@@ -76,6 +76,8 @@ export const UIPanelType = {
 
 export type UIPanelType = (typeof UIPanelType)[keyof typeof UIPanelType]
 
+export type SettingsTab = 'hud' | 'players' | 'effects' | 'map' | 'camera' | 'general' | 'keys'
+
 export const SETUP_STORAGE_VERSION = 1 as const
 
 export type SetupRtsCamera = {
@@ -97,6 +99,12 @@ export type SavedSetup = {
   version: typeof SETUP_STORAGE_VERSION
   name: string
   map: string
+  /**
+   * The map coordinates of the scene origin (scene.bounds.min) that the camera and sticker positions are relative to.
+   * It differs between a demo and the empty map on most 6v6 maps. Setups and links from before it was stored have
+   * none and are read as positions on the empty map.
+   */
+  origin?: [number, number, number]
   camera: SavedSetupCamera
   stickers: StickerAnnotation[]
   createdAt: number
@@ -120,6 +128,16 @@ export type Download = {
   url: string
   progress: number
   size?: number
+  /** Bytes so far, only when the server does not say how large the file is */
+  received?: number
+}
+
+/** The load notice, see @utils/notice */
+export type Notice = {
+  state: 'status' | 'error'
+  title?: string
+  message: string
+  link?: { href: string; label: string }
 }
 
 export type MapVisibilityMetadata = {

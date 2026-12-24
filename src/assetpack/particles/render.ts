@@ -185,7 +185,10 @@ export class ParticleRenderer implements ParticleSink {
     }
   }
 
-  /** True once every batch's texture has loaded (a failed one never draws). */
+  /**
+   * True once every batch's texture has loaded. One that failed keeps it false for good: an effect spreads its systems
+   * over several batches, so nothing of the pack draws and the placeholders do.
+   */
   get ready(): boolean {
     return this.batches.every(b => !b || b.ready)
   }

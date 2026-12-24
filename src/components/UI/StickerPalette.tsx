@@ -99,7 +99,7 @@ export const StickerPalette = () => {
                 <button
                   key={`sticker-palette-${team}-${classId}`}
                   className={cn(
-                    'cursor-grab rounded-full border p-2 transition-all hover:scale-105 active:scale-95',
+                    'cursor-grab touch-none rounded-full border p-2 transition-all hover:scale-105 active:scale-95',
                     STICKER_TEAM_STYLES[team],
                     isDraggingThisSticker && 'scale-105 cursor-grabbing border-white bg-white/20'
                   )}
@@ -124,7 +124,7 @@ export const StickerPalette = () => {
               <button
                 key={`sticker-palette-${sticker.symbol}`}
                 className={cn(
-                  'inline-flex h-[38px] w-[38px] cursor-grab items-center justify-center self-start rounded-full border p-2 transition-all hover:scale-105 active:scale-95',
+                  'inline-flex h-[38px] w-[38px] cursor-grab touch-none items-center justify-center self-start rounded-full border p-2 transition-all hover:scale-105 active:scale-95',
                   buttonClassName,
                   isDraggingThisSticker && 'scale-105 cursor-grabbing border-white bg-white/20'
                 )}

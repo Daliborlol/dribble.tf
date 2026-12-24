@@ -100,7 +100,7 @@ const decompressLzmaLump = buf => {
 
   // Use Python's lzma module via subprocess (Node.js has no built-in LZMA)
   const result = execSync(
-    `python -c "import sys,lzma;sys.stdout.buffer.write(lzma.decompress(sys.stdin.buffer.read(),format=lzma.FORMAT_ALONE))"`,
+    `python3 -c "import sys,lzma;sys.stdout.buffer.write(lzma.decompress(sys.stdin.buffer.read(),format=lzma.FORMAT_ALONE))"`,
     { input: lzmaData, maxBuffer: uncompSize + 1024 * 1024 }
   )
   return result

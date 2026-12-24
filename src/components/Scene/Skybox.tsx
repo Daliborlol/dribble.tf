@@ -1,19 +1,28 @@
-import { useEffect } from 'react'
+import { useEffect, useRef } from 'react'
 import * as THREE from 'three'
 import { useThree } from '@react-three/fiber'
 
 import { getMapSkyboxUrls } from '@utils/game'
+import { useContextRestores } from '@highlander/perf/contextRestore'
 
 export interface SkyboxProps {
   map: string
+  /** The sky always lights the models (scene.environment); this only draws it behind the map. */
+  showBackground: boolean
 }
 
 export const Skybox = (props: SkyboxProps) => {
   const { scene, gl } = useThree()
+  const { showBackground } = props
+  // The environment is drawn once and lives on the GPU only
+  const restores = useContextRestores()
+  const textureRef = useRef<THREE.CubeTexture | null>(null)
+  const showBackgroundRef = useRef(showBackground)
+  showBackgroundRef.current = showBackground
 
   useEffect(() => {
     let skyboxTexture: THREE.CubeTexture | null = null
-    let environmentTexture: THREE.Texture | null = null
+    let environmentTarget: THREE.WebGLRenderTarget | null = null
     let pmrem: THREE.PMREMGenerator | null = null
     let cancelled = false
 
@@ -119,11 +128,26 @@ export const Skybox = (props: SkyboxProps) => {
           return
         }
 
-        scene.background = skyboxTexture
+        textureRef.current = skyboxTexture
+        scene.background = showBackgroundRef.current ? skyboxTexture : null
 
+        // A context lost again right after a restore makes the generator throw halfway, and the renderer would go on
+        // drawing into its target: always put the old one back, and leave the environment to the restore that comes.
+        if (gl.getContext().isContextLost()) return
+        const target = gl.getRenderTarget()
+        const autoClear = gl.autoClear
+        // The target is what has to be disposed later: disposing its texture frees nothing. The generator holds a
+        // second target of the same size (24 to 96 MB), so it goes right away.
         pmrem = new THREE.PMREMGenerator(gl)
-        environmentTexture = pmrem.fromCubemap(skyboxTexture).texture
-        scene.environment = environmentTexture
+        try {
+          environmentTarget = pmrem.fromCubemap(skyboxTexture)
+        } finally {
+          gl.setRenderTarget(target)
+          gl.autoClear = autoClear
+        }
+        scene.environment = environmentTarget.texture
+        pmrem.dispose()
+        pmrem = null
       } catch (error) {
         console.warn(`Failed to load skybox for map ${props.map}`)
         console.error(error)
@@ -135,14 +159,19 @@ export const Skybox = (props: SkyboxProps) => {
     return () => {
       cancelled = true
 
+      textureRef.current = null
       scene.background = null
       scene.environment = null
 
-      if (environmentTexture) environmentTexture.dispose()
+      if (environmentTarget) environmentTarget.dispose()
       if (skyboxTexture) skyboxTexture.dispose()
       if (pmrem) pmrem.dispose()
     }
-  }, [props.map, scene, gl])
+  }, [props.map, scene, gl, restores])
+
+  useEffect(() => {
+    scene.background = showBackground ? textureRef.current : null
+  }, [showBackground, scene])
 
   return null
 }

@@ -1309,6 +1309,9 @@ export async function convertStaticProps(o) {
     return n > 0 ? [-d[0] / n, -d[1] / n, -d[2] / n] : null // light_environment direction is the way light travels
   })()
   const resolveMaterial = createMaterialResolver({ pak, vtfToPng: o.vtfToPng, workDir: o.workDir, warn, stock: packMode ? { pakIndex, source: o.stockSource } : null })
+  // Two models may use different materials of one name, each from its own $cdmaterials folder, so the lookup is keyed by
+  // everything that decides it. Several lookups can still end at one VMT: the stats count those once.
+  const materialLookups = new Map()
   const materialStats = new Map()
   const stats = { farPrimitives: 0, farTriangles: 0, farRenderedTriangles: 0, models: 0, clusters: 0, patternSplits: 0, bakeDemand: null, nodes: 0, instancedNodes: 0, bakedInstances: 0, primitives: 0, vertices: 0, triangles: 0, renderedTriangles: 0, skippedPrimitives: 0, materials: { pak: 0, neutral: 0 }, worstSharedError: 0 }
   const materialFor = async (model, skin, prim) => {
@@ -1317,7 +1320,8 @@ export async function convertStaticProps(o) {
     const textureIndex = family ? family.textureIndices[prim.materialSlot] : prim.materialSlot
     const mat = model.manifest.materials[textureIndex] ?? model.manifest.materials[prim.materialSlot]
     if (!mat) return { name: '?', skip: 'material' }
-    if (!materialStats.has(mat.name)) {
+    const lookup = JSON.stringify([mat.name, mat.candidates ?? [], mat.searchPaths ?? []]).toLowerCase()
+    if (!materialLookups.has(lookup)) {
       let info
       try {
         info = await resolveMaterial(mat.name, mat.searchPaths, mat.candidates)
@@ -1326,10 +1330,14 @@ export async function convertStaticProps(o) {
         warn(`material ${mat.name}: ${error.message}; drawn NEUTRAL`)
         info = neutralMaterialInfo(mat.name)
       }
-      materialStats.set(mat.name, info)
-      if (!info.skip) stats.materials[info.source === 'pak' ? 'pak' : 'neutral']++
+      materialLookups.set(lookup, info)
+      const id = info.vmt ?? info.name
+      if (!materialStats.has(id)) {
+        materialStats.set(id, info)
+        if (!info.skip) stats.materials[info.source === 'pak' ? 'pak' : 'neutral']++
+      }
     }
-    return materialStats.get(mat.name)
+    return materialLookups.get(lookup)
   }
   const relativeError = (prop, primIndex, shading) => {
     let se = 0, sl = 0, n = 0
@@ -2031,7 +2039,7 @@ export async function convertStaticProps(o) {
     fs.rmSync(o.outPath)
   }
 
-  const neutralMaterials = [...materialStats.values()].filter(info => !info.skip && info.source !== 'pak').map(info => info.name)
+  const neutralMaterials = [...new Set([...materialStats.values()].filter(info => !info.skip && info.source !== 'pak').map(info => info.name))]
   if (packMode) {
     // counts.pak counted the rendered static instances, which are all stock in stock mode.
     return {

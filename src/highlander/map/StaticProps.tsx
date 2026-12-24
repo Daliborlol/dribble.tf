@@ -24,14 +24,16 @@
 // GLTFLoader of src/assetpack, so a page without a pack runs none of that code.
 //
 // Textured pack props (asset task M3-props2): the pack's props-stock.glb and props-pak.glb (the PAK props again,
-// with VPK materials; World draws it in place of public props.glb while assets.mapTextures is on) carry UVs and
-// one material per texture (`userData.dribble.texture`, contract 12.3). With assets.mapTextures on and the
-// textured render mode, the file's textures are acquired through @pack/textures, the materials are built and
-// their programs compiled (warmUpObject) before the props are shown; a texture that fails keeps the flat look.
+// with VPK materials; World draws it in place of public props.glb when assets.mapTextures was on as the map loaded)
+// carry UVs and one material per texture (`userData.dribble.texture`, contract 12.3). In the textured render mode, when
+// assets.mapTextures was on as the map loaded, the file's textures are acquired through @pack/textures, the materials
+// are built and their programs compiled (warmUpObject) before the props are shown; a texture that fails keeps the
+// flat look.
 // Far VTX LODs and sprp fades (POV and spectator only) run in propLod.ts.
 
 import React, { useEffect, useRef, useState } from 'react'
 import { useFrame, useThree } from '@react-three/fiber'
+import { useContextRestores } from '@highlander/perf/contextRestore'
 import { freezeGeometryAfterFirstDraw } from '@highlander/perf/sceneUpdate'
 
 import * as THREE from 'three'
@@ -67,6 +69,10 @@ export interface StaticPropsProps {
   source?: StaticPropsSource
   /** Pack item key of a pack file (its pack path, maps/<folder>/props-stock.glb or props-pak.glb). */
   itemKey?: string
+  /** Pack files only: load their textures. World passes what assets.mapTextures was when the map loaded. */
+  packTextures?: boolean
+  /** 'sky': called with the loaded file before anything is made from it (Skybox3D takes map edge props out). */
+  onLoaded?: (root: THREE.Object3D) => Promise<void>
   /**
    * 'sky' (as/mapfx, props-sky.glb): called once the materials are applied, so the 3D skybox can give the props
    * its render order and opaque materials; also turns their raycasts off.
@@ -135,12 +141,11 @@ function loadPropsFile(source: StaticPropsSource, url: string, itemKey: string |
 
 class PackItemUnavailable extends Error {}
 
-export const StaticProps = React.memo(({ url, mode, source = 'pak', itemKey, onPrepared }: StaticPropsProps) => {
+const StaticPropsFile = React.memo((props: StaticPropsProps) => {
+  const { url, mode, source = 'pak', itemKey, packTextures = false, onLoaded, onPrepared } = props
   const current = currents[source]
   const enabled = useHlSetting<boolean>('map.staticProps') ?? true
   const brightness = useHlSetting<number>('map.brightness') ?? 1
-  // Pack files only: their textures load with the file while assets.mapTextures is on (the next load after a change).
-  const packTextures = useAssetSetting('mapTextures') && !!itemKey
   const gl = useThree(state => state.gl)
   const camera = useThree(state => state.camera)
   const scene = useThree(state => state.scene)
@@ -192,9 +197,13 @@ export const StaticProps = React.memo(({ url, mode, source = 'pak', itemKey, onP
     loadPropsFile(source, url, itemKey)
       .then(async root => {
         if (request !== requestRef.current) throw new Superseded(root)
+        if (onLoaded) {
+          await onLoaded(root)
+          if (request !== requestRef.current) throw new Superseded(root)
+        }
         let textures: Map<string, THREE.Texture | null> | null = null
         let prepared: LoadedProps['prepared'] = null
-        const keys = packTextures ? packTextureKeys(root) : []
+        const keys = packTextures && itemKey ? packTextureKeys(root) : []
         if (keys.length) {
           held = keys
           const list = await Promise.all(keys.map(key => acquirePackTexture(key, gl)))
@@ -268,7 +277,13 @@ export const StaticProps = React.memo(({ url, mode, source = 'pak', itemKey, onP
       const { dispose: _dispose, ...batchStats } = loaded.batch
       current.batch = batchStats
     } else current.batch = null
+    // After a WebGL context restore a frame can come before the remount below: the emptied batch sits it out
+    const hideBatch = () => {
+      if (loaded.batch) loaded.root.visible = false
+    }
+    gl.domElement.addEventListener('webglcontextrestored', hideBatch)
     return () => {
+      gl.domElement.removeEventListener('webglcontextrestored', hideBatch)
       lod.dispose()
       disposeProps(loaded.root)
       loaded.batch?.dispose()
@@ -372,6 +387,15 @@ export const StaticProps = React.memo(({ url, mode, source = 'pak', itemKey, onP
 
   return loaded && loaded.url === url ? <primitive object={loaded.root} /> : null
 })
+
+/**
+ * A pack file is loaded and baked again after a WebGL context restore: the baked colours and texture arrays left the CPU
+ * once they were uploaded (propBatch.ts), and PropLodController holds an extension of the lost context.
+ */
+export const StaticProps = (props: StaticPropsProps) => {
+  const restores = useContextRestores()
+  return <StaticPropsFile key={props.itemKey ? restores : 0} {...props} />
+}
 
 /** A load whose result is no longer wanted (another file or an unmount came first). */
 class Superseded extends Error {
@@ -677,7 +701,8 @@ export function useStockProps(
 
 /**
  * The pack's props-pak.glb (M3-props2: the PAK props with VPK materials) that World draws in place of public
- * props.glb, or null: as useStockProps, but gated by assets.mapTextures instead of assets.stockProps.
+ * props.glb, or null: as useStockProps, but not gated by assets.stockProps. World asks only for a map loaded with
+ * assets.mapTextures on, so a change of that setting waits for the next map load, as the world itself does.
  */
 export function usePackPakProps(
   folder: string | undefined,
@@ -704,7 +729,7 @@ function usePackPropsFile(
 ): { url: string; key: string } | null {
   const pack = useAssetPack()
   const enabled = useAssetSetting('enabled')
-  const stockProps = useAssetSetting(which === 'propsStock' ? 'stockProps' : 'mapTextures')
+  const stock = useAssetSetting('stockProps')
   const sky = useAssetSetting('skybox3d')
   const entry = folder && pack.status === 'ready' ? pack.manifest?.maps?.[folder] : undefined
   const identity = entry ? publicMapIdentity(conversion) : null
@@ -721,7 +746,8 @@ function usePackPropsFile(
     for (const file of Object.values(entry.files ?? {})) skipAssetItem(file, 'stale map entry')
   }, [stale, folder, entry])
 
-  if (!folder || !entry || stale || !enabled || !stockProps || (which === 'propsSky' && !sky)) return null
+  if (!folder || !entry || stale || !enabled) return null
+  if ((which === 'propsStock' && !stock) || (which === 'propsSky' && !sky)) return null
   const file = entry.files?.[which]
   const url = file ? assetPackFile(file) : null
   return file && url ? { url, key: file } : null

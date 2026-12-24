@@ -7,6 +7,7 @@ import React, { useEffect, useMemo, useRef } from 'react'
 import * as THREE from 'three'
 import { useFrame } from '@react-three/fiber'
 
+import { getState } from '@zus/store'
 import { useExtras, useHlSetting } from '@highlander/extras/hooks'
 
 import { DEATH_MARKER_BAR } from './constants'
@@ -69,6 +70,7 @@ export const DeathMarkers = React.memo(() => {
 
   useFrame(() => {
     if (!mesh || !x) return
+    mesh.visible = !getState().ui.hudHidden
     const tickF = frameTickF()
     if (tickF === lastTickF.current) return
     lastTickF.current = tickF

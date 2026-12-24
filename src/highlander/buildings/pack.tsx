@@ -35,8 +35,9 @@ export function packBuildingKeys(type: number, mini: boolean): string[] {
       ? [M('sentry1'), M('sentry1_heavy'), SENTRY_ANIMS, M('sapper_sentry1')]
       : [M('sentry1'), M('sentry2'), M('sentry3'), M('sentry1_heavy'), M('sentry2_heavy'), M('sentry3_heavy'), SENTRY_ANIMS, M('sapper_sentry1'), M('sapper_sentry2'), M('sapper_sentry3')]
   }
-  if (type === BUILDING_TYPE.DISPENSER) return [M('dispenser'), M('dispenser_lvl2'), M('dispenser_lvl3'), M('sapper_dispenser')]
-  if (type === BUILDING_TYPE.TELEPORTER) return [M('teleporter'), M('sapper_teleporter')]
+  // the _light models are the finished buildings; the plain ones unfold from the toolbox
+  if (type === BUILDING_TYPE.DISPENSER) return [M('dispenser'), M('dispenser_light'), M('dispenser_lvl2'), M('dispenser_lvl3'), M('sapper_dispenser')]
+  if (type === BUILDING_TYPE.TELEPORTER) return [M('teleporter'), M('teleporter_light'), M('sapper_teleporter')]
   return []
 }
 
@@ -53,21 +54,29 @@ export const packTeamSkinOf = (handle: PackModelHandle, team: 'red' | 'blue') =>
 
 interface Rest { node: THREE.Object3D; p: THREE.Vector3; q: THREE.Quaternion; s: THREE.Vector3 }
 interface Delta { node: THREE.Object3D; q: THREE.Quaternion | null; p: THREE.Vector3 | null }
+/** One track of the fire sequence, which holds deltas like the aim layers (STUDIO_DELTA). */
+interface FireTrack { node: THREE.Object3D; path: string; at: THREE.Interpolant }
 
 const _qa = new THREE.Quaternion()
 const _qb = new THREE.Quaternion()
 const _va = new THREE.Vector3()
 const _zero = new THREE.Vector3()
 
+/** The node and the property a track of `clip` writes; null for a node the copy lacks. */
+function trackTarget(copy: THREE.Object3D, track: THREE.KeyframeTrack): { node: THREE.Object3D; path: string } | null {
+  const dot = track.name.lastIndexOf('.')
+  const node = copy.getObjectByName(track.name.slice(0, dot))
+  return node ? { node, path: track.name.slice(dot + 1) } : null
+}
+
 /** Frame 0 of an additive layer clip, resolved to the copy's nodes. */
 function layerDeltas(copy: THREE.Object3D, clip: THREE.AnimationClip | undefined): Map<THREE.Object3D, Delta> | null {
   if (!clip) return null
   const out = new Map<THREE.Object3D, Delta>()
   for (const track of clip.tracks) {
-    const dot = track.name.lastIndexOf('.')
-    const node = copy.getObjectByName(track.name.slice(0, dot))
-    const path = track.name.slice(dot + 1)
-    if (!node) continue
+    const target = trackTarget(copy, track)
+    if (!target) continue
+    const { node, path } = target
     const d = out.get(node) ?? { node, q: null, p: null }
     if (path === 'quaternion') d.q = new THREE.Quaternion().fromArray(track.values, 0)
     else if (path === 'position') d.p = new THREE.Vector3().fromArray(track.values, 0)
@@ -84,7 +93,11 @@ export class PackCopy {
   private active: THREE.AnimationClip | null = null
   private yaw: { deg: number; deltas: Map<THREE.Object3D, Delta> | null }[] = []
   private pitch: { deg: number; deltas: Map<THREE.Object3D, Delta> | null }[] = []
+  private fire: FireTrack[] = []
+  private fireDuration = 0
   private layerNodes: Rest[] = []
+  private pad: { rest: Rest; up: THREE.Vector3 } | null = null
+  private parts: THREE.Object3D[] = []
 
   constructor(handle: PackModelHandle, skin: number) {
     this.handle = handle
@@ -94,15 +107,39 @@ export class PackCopy {
     hideBoneSubtrees(this.object)
     this.mixer = new THREE.AnimationMixer(this.object)
     this.object.traverse(node => this.rest.push({ node, p: node.position.clone(), q: node.quaternion.clone(), s: node.scale.clone() }))
+    this.parts = this.rest.flatMap(({ node }) => (node.userData.sourceBodyPart === undefined ? [] : [node]))
     const clip = (name: string) => handle.clips.find(c => c.name === name)
     // the aim layers by pose name, positive yaw to the left and positive pitch down as Source angles
     const yawPoses: [number, string][] = [[-180, 'a_yaw_back'], [-90, 'a_yaw_right'], [0, 'a_yaw_forward'], [90, 'a_yaw_left'], [180, 'a_yaw_back']]
     const pitchPoses: [number, string][] = [[-50, 'a_pitch_up'], [0, 'a_pitch_center'], [50, 'a_pitch_down']]
     if (yawPoses.every(([, n]) => clip(n))) this.yaw = yawPoses.map(([deg, n]) => ({ deg, deltas: layerDeltas(this.object, clip(n)) }))
     if (pitchPoses.every(([, n]) => clip(n))) this.pitch = pitchPoses.map(([deg, n]) => ({ deg, deltas: layerDeltas(this.object, clip(n)) }))
-    const touched = new Set<THREE.Object3D>()
+    const fire = this.hasAim ? clip('@fire') : undefined
+    for (const track of fire?.tracks ?? []) {
+      const target = trackTarget(this.object, track)
+      if (target) this.fire.push({ ...target, at: track.createInterpolant() })
+    }
+    this.fireDuration = fire?.duration ?? 0
+    const touched = new Set<THREE.Object3D>(this.fire.map(f => f.node))
     for (const pose of [...this.yaw, ...this.pitch]) pose.deltas?.forEach((_, node) => touched.add(node))
     this.layerNodes = this.rest.filter(r => touched.has(r.node))
+    const pad = this.rest.find(r => r.node.name === 'mid_section')
+    if (pad) this.pad = { rest: pad, up: new THREE.Vector3(0, 0, 1).applyQuaternion(pad.node.getWorldQuaternion(_qa).invert()) }
+  }
+
+  /** Draws model `model` of bodygroup `name` (0 is the default); nothing happens when the model has no such group. */
+  setBodygroup(name: string, model: number) {
+    const part = this.handle.info.bodygroups?.findIndex(g => g.name === name) ?? -1
+    if (part < 0) return
+    for (const node of this.parts) if (node.userData.sourceBodyPart === part) node.visible = node.userData.sourceModel === model
+  }
+
+  /** The bodygroups as the events of `handle`'s sequence `clip` leave them at `cycle` (0..1), from the defaults. */
+  playBodygroups(handle: PackModelHandle, clip: THREE.AnimationClip, cycle: number) {
+    const events = handle.info.sequences?.find(s => s.clip === clip.name)?.bodygroups
+    if (!events) return
+    for (const e of events) this.setBodygroup(e.group, 0)
+    for (const e of events) if (e.cycle <= cycle) this.setBodygroup(e.group, e.model)
   }
 
   private toolbox: THREE.Object3D | null | undefined
@@ -114,6 +151,11 @@ export class PackCopy {
   showToolbox(visible: boolean) {
     if (this.toolbox === undefined) this.toolbox = this.object.getObjectByName('toolboxRoot') ?? null
     if (this.toolbox) this.toolbox.scale.setScalar(visible ? 1 : 0)
+  }
+
+  /** Turns a teleporter's pad by `deg` about the vertical, over its rest pose, clockwise as TF2's running sequence. */
+  turnPad(deg: number) {
+    if (this.pad) this.pad.rest.node.quaternion.copy(this.pad.rest.q).multiply(_qa.setFromAxisAngle(this.pad.up, (-deg * Math.PI) / 180))
   }
 
   get hasAim() {
@@ -166,19 +208,49 @@ export class PackCopy {
     })
   }
 
+  get hasFire() {
+    return this.fireDuration > 0
+  }
+
   /**
-   * The aim layers at relYaw and pitch (degrees, Source signs) over the rest pose, or over `clip` at `seconds`
-   * (the fire and disabled sequences), as Source adds its aim layers to the playing sequence.
+   * The aim layers at relYaw and pitch (degrees, Source signs) over the rest pose, and under them the looping fire
+   * sequence at `fireSeconds` (negative: not firing). That sequence is a delta too: the mixer would write it as the
+   * absolute pose, and skips values that did not change, so it is sampled and added here.
    */
-  aim(relYaw: number, pitch: number, clip: THREE.AnimationClip | null = null, seconds = 0, loop = false) {
+  aim(relYaw: number, pitch: number, fireSeconds = -1) {
+    this.play(null, 0)
     for (const r of this.layerNodes) {
       r.node.position.copy(r.p)
       r.node.quaternion.copy(r.q)
     }
-    this.play(clip, seconds, loop)
+    if (fireSeconds >= 0 && this.hasFire) {
+      for (const { node, path, at } of this.fire) {
+        const v: number[] = at.evaluate(fireSeconds % this.fireDuration)
+        if (path === 'quaternion') node.quaternion.multiply(_qa.fromArray(v))
+        else if (path === 'position') node.position.add(_va.fromArray(v))
+      }
+    }
     const yaw = ((((relYaw + 180) % 360) + 360) % 360) - 180
     this.applyLayer(this.yaw, yaw)
     this.applyLayer(this.pitch, Math.max(-50, Math.min(50, pitch)))
+  }
+
+  /** Height of the model's top above its origin in the current pose, from every fourth vertex (half a unit off at most). */
+  top(): number {
+    const { visible } = this.object
+    this.object.visible = true
+    this.object.updateMatrixWorld(true)
+    _inv.copy(this.object.matrixWorld).invert()
+    let top = 0
+    this.object.traverseVisible(node => {
+      const mesh = node as THREE.Mesh
+      if (!mesh.isMesh) return
+      for (let i = 0; i < mesh.geometry.attributes.position.count; i += 4) {
+        top = Math.max(top, mesh.getVertexPosition(i, _va).applyMatrix4(mesh.matrixWorld).applyMatrix4(_inv).z)
+      }
+    })
+    this.object.visible = visible
+    return top
   }
 
   dispose() {
@@ -208,15 +280,23 @@ export interface PackFrame {
   body: PackCopy | null
   /** the sapper copy drawn this frame */
   sapper: PackCopy | null
+  /** top of the finished building above its origin, units; 0 when not measured (teleporters are flat) */
+  top: number
 }
+
+/** Tops of the finished models, measured once each (1 to 5 ms); with the light on minis. */
+const tops = { full: new WeakMap<PackModelHandle, number>(), mini: new WeakMap<PackModelHandle, number>() }
 
 /** Picks and poses the copy for a draw state; returns null when the placeholder draws. */
 export class PackBuilding {
   readonly group = new THREE.Group()
+  private handles = new Map<string, PackModelHandle>()
+  private team: 'red' | 'blue' = 'red'
+  /** made on first use: a sentry may draw nine models and mostly draws one or two */
   private copies = new Map<string, PackCopy>()
   /** the clip-only sentry1_animations model (no copy: its clips play on sentry1_heavy) */
   private anims: PackModelHandle | null = null
-  readonly frame: PackFrame = { body: null, sapper: null }
+  readonly frame: PackFrame = { body: null, sapper: null, top: 0 }
 
   constructor(private type: number, private mini: boolean) {
     this.group.name = 'packBuilding'
@@ -224,35 +304,56 @@ export class PackBuilding {
   }
 
   sync(handles: (PackModelHandle | null)[], team: 'red' | 'blue') {
-    const want = new Set<string>()
     this.anims = null
+    this.handles.clear()
     for (const h of handles) {
       if (!h) continue
-      if (h.key === SENTRY_ANIMS) {
-        this.anims = h
-        continue
-      }
-      want.add(h.key)
-      if (this.copies.has(h.key)) continue
-      const copy = new PackCopy(h, skinOf(h, team, this.mini))
-      this.copies.set(h.key, copy)
-      this.group.add(copy.object)
+      if (h.key === SENTRY_ANIMS) this.anims = h
+      else this.handles.set(h.key, h)
     }
     for (const [key, copy] of this.copies) {
-      if (want.has(key)) continue
+      if (this.handles.get(key) === copy.handle && team === this.team) continue
       copy.dispose()
       this.copies.delete(key)
     }
+    this.team = team
   }
 
   dispose() {
     for (const copy of this.copies.values()) copy.dispose()
     this.copies.clear()
+    this.handles.clear()
     this.frame.body = this.frame.sapper = null
   }
 
   private copy(name: string) {
-    return this.copies.get(M(name)) ?? null
+    const key = M(name)
+    let copy = this.copies.get(key) ?? null
+    const handle = this.handles.get(key)
+    if (!copy && handle) {
+      copy = new PackCopy(handle, skinOf(handle, this.team, this.mini))
+      if (this.mini) copy.setBodygroup('mini_sentry_light', 1)
+      this.copies.set(key, copy)
+      this.group.add(copy.object)
+    }
+    return copy
+  }
+
+  /** Poses the finished model of `level` when it is not measured yet, so call it before posing the drawn copy. */
+  private finishedTop(level: number): number {
+    if (this.type === BUILDING_TYPE.TELEPORTER) return 0
+    const dispenser = this.type === BUILDING_TYPE.DISPENSER
+    const name = !dispenser ? `sentry${level}` : level === 1 ? 'dispenser_light' : `dispenser_lvl${level}`
+    const handle = this.handles.get(M(name))
+    if (!handle) return 0
+    const known = this.mini ? tops.mini : tops.full
+    let top = known.get(handle)
+    if (top === undefined) {
+      const copy = this.copy(name)!
+      copy.play(dispenser ? copy.clipNamed('@upgrade') : null, Infinity)
+      known.set(handle, (top = copy.top()))
+    }
+    return top
   }
 
   /**
@@ -276,13 +377,9 @@ export class PackBuilding {
       body.aim(d.aim.relYaw, d.aim.pitch + (DROOP_PITCH - d.aim.pitch) * Math.min(1, seconds / DROOP_SECONDS))
       return
     }
-    const fire = body.clipNamed('@fire')
-    const shots = fire ? lastShotTicks(x, d.instance, tickF, FIRE_HOLD_SECONDS / ipt) : null
-    if (fire && shots && (tickF - shots.last) * ipt < FIRE_HOLD_SECONDS) {
-      body.aim(d.aim.relYaw, d.aim.pitch, fire, (tickF - shots.first) * ipt, true)
-      return
-    }
-    body.aim(d.aim.relYaw, d.aim.pitch)
+    const shots = body.hasFire ? lastShotTicks(x, d.instance, tickF, FIRE_HOLD_SECONDS / ipt) : null
+    const firing = !!shots && (tickF - shots.last) * ipt < FIRE_HOLD_SECONDS
+    body.aim(d.aim.relYaw, d.aim.pitch, firing ? (tickF - shots!.first) * ipt : -1)
   }
 
   /**
@@ -305,6 +402,7 @@ export class PackBuilding {
     let squash = true
     let toolbox = this.type !== BUILDING_TYPE.SENTRY
     const level = this.mini ? 1 : d.level
+    f.top = this.finishedTop(level)
     if (this.type === BUILDING_TYPE.SENTRY) {
       const heavy = upgrading && level >= 2 ? this.copy(`sentry${level}_heavy`) : null
       const upgrade = heavy?.clipNamed('@upgrade')
@@ -316,9 +414,11 @@ export class PackBuilding {
       if (heavy && upgrade && !flags) {
         body = heavy
         body.play(upgrade, upSeconds)
+        body.playBodygroups(body.handle, upgrade, upSeconds / upgrade.duration)
       } else if (builder && build) {
         body = builder
         body.play(build, d.builtFrac * build.duration)
+        body.playBodygroups(this.anims!, build, d.builtFrac)
         squash = false
         toolbox = true
       } else {
@@ -331,22 +431,26 @@ export class PackBuilding {
         const build = body?.clipNamed('a_build_1') ?? body?.handle.clips.find(c => /build/.test(c.name)) ?? null
         if (body && build) {
           body.play(build, d.builtFrac * build.duration)
+          body.playBodygroups(body.handle, build, d.builtFrac)
           squash = false
         } else body?.play(null, 0)
       } else {
-        body = this.copy(level === 1 ? 'dispenser' : `dispenser_lvl${level}`)
-        // the level 2 and 3 models only carry their upgrade sequence and level 1 its build: their last frame is the
-        // built model (level 1's rest pose is the bind pose, with its ammo belt stretched out)
+        body = (level === 1 && this.copy('dispenser_light')) || this.copy(level === 1 ? 'dispenser' : `dispenser_lvl${level}`)
+        // the level 2 and 3 models only carry their upgrade sequence and the level 1 toolbox model (packs without
+        // dispenser_light) its build: their last frame is the built model
         const clip = body ? (level >= 2 ? body.clipNamed('@upgrade') : body.clipNamed('a_build_1')) : null
         if (body) body.play(clip, upgrading && level >= 2 ? upSeconds : Infinity)
+        if (body && clip && level === 1) body.playBodygroups(body.handle, clip, 1)
       }
     } else if (this.type === BUILDING_TYPE.TELEPORTER) {
-      body = this.copy('teleporter')
+      const built = flags ? null : this.copy('teleporter_light')
+      body = built ?? this.copy('teleporter')
       const build = body?.clipNamed('@build') ?? null
       if (body && flags && build) {
         body.play(build, d.builtFrac * build.duration)
         squash = false
       } else body?.play(null, 0)
+      built?.turnPad(d.spin)
     }
     if (!body) return f
     if (toolbox) body.showToolbox(!!flags)
@@ -354,16 +458,19 @@ export class PackBuilding {
     f.body = body
     const miniScale = this.mini ? MINI_SCALE : 1
     this.group.scale.set(miniScale, miniScale, miniScale * (squash ? 1 : 1 / Math.max(0.01, d.scaleZ)))
+    f.top *= this.group.scale.z * d.scaleZ
 
     if (d.sapper) {
       const name =
         this.type === BUILDING_TYPE.SENTRY ? `sapper_sentry${level}` : this.type === BUILDING_TYPE.DISPENSER ? 'sapper_dispenser' : 'sapper_teleporter'
       const sapper = this.copy(name)
       if (sapper && attachmentLocal(body, 'build_point_0', _m)) {
+        // the clip first: its first play resets every node of the copy, the one placed here included
+        sapper.play(sapper.clipNamed('@idle'), tickF * ipt, true)
         _m.decompose(sapper.object.position, sapper.object.quaternion, sapper.object.scale)
         sapper.object.scale.setScalar(1)
-        const idle = sapper.clipNamed('@idle')
-        sapper.play(idle, tickF * ipt, true)
+        // a teleporter's build point sits on the pad's own bone, which lies on its side while it is built and turns later
+        if (this.type === BUILDING_TYPE.TELEPORTER) sapper.object.quaternion.identity()
         sapper.object.visible = true
         f.sapper = sapper
       }

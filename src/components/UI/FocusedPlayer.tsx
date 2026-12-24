@@ -6,6 +6,8 @@ import { playersAt, renderTickOf } from '@utils/tickData'
 
 import { parseClassHealth } from '@utils/players'
 import { cn } from '@utils/styling'
+import { maxHealthAt, playerIndexOf } from '@highlander/extras/getters'
+import { useExtras, useHlSetting } from '@highlander/extras/hooks'
 
 export interface FocusedPlayerProps {
   demo: AsyncParser
@@ -23,11 +25,17 @@ export const FocusedPlayer = ({ demo, intervalPerTick }: FocusedPlayerProps) => 
 
 // What the card shows of the focused player at the tick, as one primitive: it renders when that changes
 const FocusedPlayerCard = ({ demo, intervalPerTick, entityId }: FocusedPlayerProps & { entityId: number }) => {
+  const extras = useExtras()
+  const hlEnabled = useHlSetting<boolean>('enabled')
+  const maxHealthOf = (tick: number) => {
+    const p = extras && hlEnabled ? playerIndexOf(extras, entityId) : -1
+    return p >= 0 ? maxHealthAt(extras!, demo, p, tick) : null
+  }
   useStore(state => {
     const focused = playersAt(demo, renderTickOf(state.playback.tick)).byEntity.get(entityId)
     if (!focused) return ''
     const seconds = focused.health === 0 && focused.respawnTick != null ? Math.ceil((focused.respawnTick - state.playback.tick) * intervalPerTick) : ''
-    return `${focused.user.name}|${focused.classId}|${focused.team}|${focused.health}|${seconds}`
+    return `${focused.user.name}|${focused.classId}|${focused.team}|${focused.health}|${maxHealthOf(renderTickOf(state.playback.tick))}|${seconds}`
   })
   const tick = getState().playback.tick
   const focused = playersAt(demo, renderTickOf(tick)).byEntity.get(entityId)
@@ -37,7 +45,7 @@ const FocusedPlayerCard = ({ demo, intervalPerTick, entityId }: FocusedPlayerPro
   let name, health, percentage, icon
   name = focused.user.name
   health = focused.health
-  percentage = parseClassHealth(focused.classId, health).percentage
+  percentage = parseClassHealth(focused.classId, health, maxHealthOf(renderTickOf(tick))).percentage
   icon = <ClassIcon classId={focused.classId} />
 
   return (

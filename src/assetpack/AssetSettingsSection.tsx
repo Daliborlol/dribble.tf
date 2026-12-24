@@ -1,16 +1,14 @@
 // The "TF2 assets" block of the settings panel (asset contract 3.7). It renders nothing when no pack URL is
 // configured (the production default). Phase 2 to 4 tasks each own the line of their own row here.
 
-import { useEffect } from 'react'
-
-import { ToggleOption } from '@components/UI/Shared/SettingsOptions'
+import { SectionTitle, ToggleOption } from '@components/UI/Shared/SettingsOptions'
 import { updateSettingsOptionAction } from '@zus/actions'
 import { useStore } from '@zus/store'
 
 import { ASSET_PACK_URL } from './config'
 import { isAssetsOffByUrl } from './hooks'
 import { listAssetItems } from './items'
-import { resolveAssetPack, useAssetPack } from './pack'
+import { useAssetPack } from './pack'
 import type { AssetPackState } from './types'
 
 const statusLine = (pack: AssetPackState): string => {
@@ -34,7 +32,7 @@ const statusLine = (pack: AssetPackState): string => {
 
 const AssetSettingsRows = () => {
   const pack = useAssetPack()
-  // Primitives only: settings.assets keeps its reference while its fields change (settings reducer).
+  // Primitives only: the settings reducer copies settings.assets on every settings change.
   const enabled = useStore(s => s.settings.assets?.enabled ?? true)
   const stockProps = useStore(s => s.settings.assets?.stockProps ?? true)
   const mapTextures = useStore(s => s.settings.assets?.mapTextures ?? true)
@@ -44,10 +42,6 @@ const AssetSettingsRows = () => {
   const farPlayerLod = useStore(s => s.settings.assets?.farPlayerLod ?? true)
   const offByUrl = isAssetsOffByUrl()
 
-  useEffect(() => {
-    void resolveAssetPack()
-  }, [])
-
   const hasMaps = Object.keys(pack.manifest?.maps ?? {}).length > 0
   const hasParticles = !!pack.manifest?.items?.['particles/systems']
   const hasShading = pack.manifest?.items?.['shading/materials']?.kind === 'shading'
@@ -55,7 +49,7 @@ const AssetSettingsRows = () => {
 
   return (
     <>
-      <div className="mb-4 mt-16 text-xs font-black uppercase opacity-60">TF2 assets</div>
+      <SectionTitle>TF2 assets</SectionTitle>
       <div className="mb-4 text-sm opacity-70" data-assets-status={pack.status}>
         {statusLine(pack)}
       </div>

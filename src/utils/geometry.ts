@@ -52,30 +52,6 @@ export const radianizeVector = (vector: THREE.Vector3Like): THREE.Vector3 => {
   )
 }
 
-export function eulerizeVector(
-  vector: { x: number; y: number; z: number },
-  type: 'degrees' | 'radians' = 'degrees'
-): THREE.Euler {
-  if (type === 'degrees') {
-    return new THREE.Euler(
-      degreesToRadians(vector.x),
-      degreesToRadians(vector.y),
-      degreesToRadians(vector.z)
-    )
-  }
-
-  if (type === 'radians') {
-    return new THREE.Euler(vector.x, vector.y, vector.z, 'XYZ')
-    // return new THREE.Euler(vector.x, vector.y, vector.z, 'YZX')
-    // return new THREE.Euler(vector.x, vector.y, vector.z, 'ZXY') // hmm
-    // return new THREE.Euler(vector.x, vector.y, vector.z, 'XZY') // HMMM
-    // return new THREE.Euler(vector.x, vector.y, vector.z, 'YXZ')
-    // return new THREE.Euler(vector.x, vector.y, vector.z, 'ZYX')
-  }
-
-  return new THREE.Euler()
-}
-
 // ─── Source Engine Angle Helpers ──────────────────────────────────────────────
 
 export type SourceAnglesDeg = {
@@ -131,21 +107,6 @@ export function cameraQuaternionFromSourceAnglesDeg(angles: SourceAnglesDeg): TH
  */
 export function yawQuaternionFromDegrees(yawDeg: number): THREE.Quaternion {
   return new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), degreesToRadians(yawDeg))
-}
-
-/**
- * Frame-rate-independent exponential smoothing alpha.
- * Returns a blend factor for lerp/slerp that behaves consistently regardless of frame rate.
- *
- * @param deltaSeconds - Time elapsed since last frame (from useFrame callback)
- * @param tauSeconds - Time constant controlling smoothing speed (larger = slower)
- * @returns Blend factor in [0, 1]
- */
-export const smoothingAlpha = (deltaSeconds: number, tauSeconds: number): number => {
-  if (!Number.isFinite(deltaSeconds) || deltaSeconds <= 0) {
-    return 1
-  }
-  return 1 - Math.exp(-deltaSeconds / Math.max(0.0001, tauSeconds))
 }
 
 /**

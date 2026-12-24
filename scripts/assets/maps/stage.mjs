@@ -16,13 +16,18 @@
 //
 // Incremental: a folder whose input key (VPK fingerprint, generator version, BSP sha256, the public
 // conversion.json values used, the hash of CONVERTER_SOURCES and the bsp-to-glb version) equals the one
-// recorded in its previous entry, and whose file is still in the pack, keeps its entry.
+// recorded in its previous entry, and whose file is still in the pack, keeps its entry. A folder whose BSP is
+// missing keeps its previous entry too, `--force` included, while the VPKs are the same and its files are there. From
+// other VPKs it cannot stay, so the build stops there instead of dropping it.
 //
 // Textured world (asset contract 10 "M3-world" and 12.5): the same folder also gets maps/<folder>/world.glb,
 // lightmap.webp and conversion.json from one scripts/convert-bsp.mjs run with --material-mount-plan (the VPK set)
 // and --texture-uvs true, plus one texture item per base texture the world uses (textures/<key>.dds and/or
 // .webp, scripts/assets/lib/texture-export.mjs). The entry gains files.{world, lightmap, conversion} and
 // `textures` (the keys with an item). A key another map already wrote in this build is reused.
+//
+// Prop textures are at most propsTextureMax=<px> (default 512) large, those of the models stage's models as large as
+// there (textureMaxSize=<px>, default 1024).
 //
 // Options (--set): propsMeshopt=false (quantization only), propsBakeVertexBudget=<n>, propsKeepTmp=true,
 // mapTextures=false (no textured world), mapTextureMax=<px> (default 2048; larger top mips are dropped),
@@ -39,6 +44,9 @@ import { convertStaticProps } from '../../lib/static-props.mjs'
 import { findBspToGlb, bspToGlbVersion } from '../lib/model-export.mjs'
 import { sha256File } from '../lib/fsutil.mjs'
 import { exportVtf, textureGpuBytes } from '../lib/texture-export.mjs'
+import { MODEL_LIST } from '../models/list.mjs'
+import { mdlMaterials } from '../models/mdl.mjs'
+import { studioMaterials } from '../models/stage.mjs'
 
 const HERE = path.dirname(fileURLToPath(import.meta.url))
 // Every source file whose code decides the bytes of props-stock.glb, in a fixed order: this stage, the
@@ -149,10 +157,25 @@ function indexDir(dir) {
 const EXPORT_HASH = sourcesHash([path.resolve(HERE, '..', 'lib', 'texture-export.mjs'), path.resolve(HERE, '..', 'lib', 'vtf.mjs')])
 
 /**
+ * Base textures of the models stage's models, sorted. That stage reuses the item it finds here, so props that draw one
+ * of them (the payload cart, an ammo box) export it with that stage's cap instead of their smaller one.
+ */
+function modelTextureKeys(vpk) {
+  const keys = new Set()
+  for (const { model } of MODEL_LIST) {
+    const mdl = vpk.read(model)
+    if (!mdl) continue // in the PAK of a map
+    const { names, dirs } = mdlMaterials(mdl)
+    for (const { key } of studioMaterials([vpk], { materials: names.map(name => ({ name, searchPaths: dirs })) })) if (key) keys.add(key)
+  }
+  return [...keys].sort()
+}
+
+/**
  * Exports every texture of `textureList` ({ key: { lookup, source: 'pak' | 'vpk', alpha, cutoff } }) as a texture
  * item, reusing items with the same input key. Returns { textures, stats, unsupported }.
  */
-async function exportTextures(ctx, { folder, textureList, pakDir, options, written, reuseWritten = false, otherOptions = null }) {
+async function exportTextures(ctx, { folder, textureList, pakDir, options: caps, modelTextures = [], written, reuseWritten = false, otherOptions = null, keptWorldTextures = null }) {
   const exportHash = EXPORT_HASH
   const pak = indexDir(pakDir)
   const textures = []
@@ -161,6 +184,7 @@ async function exportTextures(ctx, { folder, textureList, pakDir, options, writt
   for (const [key, t] of Object.entries(textureList)) {
     const vtf = t.source === 'pak' ? (pak.has(t.lookup) ? fs.readFileSync(pak.get(t.lookup)) : null) : ctx.vpk.read(t.lookup)
     if (!vtf) { unsupported[key] = 'not found'; continue }
+    const options = modelTextures.includes(key) ? { ...caps, textureMax: Math.max(caps.textureMax, caps.modelTextureMax) } : caps
     // Reuse an item this build (another map) or the previous one wrote from the same VTF bytes and options; its
     // `alpha` is the first map's VMT rule, and every world material carries its own (contract 12.3).
     const vtfSha = crypto.createHash('sha256').update(vtf).digest('hex')
@@ -168,17 +192,22 @@ async function exportTextures(ctx, { folder, textureList, pakDir, options, writt
     const itemKey = keyFor(options)
     const existing = ctx.manifest.items[key]
     const files = existing ? [existing.file, existing.webp].filter(Boolean) : []
-    // An item an earlier build made from the same VTF under the other caps (world 2048 / props 512) stays, so a
-    // build of some maps never re-exports a texture other maps' entries share (incremental `--maps <one>`).
-    const otherKey = otherOptions && existing?.kind === 'texture' && !written.has(key) ? keyFor(otherOptions) : null
-    if (otherKey && existing.inputKey === otherKey && files.every(f => ctx.hasPackFile(f))) {
+    const inPack = existing?.kind === 'texture' && !written.has(key) && files.every(f => ctx.hasPackFile(f))
+    // Props keep an item an earlier build made from the same VTF for a world (2048 against their 512), so a build of
+    // some maps never downgrades a texture other maps' entries share (incremental `--maps <one>`). Never the other
+    // way round: a world texture that only props have used so far is exported once more, with the world's caps.
+    const otherFits = otherOptions && otherOptions.textureMax >= options.textureMax && otherOptions.webpMax >= options.webpMax
+    const madeForOther = inPack && !ctx.options.force && otherFits && existing.inputKey === keyFor(otherOptions)
+    // `keptWorldTextures` (props): what the worlds of map entries this run keeps draw with. Such an item stays whatever
+    // made it, --force included: those worlds are not exported now, nor by later builds that find the entry unchanged.
+    if (madeForOther || (inPack && keptWorldTextures?.has(key))) {
       textures.push(key)
       gpuBytes += textureGpuBytes(existing)
       reused++
       continue
     }
     // `reuseWritten` (props): a key the world of some map wrote in this build keeps the world's item.
-    if (existing?.kind === 'texture' && ((reuseWritten && written.has(key)) || (existing.inputKey === itemKey && (written.has(key) || files.every(f => ctx.hasPackFile(f)))))) {
+    if (existing?.kind === 'texture' && ((reuseWritten && written.has(key)) || (existing.inputKey === itemKey && (written.has(key) || (inPack && !ctx.options.force))))) {
       textures.push(key)
       gpuBytes += textureGpuBytes(existing)
       reused++
@@ -289,6 +318,7 @@ export async function run(ctx) {
     lod: set.propsLod !== false,
     pak: set.propsPak !== false,
     textureMax: Number.isFinite(set.propsTextureMax) ? set.propsTextureMax : 512,
+    modelTextureMax: Number(set.textureMaxSize ?? 1024), // the models stage's cap (modelTextureKeys)
     webp: set.mapWebp !== false,
     webpMax: Number.isFinite(set.propsWebpMax) ? set.propsWebpMax : 256,
     sky: set.propsSky !== false,
@@ -305,6 +335,39 @@ export async function run(ctx) {
 
   const report = { maps: {}, built: [], kept: [], skipped: [] }
   const written = new Set() // texture keys this run wrote
+  const modelTextures = options.textured ? modelTextureKeys(ctx.vpk) : []
+  const bspPathOf = info => ctx.bspPath(info.mapName)
+  // The entries this run keeps as they are: folders --maps leaves out and folders whose BSP is missing. A missing BSP
+  // says nothing against what an earlier build made from it (and --prune would delete those files), but an entry from
+  // other VPKs shares texture keys with what this build exports, so a build that cannot make it again stops here.
+  const keptEntries = new Map(Object.entries(ctx.manifest.maps).filter(([folder]) => !ctx.options.maps.includes(folder)))
+  const lost = []
+  for (const folder of ctx.options.maps) {
+    const info = ctx.publicMapInfo(folder)
+    if ((info.worldOnly === true && !worldOptions) || fs.existsSync(bspPathOf(info))) continue
+    const built = ctx.manifest.maps[folder] ?? ctx.previous?.maps?.[folder]
+    if (!built || !Object.values(built.files ?? {}).every(f => ctx.hasPackFile(f))) continue
+    if (ctx.previous.builtFrom.fingerprint === ctx.fingerprint) keptEntries.set(folder, built)
+    else lost.push(info.mapName)
+  }
+  if (lost.length) {
+    throw new Error(`this pack has maps from other VPKs that cannot be built again, because their BSPs are not in ${ctx.options.bspDirs.join(' or ')}: ${lost.join(', ')}. ` +
+      'Pass a --bsp-dir that has every BSP (TF2 keeps maps downloaded from servers in tf/download/maps), or drop these maps by naming only the others in --maps')
+  }
+  // They still need their texture items, which a --force run of this stage does not carry over; take them from the
+  // previous manifest while their files are in the pack. Before the first map is built, so its props find them.
+  const keptWorldTextures = new Set()
+  for (const entry of keptEntries.values()) {
+    for (const key of entry.textures ?? []) keptWorldTextures.add(key)
+    for (const key of [...(entry.textures ?? []), ...(entry.propTextures ?? [])]) {
+      for (const k of [key, `${key}@webp`]) {
+        const old = ctx.previous?.items?.[k]
+        if (ctx.manifest.items[k] || !old || old.kind !== 'texture' || !ctx.hasPackFile(old.file)) continue
+        const { stage: _stage, ...item } = old
+        ctx.addItem(k, item)
+      }
+    }
+  }
   for (const folder of ctx.options.maps) {
     const info = ctx.publicMapInfo(folder)
     // PACK_WORLD_ONLY_MAPS (koth_product_final): the public folder keeps an older textured GLB; the pack entry
@@ -317,8 +380,14 @@ export async function run(ctx) {
       report.skipped.push({ folder, reason: 'mapTextures off' })
       continue
     }
-    const bspPath = path.join(ctx.options.bspDir, `${info.mapName}.bsp`)
+    const bspPath = bspPathOf(info)
     if (!fs.existsSync(bspPath)) {
+      if (keptEntries.has(folder)) {
+        ctx.log(`${folder}: ${bspPath} missing; kept the previous entry`)
+        ctx.setMap(folder, keptEntries.get(folder))
+        report.kept.push(folder)
+        continue
+      }
       ctx.log(`${folder}: ${bspPath} missing; no stock props for this map`)
       ctx.removeMap(folder)
       report.skipped.push({ folder, reason: 'bsp missing' })
@@ -329,7 +398,7 @@ export async function run(ctx) {
     let lighting = { set: conversion.lightmap?.set ?? 'hdr', exposure: conversion.lightmap?.exposure ?? 1, floor: conversion.lightmap?.floor ?? 0 }
     let sunDirection = conversion.lightEnvironment?.direction ?? null
     const file = `maps/${folder}/props-stock.glb`
-    const inputKey = ctx.inputKey({ folder, bspSha256, mapName: info.mapName, publicProps: info.props, lighting, sunDirection, options, worldOptions, converterHash, toolVersion })
+    const inputKey = ctx.inputKey({ folder, bspSha256, mapName: info.mapName, publicProps: info.props, lighting, sunDirection, options, modelTextures, worldOptions, converterHash, toolVersion })
 
     const previous = ctx.manifest.maps[folder]
     if (!ctx.options.force && previous?.stats?.inputKey === inputKey && ctx.hasPackFile(file) && Object.values(previous.files ?? {}).every(f => ctx.hasPackFile(f))) {
@@ -408,7 +477,7 @@ export async function run(ctx) {
     // Prop textures after the world's, so a key both use keeps the world item (its larger cap).
     const propTextureList = { ...(result.textures ?? {}), ...(pakResult?.textures ?? {}), ...(skyResult?.textures ?? {}) }
     const propTextures = options.textured && Object.keys(propTextureList).length
-      ? await exportTextures(ctx, { folder, textureList: propTextureList, pakDir: path.join(tmp, 'pak'), options, written, reuseWritten: true, otherOptions: worldOptions })
+      ? await exportTextures(ctx, { folder, textureList: propTextureList, pakDir: path.join(tmp, 'pak'), options, modelTextures, written, reuseWritten: true, otherOptions: worldOptions, keptWorldTextures })
       : null
     if (propTextures) ctx.log(`${folder}: prop textures ${propTextures.stats.textures} (${propTextures.stats.texturesWritten} written, ${propTextures.stats.texturesReused} reused, ${propTextures.stats.texturesUnsupported} unsupported), ${(propTextures.stats.textureGpuBytes / 1048576).toFixed(1)} MB GPU`)
     if (world) ctx.log(`${folder}: textured world, ${world.stats.textures} textures (${world.stats.texturesWritten} written, ${world.stats.texturesReused} reused, ${world.stats.texturesUnsupported} unsupported), ${(world.stats.textureGpuBytes / 1048576).toFixed(1)} MB GPU, ${(worldMs / 1000).toFixed(1)} s`)
@@ -445,18 +514,6 @@ export async function run(ctx) {
     report.built.push(folder)
     ctx.log(`${folder}: props-stock.glb ${(result.stats.bytes / 1048576).toFixed(2)} MB, ${result.stats.instances} instances of ${result.stats.models} models` +
       `${result.stats.excludedModels.length ? `, ${result.stats.excludedModels.length} models excluded (winding)` : ''}, ${result.stats.missing} missing, ${(ms / 1000).toFixed(1)} s`)
-  }
-  // Map entries this run kept (not selected, or unchanged) still need their texture items, which a --force run of
-  // this stage does not carry over; take them from the previous manifest while their files are in the pack.
-  for (const entry of Object.values(ctx.manifest.maps)) {
-    for (const key of [...(entry.textures ?? []), ...(entry.propTextures ?? [])]) {
-      for (const k of [key, `${key}@webp`]) {
-        const old = ctx.previous?.items?.[k]
-        if (ctx.manifest.items[k] || !old || old.kind !== 'texture' || !ctx.hasPackFile(old.file)) continue
-        const { stage: _stage, ...item } = old
-        ctx.addItem(k, item)
-      }
-    }
   }
   return report
 }

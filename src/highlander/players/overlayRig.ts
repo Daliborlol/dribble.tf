@@ -126,15 +126,17 @@ function getPlusTexture(): THREE.Texture {
 }
 
 const SKULL_URL = new URL('/src/assets/kill_icons/skull.png', import.meta.url).href
-let skullMaterial: THREE.SpriteMaterial | null = null
+let skullMaterials: Record<'head' | 'plate', THREE.SpriteMaterial> | null = null
 /**
  * The marked-for-death sprite: the skull kill icon on a light disc with a dark rim, because the icon itself is a
  * dark silhouette that disappears against dark map geometry. The texture appears once the image has decoded.
+ * Next to a nameplate it draws over everything, as the plate does: down there the player's own arm would hide it.
  */
-function getSkullMaterial(): THREE.SpriteMaterial {
-  if (!skullMaterial) {
-    const material = new THREE.SpriteMaterial({ transparent: true, depthWrite: false, opacity: 0 })
-    skullMaterial = material
+function getSkullMaterials(): Record<'head' | 'plate', THREE.SpriteMaterial> {
+  if (!skullMaterials) {
+    const head = new THREE.SpriteMaterial({ transparent: true, depthWrite: false, opacity: 0 })
+    const plate = new THREE.SpriteMaterial({ transparent: true, depthWrite: false, depthTest: false, opacity: 0 })
+    skullMaterials = { head, plate }
     const image = new Image()
     image.onload = () => {
       const size = 128
@@ -154,13 +156,15 @@ function getSkullMaterial(): THREE.SpriteMaterial {
       g.drawImage(image, (size - w) / 2, (size - h) / 2, w, h)
       const texture = new THREE.CanvasTexture(canvas)
       texture.colorSpace = THREE.SRGBColorSpace
-      material.map = texture
-      material.opacity = 1
-      material.needsUpdate = true
+      for (const material of [head, plate]) {
+        material.map = texture
+        material.opacity = 1
+        material.needsUpdate = true
+      }
     }
     image.src = SKULL_URL
   }
-  return skullMaterial
+  return skullMaterials
 }
 
 //
@@ -187,8 +191,8 @@ const STUN = { z: 92, radius: 10, zUnderPlate: 64, radiusUnderPlate: 12 }
  * Marked-for-death skull: 18 units at the contract's z 100 without nameplates. A nameplate grows upwards from
  * ActorDimensions.z * 0.85 (Actors.tsx, LEGACY_EYE_HEIGHT is ActorDimensions.z) and would cover it, so under a
  * plate the skull hangs from the plate's lower edge, right of the head. The sprite centre offsets it in screen
- * space, which clears the plate from every camera angle. (Plates with the Highlander items show a MARKED tag with
- * a skull instead, and computeOverlays then draws no skull at all.)
+ * space, which clears the plate from every camera angle. (Where every plate shows a lasting MARKED tag with a skull
+ * instead, OverlayState.markedOnPlate, only the players without a plate on screen get this one.)
  */
 const SKULL = { size: 18, z: 100, plateZ: LEGACY_EYE_HEIGHT * 0.85, centerUnderPlate: [-0.75, 1.05] as const }
 
@@ -242,8 +246,11 @@ export class OverlayRig {
     })
   }
 
-  /** Applies the overlay state at tickF; null hides everything. */
-  update(o: OverlayState | null, tickF: number): void {
+  /**
+   * Applies the overlay state at tickF; null hides everything. `plateShown`: his nameplate is on screen and covers
+   * the space above the head, so the stun stars and the skull move below it.
+   */
+  update(o: OverlayState | null, tickF: number, plateShown: boolean): void {
     if (!o) {
       this.group.visible = false
       return
@@ -331,11 +338,12 @@ export class OverlayRig {
     this.drips('gas', o.gas, tickF)
 
     // Marked for death: the skull above the head, or hanging from the nameplate's lower edge
-    const marked = this.part('marked', o.marked, () => new THREE.Sprite(getSkullMaterial()))
+    const marked = this.part('marked', o.marked && !(o.markedOnPlate && plateShown), () => new THREE.Sprite(getSkullMaterials().head))
     if (marked) {
       const sprite = marked as THREE.Sprite
       sprite.scale.set(SKULL.size, SKULL.size, 1)
-      if (o.plates) {
+      sprite.material = getSkullMaterials()[plateShown ? 'plate' : 'head']
+      if (plateShown) {
         sprite.position.set(0, 0, SKULL.plateZ)
         sprite.center.set(SKULL.centerUnderPlate[0], SKULL.centerUnderPlate[1])
       } else {
@@ -351,8 +359,9 @@ export class OverlayRig {
       return g
     })
     if (stun) {
-      const z = o.plates ? STUN.zUnderPlate : STUN.z
-      const radius = o.plates ? STUN.radiusUnderPlate : STUN.radius
+      const underPlate = o.plates || plateShown
+      const z = underPlate ? STUN.zUnderPlate : STUN.z
+      const radius = underPlate ? STUN.radiusUnderPlate : STUN.radius
       stun.children.forEach((star, i) => {
         const angle = tickF * 0.12 + (i * TAU) / 3
         star.position.set(radius * Math.cos(angle), radius * Math.sin(angle), z)

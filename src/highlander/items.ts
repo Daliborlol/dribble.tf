@@ -17,6 +17,10 @@ export interface ItemInfo {
   buffType?: number
   projectileType?: number
   minViewmodelOffset?: [number, number, number]
+  /** Body groups it switches on the player model: name -> model */
+  bodygroups?: Record<string, number>
+  /** `bodygroups` holds only while the item is held */
+  bodygroupsHeldOnly?: boolean
 }
 
 /** Raw items.json entry (short keys, see scripts/build-items.mjs). */
@@ -33,6 +37,8 @@ interface RawItem {
   ct?: number
   bt?: number
   pt?: number
+  bg?: Record<string, number>
+  bh?: number
 }
 
 const RAW_ITEMS = itemsJson as unknown as Record<string, RawItem>
@@ -67,6 +73,8 @@ export function itemInfo(def: number): ItemInfo | null {
     if (raw.pt !== undefined) info.projectileType = raw.pt
     const offset = parseOffset(raw.o)
     if (offset) info.minViewmodelOffset = offset
+    if (raw.bg) info.bodygroups = raw.bg
+    if (raw.bh) info.bodygroupsHeldOnly = true
   }
 
   infoCache.set(def, info)
@@ -91,6 +99,9 @@ export function itemSlot(def: number, classId: number): string {
   return (className && raw.cs?.[className]) || raw.s
 }
 
+/** Seconds to a full sticky charge: 4 times stickybomb_charge_rate, which only the Quickiebomb Launcher sets (0.3). */
+export const stickyChargeSeconds = (def: number): number => (def === 1150 ? 1.2 : 4)
+
 /** items.json `i`: kill icon basename in src/assets/kill_icons/. */
 export function killIconFor(def: number): string | undefined {
   return rawItem(def)?.i
@@ -105,4 +116,15 @@ export function wearableDefs(): number[] {
       .sort((a, b) => a - b)
   }
   return wearableDefList.slice()
+}
+
+let bodygroupItemList: ItemInfo[] | null = null
+
+/** The items with `bodygroups`. */
+export function bodygroupItems(): ItemInfo[] {
+  if (!bodygroupItemList) {
+    const defs = Object.keys(RAW_ITEMS).filter(key => RAW_ITEMS[key].bg)
+    bodygroupItemList = defs.map(def => itemInfo(Number(def))!)
+  }
+  return bodygroupItemList
 }

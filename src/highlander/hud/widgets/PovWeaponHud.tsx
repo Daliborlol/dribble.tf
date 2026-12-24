@@ -10,6 +10,7 @@
 import React, { useRef } from 'react'
 
 import type { AsyncParser } from '@components/Analyse/Data/AsyncParser'
+import { userAt } from '@components/Analyse/Data/Stays'
 import { CLASS_MAP } from '@constants/mappings'
 import { useInstance, useStore } from '@zus/store'
 import { cn } from '@utils/styling'
@@ -32,7 +33,7 @@ import {
 import { useExtras, useHlSetting } from '@highlander/extras/hooks'
 import { trackIndexAt } from '@highlander/extras/track'
 import type { HighlanderExtras } from '@highlander/extras/types'
-import { itemKind, itemName, itemSlot } from '@highlander/items'
+import { itemKind, itemName, itemSlot, stickyChargeSeconds } from '@highlander/items'
 import { getPovSubject, usePovSubject, type PovSubject } from '@highlander/pov/subject'
 
 type Team = 'red' | 'blue'
@@ -58,6 +59,13 @@ export interface WeaponHudModel {
 }
 
 const GUN_KINDS = new Set(['rocket_launcher', 'shotgun', 'scattergun', 'pistol', 'revolver', 'smg', 'sniper_rifle', 'bow', 'minigun', 'flamethrower', 'grenade_launcher', 'sticky_launcher', 'syringe_gun', 'crossbow', 'other'])
+/** They shoot the engineer's metal (mod_use_metal_ammo_type): Widowmaker, Short Circuit */
+const METAL_AMMO_DEFS = new Set([527, 528])
+/**
+ * They shoot no ammo at all (energy_weapon_no_ammo): Cow Mangler 5000, Righteous Bison, Pomson 6000, Manmelter.
+ * Their m_iClip1 still reads a constant 20.
+ */
+const NO_AMMO_DEFS = new Set([441, 442, 588, 595])
 const RESIST = ['Bullet', 'Blast', 'Fire']
 const TEAM_NAME: Record<number, string> = { 2: 'RED', 3: 'BLU' }
 const BANNER_DEFS = new Set([129, 226, 354, 1001])
@@ -78,8 +86,8 @@ function builderLabel(x: HighlanderExtras, p: number, tick: number, carrying: bo
   return `${carrying ? 'Carrying' : 'Placing'} ${name ?? 'a building'}`
 }
 
-function playerName(demo: AsyncParser, p: number): string {
-  return demo.entityPlayerMap.get(p)?.user.name ?? `#${p}`
+function playerName(demo: AsyncParser, p: number, tick: number): string {
+  return userAt(demo, p, tick)?.name ?? `#${p}`
 }
 
 function teamOf(demo: AsyncParser, p: number, tick: number): Team | null {
@@ -132,10 +140,10 @@ export function weaponHudAt(x: HighlanderExtras, demo: AsyncParser, subject: Pov
     // teammate-death camera (contract 12.2 item 1): the death of the teammate he spectated
     (subject.camera === 'deathcam' && subject.deathOfEntityId !== undefined)
   ) {
-    header = { text: `Spectating ${playerName(demo, subject.p)}`, team: teamOf(demo, subject.p, tick) }
+    header = { text: `Spectating ${playerName(demo, subject.p, tick)}`, team: teamOf(demo, subject.p, tick) }
   } else if (subject.camera === 'deathcam' && subject.killerEntityId !== undefined) {
     const killerP = demo.playerIndexOfEntity(subject.killerEntityId)
-    if (killerP >= 0) header = { text: `Killed by ${playerName(demo, killerP)}`, team: teamOf(demo, killerP, tick) }
+    if (killerP >= 0) header = { text: `Killed by ${playerName(demo, killerP, tick)}`, team: teamOf(demo, killerP, tick) }
   }
 
   const p = subject.p
@@ -154,13 +162,15 @@ export function weaponHudAt(x: HighlanderExtras, demo: AsyncParser, subject: Pov
   const misc = miscAt(x, p, tick)
   if (weapon) {
     const slot = itemSlot(weapon.def, classId)
-    const gun = GUN_KINDS.has(weapon.kind)
-    const reserve = gun && ammo ? (slot === 'primary' ? ammo.primary : slot === 'secondary' ? ammo.secondary : null) : null
+    const noAmmo = NO_AMMO_DEFS.has(weapon.def)
+    const gun = GUN_KINDS.has(weapon.kind) && !noAmmo
+    const pool = METAL_AMMO_DEFS.has(weapon.def) ? 'metal' : slot === 'primary' || slot === 'secondary' ? slot : null
+    const reserve = gun && ammo && pool ? ammo[pool] : null
     const name = classId === 9 && weapon.cls === 'CTFWeaponBuilder' ? builderLabel(x, p, tick, !!misc?.carrying) : weapon.name
-    model.weapon = { name, clip: ws && ws.clip >= 0 ? ws.clip : null, reserve }
+    model.weapon = { name, clip: !noAmmo && ws && ws.clip >= 0 ? ws.clip : null, reserve }
     if (ws?.chargeTick != null && (weapon.kind === 'bow' || weapon.kind === 'sticky_launcher')) {
       const seconds = (tick - ws.chargeTick) * x.meta.intervalPerTick
-      const pct = Math.min(1, Math.max(0, seconds / (weapon.kind === 'bow' ? 1 : 4)))
+      const pct = Math.min(1, Math.max(0, seconds / (weapon.kind === 'bow' ? 1 : stickyChargeSeconds(weapon.def))))
       model.charge = { label: weapon.kind === 'bow' ? 'Draw' : 'Charge', pct }
     }
   }
@@ -294,9 +304,9 @@ export const PovWeaponHud = React.memo(() => {
             )}
             {model.uber && (
               <div className="flex flex-col gap-1">
-                <div className="flex items-baseline justify-between text-[11px] font-bold">
-                  <span className={cn(model.uber.ready && 'animate-pulse text-[#ffe14d]')}>{model.uber.ready ? 'ÜBER READY' : 'ÜberCharge'}</span>
-                  <span className="text-white/75">
+                <div className="flex items-baseline justify-between gap-2 text-[11px] font-bold">
+                  <span className={cn('shrink-0 whitespace-nowrap', model.uber.ready && 'animate-pulse text-[#ffe14d]')}>{model.uber.ready ? 'ÜBER READY' : 'ÜberCharge'}</span>
+                  <span className="text-right text-white/75">
                     {Math.floor(model.uber.pct * 100)}% {model.uber.type}
                     {model.uber.resist ? ` · ${model.uber.resist}` : ''}
                   </span>

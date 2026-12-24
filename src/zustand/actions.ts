@@ -1,22 +1,44 @@
-import { get, merge, clamp, sortBy, round } from 'lodash'
-import localForage from 'localforage'
+import { cloneDeep, get, merge, clamp, set, sortBy, round, union, without } from 'lodash'
+import axios from 'axios'
 import * as THREE from 'three'
 
 import { AsyncParser } from '@components/Analyse/Data/AsyncParser'
 import type { MapBoundaries } from '@components/Analyse/Data/PositionCache'
+import type { ProjectileReader } from '@components/Analyse/Data/ProjectileCache'
 import { getMapBoundaries, getMapBoundariesKey } from '@components/Analyse/MapBoundaries'
+// @ts-ignore
+import { releasePointerLock } from '@components/Controls/SpectatorControls'
 import { PLAYBACK_SPEED_OPTIONS } from '@components/UI/PlaybackPanel'
 
 import { getSceneActors, parseMapBoundaries, translatePointBetweenBoundaryMins } from '@utils/scene'
+import { playersAt, renderTickOf } from '@utils/tickData'
 import { fetchMapWorldBounds } from '@utils/game'
+import { focusMainCanvasIfIdle } from '@utils/misc'
+import { migrateRtsSettings } from '@utils/rtsSettings'
+import { SavedBookmarks, changeSavedBookmarks, getDemoBookmarksKey } from '@utils/bookmarks'
+import { getMapFolder } from '@utils/mapAssets'
+import { DEMO_HEADER_LENGTH, isDemoFile, readDemoMap } from '@utils/demoFile'
+import {
+  DemoSource,
+  getHeldTick,
+  leaveRecentDemo,
+  readRecentDemo,
+  saveRecentDemo,
+} from '@utils/recentDemos'
+import { replaceDemoPageUrl } from '@utils/matchLink'
+import { clearNotice, reportError } from '@utils/notice'
 import {
   buildSetupShareUrl,
   cloneSetupCamera,
   cloneSetupStickers,
   createSetupId,
   deserializeSetupFromShareToken,
+  getSetupInScene,
   normalizeStoredSetups,
   parseSetupHash,
+  removeSetup,
+  renameSetup,
+  upsertSetup,
 } from '@utils/setups'
 import { CLASS_ORDER_MAP } from '@constants/mappings'
 import {
@@ -26,34 +48,208 @@ import {
   SavedSetup,
   SETUP_STORAGE_VERSION,
   SceneMode,
+  SettingsTab,
   StickerDefinition,
   StickerAnnotation,
   UIPanelType,
 } from '@constants/types'
 import { StickerDragKind } from './drawing'
-import { cancelHighlanderExtras, startHighlanderExtras } from '@highlander/extras/loadExtras'
+import {
+  cancelHighlanderExtras,
+  isHighlanderExtrasRunning,
+  startHighlanderExtras,
+} from '@highlander/extras/loadExtras'
 
 import { dispatch, getState, initialState, StoreState, useInstance } from './store'
+import { readStored, updateStored } from './persist'
 import { isMobile } from 'react-device-detect'
 
 //
 // ─── PARSER ─────────────────────────────────────────────────────────────────────
 //
 
+// The demo or map picked last wins. A demo load holds the signal beginDemoLoad gave it when the user (or the URL) asked
+// for it, before any download or file read, and stops at the next step once the signal is aborted.
+let demoLoad: AbortController | undefined
+let mapRequest = 0
+
+// A pick can take a while to start: a dropped file on a slow disk must be read first, a setup link waits for the page.
+// Each pick is therefore numbered when the user makes it, and lastPick is the newest one that started.
+let picks = 0
+let lastPick = 0
+let sharedSetupPick = 0
+
+// Brings back the map board that a demo load has replaced with its demo's map. A load that supersedes this one takes it
+// over. It is only set while such loads run: restoreBoard, a loaded demo and a map or setup picked meanwhile drop it.
+let heldBoard: (() => void) | undefined
+
+/** Stops the demo load in progress: its download, its parse worker and everything it would still do. */
+const cancelDemoLoad = () => {
+  if (!demoLoad) return
+  demoLoad.abort()
+  demoLoad = undefined
+  getState().downloads.forEach(({ type, status, url }) => {
+    if (type === 'demo' && status === 'loading') dispatch({ type: 'REMOVE_DOWNLOAD', payload: { url } })
+  })
+  if (getState().parser.status === 'loading') dispatch({ type: 'PARSE_DEMO_CANCEL' })
+}
+
+/** Starts a demo load and stops the older one. Pass the signal to the download and to parseDemoAction. */
+export const beginDemoLoad = (pick = ++picks): AbortSignal => {
+  lastPick = pick
+  cancelDemoLoad()
+  mapRequest++ // a map still waiting for its bounds was picked earlier
+  demoLoad = new AbortController()
+  return demoLoad.signal
+}
+
+const reportNoDemoFile = (name = 'The file') =>
+  reportError("Couldn't open this file", `${name} is not a SourceTV demo (.dem).`)
+
 export const onUploadDemoAction = async (files: File[]) => {
   const demoFile: File = files[0]
+  const pick = ++picks
+  let load: AbortSignal | undefined
+  let fileBuffer: ArrayBuffer
+  clearNotice()
 
-  const reader = new FileReader()
+  try {
+    // The header first: a file that is no demo or cannot be read must not stop a load in progress
+    const header = await demoFile.slice(0, DEMO_HEADER_LENGTH).arrayBuffer()
+    if (pick < lastPick) return
+    if (!isDemoFile(header)) return reportNoDemoFile(demoFile.name)
 
-  reader.readAsArrayBuffer(demoFile)
+    load = beginDemoLoad(pick)
+    fileBuffer = await demoFile.arrayBuffer()
+  } catch (error) {
+    if (load?.aborted) return
+    console.error(error)
+    reportError(
+      "Couldn't open this file",
+      `${demoFile.name} could not be read. It may have been moved, or it may still be being written.`
+    )
+    if (load) restoreBoard() // without its header this file has stopped nothing: the board is the running load's
+    return
+  }
 
-  reader.onload = function () {
-    const fileBuffer = reader.result as ArrayBuffer
-    parseDemoAction(fileBuffer)
+  const demo = await openDemoFileAction(fileBuffer, load, { name: demoFile.name, file: demoFile })
+  if (demo) replaceDemoPageUrl()
+}
+
+/** Opens a demo kept in this browser (@utils/recentDemos) where playback was left. */
+export const openRecentDemoAction = async (key: string) => {
+  const load = beginDemoLoad()
+  clearNotice()
+
+  // The one on screen is not loaded again, unless its extras failed, which their notice asks for, or the load that this
+  // click stopped had already ended their parse
+  const { parsedDemo, extrasStatus } = useInstance.getState()
+  const isOnScreen = !!parsedDemo && getDemoBookmarksKey(parsedDemo) === key
+  const hasExtras =
+    extrasStatus === 'ready' || extrasStatus === 'disabled' || isHighlanderExtrasRunning()
+  if (isOnScreen && hasExtras) {
+    toggleUIPanelAction('About', false)
+    const heldTick = getHeldTick(parsedDemo)
+    if (heldTick) goToTickAction(heldTick)
+    return
+  }
+
+  let kept: Awaited<ReturnType<typeof readRecentDemo>>
+  try {
+    kept = await readRecentDemo({ key })
+  } catch (error) {
+    if (load.aborted) return
+    console.error(error)
+    reportError(
+      "Couldn't load this demo",
+      "This browser's copy of the file could not be read. Try again, or reload the page first."
+    )
+    restoreBoard()
+    return
+  }
+  if (load.aborted) return
+  if (!kept) {
+    reportError(
+      "Couldn't load this demo",
+      'This browser no longer has its copy of the file. Open the file or its link again.'
+    )
+    restoreBoard()
+    return
+  }
+
+  // The load that this click stopped has reported the lost extras by now, and they come back with this one
+  if (isOnScreen) useInstance.getState().setExtrasStatus('idle', 0)
+
+  const { recent, file, buffer } = kept
+  const demo = await openDemoFileAction(buffer, load, { name: recent.name, file })
+  if (!demo) return
+
+  replaceDemoPageUrl(recent)
+  if (recent.left) goToTickAction(recent.left.demoTick - demo.startDemoTick)
+}
+
+/** Remembers the map board on screen with its stickers and camera. The returned function brings it back. */
+const rememberBoard = () => {
+  const { scene, playback, bookmarks, drawing } = getState()
+  const camera = useInstance.getState().setupCameraBridge?.capture()
+  return () => {
+    dispatch({
+      type: 'RESTORE_BOARD',
+      payload: { scene, playback, bookmarks, stickerHistory: drawing.stickerHistory },
+    })
+    if (camera) useInstance.getState().setupCameraBridge?.apply(camera)
   }
 }
 
-export const parseDemoAction = async (fileBuffer: ArrayBuffer) => {
+/** Call it when a demo load ends without a demo, but not when it was aborted: the newer pick then decides. */
+export const restoreBoard = () => {
+  heldBoard?.()
+  heldBoard = undefined
+}
+
+/**
+ * Opens a demo file from any source: a drop, the file picker, the sample button or a link. `load` is the signal
+ * beginDemoLoad gave this load. Resolves to undefined when the file cannot be loaded, and the load notice then says
+ * why, or when another demo or map was picked meanwhile. With a `source` the demo is kept for the recents list.
+ */
+export const openDemoFileAction = async (
+  fileBuffer: ArrayBuffer,
+  load: AbortSignal,
+  source?: DemoSource
+) => {
+  if (load.aborted) return undefined
+
+  if (!isDemoFile(fileBuffer)) {
+    reportNoDemoFile()
+    restoreBoard()
+    return undefined
+  }
+
+  // Load the demo's map during the parse instead of after it, as a ?demo= link does. A demo that is already open
+  // stays on screen until the new one has parsed, and a map board comes back when the file cannot be parsed.
+  const map = readDemoMap(fileBuffer)
+  if (map && map !== getState().scene.map && !useInstance.getState().parsedDemo) {
+    await loadEmptySceneMapAction(map, { keepDemoLoad: true, quiet: true, load })
+  }
+
+  try {
+    return await parseDemoAction(fileBuffer, load, source)
+  } catch (error) {
+    if (load.aborted) return undefined
+    console.error(error) // parseDemoAction has set the notice
+    restoreBoard()
+    return undefined
+  }
+}
+
+/** Resolves with the loaded demo, or with undefined when a newer load replaced this one: do not seek then. */
+export const parseDemoAction = async (
+  fileBuffer: ArrayBuffer,
+  load: AbortSignal = beginDemoLoad(),
+  source?: DemoSource
+) => {
+  if (load.aborted) return undefined
+
   // D4: the previous demo's extras must not run beside this base parse
   const previousDemo = useInstance.getState().parsedDemo
   const cancelledExtras = cancelHighlanderExtras()
@@ -67,23 +263,31 @@ export const parseDemoAction = async (fileBuffer: ArrayBuffer) => {
     })
 
     try {
-      await parsedDemo.cache()
+      await parsedDemo.cache(load)
+      if (load.aborted) throw load.reason
     } catch (error) {
-      alert(`Unable to load demo. Please make sure it's a valid SourceTV .dem file.`)
+      if (!load.aborted) {
+        const reason = error instanceof Error ? error.message : String(error)
+        reportError(
+          "Couldn't load this demo",
+          `The file could not be read (${reason}). Make sure it is a SourceTV .dem file. If it is, reload the page and try again.`
+        )
+      }
       throw error
     }
 
-    console.log('%c-------- Demo parsed --------', 'color: blue; font-size: 16px;')
-    console.log(parsedDemo)
-    console.log('%c-----------------------------', 'color: blue; font-size: 16px;')
+    // Plain values only: the browser keeps logged objects alive, and with them the whole demo
+    console.log(`Demo parsed: ${parsedDemo.header.map}, ${parsedDemo.ticks} ticks, ${parsedDemo.entityPlayerMap.size} players`)
 
     dispatch({ type: 'PARSE_DEMO_SUCCESS' })
 
-    await loadSceneFromDemoAction(parsedDemo)
+    await loadSceneFromDemoAction(parsedDemo, load)
+    if (load.aborted) throw load.reason
 
     // The base worker hands the file buffer back (contract 3.2). Take it in every case so a disabled
     // Highlander setting does not keep a copy of the file alive on the parser.
     const returnedBuffer = parsedDemo.takeFileBuffer()
+    if (source) void saveRecentDemo(parsedDemo, source, returnedBuffer)
     const extrasBuffer = wantExtras ? returnedBuffer : undefined
     if (!wantExtras) useInstance.getState().setExtrasStatus('disabled')
     else if (!extrasBuffer) useInstance.getState().setExtrasStatus('error', 100, 'file buffer not returned by the parser')
@@ -94,10 +298,16 @@ export const parseDemoAction = async (fileBuffer: ArrayBuffer) => {
     // The loaded demo stays on screen, but its extras parse was cancelled and its file buffer went with the
     // worker: give it a terminal status, so the notice says why and nothing waits for 'ready'.
     const instance = useInstance.getState()
-    if (cancelledExtras && previousDemo && instance.parsedDemo === previousDemo && instance.extrasStatus === 'loading') {
-      instance.setExtras(undefined)
-      instance.setExtrasStatus('error', 100, 'cancelled by the failed load of another file; reload the demo')
+    if (previousDemo && instance.parsedDemo === previousDemo) {
+      if (cancelledExtras && instance.extrasStatus === 'loading') {
+        instance.setExtras(undefined)
+        instance.setExtrasStatus('error', 100, `cancelled by the ${load.aborted ? '' : 'failed '}load of another file; reload the demo`)
+      } else if (instance.extrasStatus === 'idle') {
+        // openRecentDemoAction was loading this demo again for its extras
+        instance.setExtrasStatus('error', 100, 'the reload of the demo did not finish; try again')
+      }
     }
+    if (load.aborted) return undefined
     dispatch({ type: 'PARSE_DEMO_ERROR', payload: error })
     throw error
   }
@@ -125,13 +335,40 @@ const medianAlivePlayerPosition = (demo: AsyncParser, fraction: number) => {
   }
 }
 
-export const loadSceneFromDemoAction = async (parsedDemo: AsyncParser) => {
+/** World asks for a map only when it changes, so one that failed is asked for again when the user opens it again. */
+const retryFailedMap = (mapName: string) => {
+  const { mapStatus, retryMap } = useInstance.getState()
+  if (mapStatus.state === 'error' && getState().scene.map === mapName) retryMap()
+}
+
+const NO_PROJECTILES: ProjectileReader = {
+  projectileIds: [],
+  getProjectile: () => null,
+  getProjectiles: () => [],
+  getTypeCode: () => 0,
+}
+// React has committed the new scene long before, and no frame callback reads the old demo any more
+const RELEASE_REPLACED_DEMO_MS = 2000
+
+/**
+ * Frees the projectile cache of a demo that has left the screen, 200 to 600 MB when Highlander has not released it
+ * (extras off, skipped, failed or not ready yet). The rest is small enough to wait for a garbage collection.
+ */
+const releaseReplacedDemo = (replaced: AsyncParser | undefined) => {
+  if (!replaced) return
+  setTimeout(() => {
+    if (useInstance.getState().parsedDemo !== replaced) replaced.releaseProjectileCache(NO_PROJECTILES)
+  }, RELEASE_REPLACED_DEMO_MS)
+}
+
+export const loadSceneFromDemoAction = async (parsedDemo: AsyncParser, load?: AbortSignal) => {
   try {
     toggleUIPanelAction('About', false)
     const mapKey = getMapBoundariesKey(parsedDemo.header.map) ?? parsedDemo.header.map
     const savedRtsCenter = getState().settings.scene.rtsCenters[mapKey]
     const boundaryOverrides: Partial<MapBoundaries> = getMapBoundaries(parsedDemo.header.map) ?? {}
     const modelWorldBounds = await fetchMapWorldBounds(parsedDemo.header.map)
+    if (load?.aborted) return
     const sceneBoundaries = { ...boundaryOverrides, ...parsedDemo.world }
     const referenceBoundaryMin = modelWorldBounds?.boundaryMin ?? sceneBoundaries.boundaryMin
     // Camera: saved centre, then the hand-tuned override, then the converter's automatic camera
@@ -150,7 +387,11 @@ export const loadSceneFromDemoAction = async (parsedDemo: AsyncParser) => {
         )
       : medianAlivePlayerPosition(parsedDemo, 0.1) // unsupported map: centre on the players
 
+    heldBoard = undefined
+    leaveRecentDemo()
+
     // Remember to update the non-redux instances!
+    releaseReplacedDemo(useInstance.getState().parsedDemo)
     useInstance.getState().setParsedDemo(parsedDemo)
     cancelHighlanderExtras()
     useInstance.getState().setExtras(undefined)
@@ -159,6 +400,8 @@ export const loadSceneFromDemoAction = async (parsedDemo: AsyncParser) => {
     useInstance.getState().setFocusedObject(undefined)
     useInstance.getState().setLastFocusedPOV(undefined)
     useInstance.getState().setMapCenterPickerActive(false)
+    useInstance.getState().setScoreboardOpen(false)
+    retryFailedMap(parsedDemo.header.map)
 
     dispatch({
       type: 'LOAD_SCENE_FROM_PARSER',
@@ -184,17 +427,37 @@ export const loadSceneFromDemoAction = async (parsedDemo: AsyncParser) => {
         },
       },
     })
+
+    if (getState().ui.activePanels.length === 0) focusMainCanvasIfIdle()
+    // Not awaited: the Highlander extras start once this action resolves
+    void restoreBookmarks(parsedDemo)
   } catch (error) {
     console.error(error)
   }
 }
 
-export const loadEmptySceneMapAction = async (mapName: string) => {
+/**
+ * Shows a map without a demo. `keepDemoLoad`: a map that is not the user's last pick lets a demo load go on. `quiet`:
+ * no notice when the map's data does not load, because the demo load asks for it again. `load`: the demo load that
+ * brings the map with it, which must win over no map the user has picked since.
+ */
+export const loadEmptySceneMapAction = async (
+  mapName: string,
+  { keepDemoLoad = false, quiet = false, load }: { keepDemoLoad?: boolean; quiet?: boolean; load?: AbortSignal } = {}
+) => {
   try {
+    const request = load ? mapRequest : ++mapRequest
+    if (!keepDemoLoad) lastPick = ++picks
     // Try to get world bounds from conversion.json (derived from BSP),
     // then merge with any hardcoded camera/control offsets
     const worldBounds = await fetchMapWorldBounds(mapName)
+    if (request !== mapRequest || load?.aborted) return // a demo or map picked since
     const overrides = getMapBoundaries(mapName)
+    // A map without converted geometry has nothing to place: the default map's bounds only give the camera a start, and
+    // World reports the map as missing (MapNotice)
+    const defaultBoundaries = getMapFolder(mapName)
+      ? null
+      : getMapBoundaries(initialState.scene.map)
 
     const boundaries: MapBoundaries | null = worldBounds
       ? {
@@ -204,18 +467,29 @@ export const loadEmptySceneMapAction = async (mapName: string) => {
           cameraOffset:
             overrides?.cameraOffset ?? worldBounds.camera?.cameraOffset ?? FALLBACK_CAMERA_OFFSET,
         }
-      : overrides
+      : overrides ?? defaultBoundaries
     const mapKey = getMapBoundariesKey(mapName) ?? mapName
     const savedRtsCenter = getState().settings.scene.rtsCenters[mapKey]
     const rtsCenter = savedRtsCenter ?? overrides?.rtsCenter ?? worldBounds?.camera?.rtsCenter
     const boundariesWithCenter = rtsCenter && boundaries ? { ...boundaries, rtsCenter } : boundaries
 
     if (!boundariesWithCenter?.boundaryMin || !boundariesWithCenter?.boundaryMax) {
-      alert('Unable to load map. Could not determine map boundaries.')
+      // Every converted map has a conversion.json, so its request failed; other bounds would misplace the geometry
+      if (quiet) return
+      reportError(
+        "Couldn't load this map",
+        `The data of ${mapName} did not load. Try again, or reload the page.`
+      )
       return
     }
 
+    if (!keepDemoLoad) cancelDemoLoad()
+    // The first load of a chain holds the board, a later one finds only the map of the load before it
+    heldBoard = load ? heldBoard ?? rememberBoard() : undefined
+    leaveRecentDemo()
+
     // Remember to update the non-redux instances!
+    releaseReplacedDemo(useInstance.getState().parsedDemo)
     useInstance.getState().setParsedDemo(undefined)
     cancelHighlanderExtras()
     useInstance.getState().setExtras(undefined)
@@ -224,6 +498,8 @@ export const loadEmptySceneMapAction = async (mapName: string) => {
     useInstance.getState().setFocusedObject(undefined)
     useInstance.getState().setLastFocusedPOV(undefined)
     useInstance.getState().setMapCenterPickerActive(false)
+    useInstance.getState().setScoreboardOpen(false)
+    retryFailedMap(mapName)
 
     dispatch({
       type: 'LOAD_SCENE_FROM_PARSER',
@@ -254,7 +530,8 @@ export const changeControlsModeAction = async (
       // but this action should not be called super frequently so we'll just let it slide.
       const tick = getState().playback.tick
       const demo = useInstance.getState().parsedDemo
-      let playersThisTick = demo!.getPlayersAtTick(tick)
+      if (!demo) return
+      let playersThisTick = demo.getPlayersAtTick(tick)
 
       let actors = getSceneActors(useInstance.getState().threeScene)
 
@@ -291,7 +568,11 @@ export const changeControlsModeAction = async (
       // Player transitioned from RTS to POV
       // So we should go back to the POV of the last person they spectated
       if (focusedObject === undefined) {
-        const entityId = lastFocusedPOV?.userData?.entityId || actors[0]?.userData?.entityId
+        // unless he left the scene since (disconnected, or a seek to before he joined)
+        const lastId = lastFocusedPOV?.userData?.entityId
+        const entityId = actors.some(actor => actor.userData.entityId === lastId)
+          ? lastId
+          : actors[0]?.userData?.entityId
         jumpToPlayerPOVCamera(entityId, { resume: true })
         return
       }
@@ -325,14 +606,29 @@ export const changeControlsModeAction = async (
 let povPicks = 0
 export const getPovPicks = () => povPicks
 
+// Right after a seek the scene still holds the old tick's actors, and React mounts the new ones some frames later
+const ACTOR_MOUNT_FRAMES = 30
+// Every camera jump takes a number, so a POV jump that waits for its actor gives way to a newer one
+let cameraJumps = 0
+
 /** `resume: true` returns to the last POV (RTS or spectator to POV) and does not count as a pick */
 export const jumpToPlayerPOVCamera = async (entityId: number, options: { resume?: boolean } = {}) => {
   try {
-    const actors = getSceneActors(useInstance.getState().threeScene)
+    const jump = ++cameraJumps
+    const demo = useInstance.getState().parsedDemo
+    const findActor = () =>
+      getSceneActors(useInstance.getState().threeScene).find(
+        ({ userData }) => userData.entityId === entityId
+      )
+    const isDrawnNow = () =>
+      !!demo && playersAt(demo, renderTickOf(getState().playback.tick)).byEntity.has(entityId)
 
-    if (actors.length === 0) return null
-
-    const actor = actors.find(({ userData }) => userData.entityId === entityId)
+    let actor = findActor()
+    for (let frame = 0; !actor && frame < ACTOR_MOUNT_FRAMES && isDrawnNow(); frame++) {
+      await new Promise(resolve => requestAnimationFrame(resolve))
+      if (jump !== cameraJumps || useInstance.getState().parsedDemo !== demo) return null
+      actor = findActor()
+    }
 
     if (!actor) return null
 
@@ -348,6 +644,7 @@ export const jumpToPlayerPOVCamera = async (entityId: number, options: { resume?
 
 export const jumpToSpectatorCamera = async () => {
   try {
+    cameraJumps++
     dispatch({ type: 'CHANGE_CONTROLS_MODE', payload: 'spectator' })
 
     useInstance.getState().setFocusedObject(undefined)
@@ -359,6 +656,7 @@ export const jumpToSpectatorCamera = async () => {
 
 export const jumpToRtsCamera = async () => {
   try {
+    cameraJumps++
     dispatch({ type: 'CHANGE_CONTROLS_MODE', payload: 'rts' })
 
     useInstance.getState().setFocusedObject(undefined)
@@ -366,6 +664,12 @@ export const jumpToRtsCamera = async () => {
   } catch (error) {
     console.error(error)
   }
+}
+
+/** The RTS camera back to the map overview. jumpToRtsCamera leaves the view alone when it is on already (debugBridge). */
+export const resetRtsCameraAction = () => {
+  const { controls } = useInstance.getState().threeScene as THREE.Scene & { controls?: any }
+  if (controls?.name === ControlsMode.RTS) controls.reset()
 }
 
 export const changeSceneModeAction = async (mode: SceneMode | 'next') => {
@@ -408,6 +712,8 @@ export const goToTickAction = async (tick: number) => {
 
 export const playbackJumpAction = async (direction: string) => {
   try {
+    if (!useInstance.getState().parsedDemo) return
+
     const PLAYBACK_JUMP_TICK_INCREMENT = 50
     const tick = getState().playback.tick
 
@@ -442,6 +748,8 @@ export const playbackJumpAction = async (direction: string) => {
 
 export const togglePlaybackAction = async (playing = undefined) => {
   try {
+    if (!useInstance.getState().parsedDemo) return
+
     // Use {playing} value if provided - otherwise use the inverse of current value
     const isPlaying = playing !== undefined ? playing : !getState().playback.playing
     const isAtEnd = getState().playback.maxTicks === getState().playback.tick
@@ -461,6 +769,8 @@ export const togglePlaybackAction = async (playing = undefined) => {
 
 export const changePlaySpeedAction = async (speed: 'faster' | 'slower' | number) => {
   try {
+    if (!useInstance.getState().parsedDemo) return
+
     // Provide the option to pass strings "faster" or "slower" as the {speed} param instead
     // which will simply cycle the options as defined in PlaybackPanel
     const currentSpeed = getState().playback.speed
@@ -501,6 +811,8 @@ export const changePlaySpeedAction = async (speed: 'faster' | 'slower' | number)
   }
 }
 
+let forceShowPanelTimer: ReturnType<typeof setTimeout> | undefined
+
 export const forceShowPanelAction = async (forceShowPanel?: boolean) => {
   try {
     if (forceShowPanel === undefined) {
@@ -509,7 +821,9 @@ export const forceShowPanelAction = async (forceShowPanel?: boolean) => {
 
     dispatch({ type: 'FORCE_SHOW_PANEL', payload: forceShowPanel })
 
-    setTimeout(() => dispatch({ type: 'FORCE_SHOW_PANEL', payload: false }), 1500)
+    // One timer: an earlier tap's would hide the panel partway through the next showing
+    clearTimeout(forceShowPanelTimer)
+    forceShowPanelTimer = setTimeout(() => dispatch({ type: 'FORCE_SHOW_PANEL', payload: false }), 1500)
   } catch (error) {
     console.error(error)
   }
@@ -522,23 +836,53 @@ export const forceShowPanelAction = async (forceShowPanel?: boolean) => {
 export const loadSettingsAction = async () => {
   try {
     const defaultSettings = getState().settings
-    const settings = await localForage.getItem<StoreState['settings']>('settings')
+    const settings = await readStored<StoreState['settings']>('settings')
 
     // Always default to untextured on mobile devices because textured scene takes up
     // a lot of memory - and risk the device's browser crashing.
     if (settings && isMobile) {
       settings.scene.mode = SceneMode.UNTEXTURED
     }
+    if (settings?.controls) migrateRtsSettings(settings.controls)
 
-    dispatch({ type: 'LOAD_SETTINGS', payload: { settings: merge(defaultSettings, settings) } })
+    dispatch({
+      type: 'LOAD_SETTINGS',
+      payload: { settings: merge(cloneDeep(defaultSettings), settings) },
+    })
   } catch (error) {
     console.error(error)
   }
 }
 
-export const updateSettingsOptionAction = async (option: string, value: any) => {
+/** `option` is a path like 'ui.showChat', or its keys when one of them can hold a dot. */
+export const updateSettingsOptionAction = async (option: string | string[], value: any) => {
   try {
     dispatch({ type: 'UPDATE_SETTINGS_OPTION', payload: { option, value } })
+
+    updateStored<StoreState['settings']>('settings', stored =>
+      set(stored ?? cloneDeep(getState().settings), option, value)
+    ).catch(console.error)
+  } catch (error) {
+    console.error(error)
+  }
+}
+
+/** Every setting back to its default, except the map centres the user picked by hand. */
+export const resetSettingsAction = async () => {
+  try {
+    const defaultsWith = (rtsCenters: StoreState['settings']['scene']['rtsCenters']) => {
+      const settings = cloneDeep(initialState.settings)
+      settings.scene.rtsCenters = rtsCenters
+      return settings
+    }
+    const { rtsCenters } = getState().settings.scene
+
+    dispatch({ type: 'LOAD_SETTINGS', payload: { settings: defaultsWith(rtsCenters) } })
+    addEventHistoryAction('resetSettings', 'Settings reset')
+
+    updateStored<StoreState['settings']>('settings', stored =>
+      defaultsWith({ ...rtsCenters, ...stored?.scene?.rtsCenters })
+    ).catch(console.error)
   } catch (error) {
     console.error(error)
   }
@@ -573,7 +917,8 @@ export const setSceneRtsCenterAction = async (point: { x: number; y: number; z: 
         )
       : point
 
-    await updateSettingsOptionAction(`scene.rtsCenters.${mapKey}`, settingsCenter)
+    // A workshop map has a dot in its name
+    await updateSettingsOptionAction(['scene', 'rtsCenters', mapKey], settingsCenter)
   } catch (error) {
     console.error(error)
   }
@@ -587,7 +932,7 @@ export const toggleSettingsOptionAction = async (option: string) => {
 
     if (previousValue === undefined) return null
 
-    dispatch({ type: 'UPDATE_SETTINGS_OPTION', payload: { option, value: !previousValue } })
+    await updateSettingsOptionAction(option, !previousValue)
   } catch (error) {
     console.error(error)
   }
@@ -599,10 +944,23 @@ export const toggleSettingsOptionAction = async (option: string) => {
 
 export const loadSetupsAction = async () => {
   try {
-    const setups = await localForage.getItem<SavedSetup[]>('setups')
+    const setups = await readStored<SavedSetup[]>('setups')
     dispatch({ type: 'LOAD_SETUPS', payload: normalizeStoredSetups(setups) })
   } catch (error) {
     console.error(error)
+  }
+}
+
+/** Stores one change to the setups, then shows the stored list, which may hold setups saved in other tabs. */
+const persistSetups = async (change: (setups: SavedSetup[]) => SavedSetup[]) => {
+  try {
+    const stored = await updateStored<SavedSetup[]>('setups', stored =>
+      change(Array.isArray(stored) ? stored.filter(Boolean) : [])
+    )
+    dispatch({ type: 'LOAD_SETUPS', payload: normalizeStoredSetups(stored) })
+  } catch (error) {
+    console.error(error)
+    addEventHistoryAction('setupsNotStored', 'Setups could not be stored in this browser')
   }
 }
 
@@ -625,10 +983,17 @@ export const bootstrapSharedSetupFromHashAction = async () => {
       return null
     }
 
+    sharedSetupPick = ++picks
     dispatch({ type: 'SET_PENDING_SHARED_SETUP', payload: setup })
     dispatch({ type: 'SET_SETUP_DRAFT_NAME', payload: setup.name })
-    dispatch({ type: 'SET_UI_PANEL_INACTIVE', payload: { name: UIPanelType.ABOUT } })
-    dispatch({ type: 'SET_UI_PANEL_ACTIVE', payload: { name: UIPanelType.SETUPS } })
+    // The link may be opened while any panel is open, and two open panels cover each other
+    Object.values(UIPanelType).forEach(name =>
+      dispatch({ type: 'SET_UI_PANEL_INACTIVE', payload: { name } })
+    )
+    // Below this width (useIsMobile) the panel is a sheet that covers the board
+    if (window.innerWidth >= 768) {
+      dispatch({ type: 'SET_UI_PANEL_ACTIVE', payload: { name: UIPanelType.SETUPS } })
+    }
     return setup
   } catch (error) {
     console.error(error)
@@ -662,6 +1027,7 @@ export const captureCurrentSetupAction = async (name: string): Promise<SavedSetu
       version: SETUP_STORAGE_VERSION,
       name: trimmedName,
       map: getState().scene.map,
+      origin: getState().scene.bounds.min.toArray(),
       camera: cloneSetupCamera(camera),
       stickers: cloneSetupStickers(getState().drawing.stickerHistory.present),
       createdAt: timestamp,
@@ -679,6 +1045,7 @@ export const saveCurrentSetupAction = async (name = getState().setups.draftName)
     if (!setup) return null
 
     dispatch({ type: 'SAVE_SETUP', payload: setup })
+    void persistSetups(setups => upsertSetup(setups, setup))
     addEventHistoryAction('saveSetup', setup.name)
     return setup
   } catch (error) {
@@ -695,15 +1062,12 @@ export const renameSetupAction = async (id: string, name: string) => {
     const existingSetup = getSetupById(id)
     if (!existingSetup) return null
 
+    const change = { id, name: trimmedName, updatedAt: Date.now() }
     dispatch({
       type: 'RENAME_SETUP',
-      payload: {
-        id,
-        name: trimmedName,
-        previousName: existingSetup.name,
-        updatedAt: Date.now(),
-      },
+      payload: { ...change, previousName: existingSetup.name },
     })
+    void persistSetups(setups => renameSetup(setups, change))
 
     addEventHistoryAction('renameSetup', trimmedName)
     return trimmedName
@@ -721,16 +1085,17 @@ export const updateSetupFromCurrentAction = async (id: string) => {
     const camera = useInstance.getState().setupCameraBridge?.capture()
     if (!camera) return null
 
-    const nextSetup: SavedSetup & { previousName: string } = {
+    const nextSetup: SavedSetup = {
       ...existingSetup,
-      previousName: existingSetup.name,
       map: getState().scene.map,
+      origin: getState().scene.bounds.min.toArray(),
       camera: cloneSetupCamera(camera),
       stickers: cloneSetupStickers(getState().drawing.stickerHistory.present),
       updatedAt: Date.now(),
     }
 
     dispatch({ type: 'UPDATE_SETUP', payload: nextSetup })
+    void persistSetups(setups => upsertSetup(setups, nextSetup))
     addEventHistoryAction('updateSetup', existingSetup.name)
     return nextSetup
   } catch (error) {
@@ -745,6 +1110,7 @@ export const deleteSetupAction = async (id: string) => {
     if (!existingSetup) return
 
     dispatch({ type: 'DELETE_SETUP', payload: id })
+    void persistSetups(setups => removeSetup(setups, id))
     addEventHistoryAction('deleteSetup', existingSetup.name)
   } catch (error) {
     console.error(error)
@@ -762,22 +1128,37 @@ export const applySetupAction = async (
       return false
     }
 
+    clearNotice()
+
     const currentMap = getState().scene.map
     const parsedDemo = useInstance.getState().parsedDemo
+    // The page's own URL can name a setup and a demo: the setup shows while the demo loads
+    const keepDemoLoad = options.fromShared && sharedSetupPick < lastPick
 
     if (parsedDemo || currentMap !== setup.map) {
-      await loadEmptySceneMapAction(setup.map)
+      await loadEmptySceneMapAction(setup.map, { keepDemoLoad })
+
+      // Not loaded: the scene on screen is still the one from before, and the setup does not belong on it
+      if (useInstance.getState().parsedDemo || getState().scene.map !== setup.map) {
+        dispatch({ type: 'CLEAR_PENDING_SHARED_SETUP' })
+        return false
+      }
+    } else {
+      mapRequest++
+      heldBoard = undefined
+      if (!keepDemoLoad) {
+        lastPick = ++picks
+        cancelDemoLoad()
+      }
     }
 
-    dispatch({
-      type: 'APPLY_SETUP_STICKERS',
-      payload: {
-        stickers: cloneSetupStickers(setup.stickers),
-        name: setup.name,
-      },
-    })
-    setupCameraBridge.apply(cloneSetupCamera(setup.camera))
+    const { camera, stickers } = getSetupInScene(setup, getState().scene.bounds.min)
+
+    dispatch({ type: 'APPLY_SETUP_STICKERS', payload: { stickers, name: setup.name } })
+    setupCameraBridge.apply(camera)
     dispatch({ type: 'CLEAR_PENDING_SHARED_SETUP' })
+    // A shared one is what the address bar names
+    if (!options.fromShared) replaceDemoPageUrl()
 
     addEventHistoryAction(options.fromShared ? 'loadSharedSetup' : 'loadSetup', setup.name)
     return true
@@ -840,6 +1221,52 @@ export const popUIPanelAction = async () => {
   }
 }
 
+export const setSettingsTabAction = async (tab: SettingsTab) => {
+  try {
+    dispatch({ type: 'SET_SETTINGS_TAB', payload: tab })
+  } catch (error) {
+    console.error(error)
+  }
+}
+
+/** Opens the settings on the Keys tab, or closes them when that is what they show. */
+export const toggleShortcutsAction = async () => {
+  try {
+    const { activePanels, settingsTab, keysShown, hudHidden } = getState().ui
+    const isShowing =
+      !hudHidden &&
+      activePanels.includes(UIPanelType.SETTINGS) &&
+      (keysShown || settingsTab === 'keys')
+
+    if (isShowing) {
+      dispatch({ type: 'SET_UI_PANEL_INACTIVE', payload: { name: UIPanelType.SETTINGS } })
+      return
+    }
+
+    // The spectator camera holds the cursor that scrolls the list
+    releasePointerLock()
+    // The brush's canvas lies over every panel
+    if (getState().drawing.enabled) toggleUIDrawingAction(false)
+
+    without(activePanels, UIPanelType.SETTINGS).forEach(name =>
+      dispatch({ type: 'SET_UI_PANEL_INACTIVE', payload: { name } })
+    )
+    dispatch({ type: 'SET_UI_PANEL_ACTIVE', payload: { name: UIPanelType.SETTINGS, keys: true } })
+  } catch (error) {
+    console.error(error)
+  }
+}
+
+export const setHudHiddenAction = async (hidden: boolean) => {
+  try {
+    // Tab still opens the scoreboard over a hidden HUD, so one that a click left open has to close
+    if (hidden) useInstance.getState().setScoreboardOpen(false)
+    dispatch({ type: 'SET_HUD_HIDDEN', payload: hidden })
+  } catch (error) {
+    console.error(error)
+  }
+}
+
 //
 // ─── DRAWING ────────────────────────────────────────────────────────────────────
 //
@@ -850,9 +1277,8 @@ export const toggleUIDrawingAction = async (active?: boolean) => {
     const isActive = active !== undefined ? active : !getState().drawing.enabled
 
     if (isActive) {
-      if (document.pointerLockElement && getState().drawing.tool === DrawingTool.STICKERS) {
-        document.exitPointerLock()
-      }
+      // The brush needs the cursor the spectator camera holds
+      releasePointerLock()
 
       dispatch({ type: 'SET_DRAWING_ACTIVE' })
     } else {
@@ -872,9 +1298,7 @@ export const toggleUIDrawingAction = async (active?: boolean) => {
 
 export const setDrawingToolAction = async (tool: DrawingTool) => {
   try {
-    if (tool === DrawingTool.STICKERS && document.pointerLockElement) {
-      document.exitPointerLock()
-    }
+    if (tool === DrawingTool.STICKERS) releasePointerLock()
 
     dispatch({ type: 'SET_DRAWING_TOOL', payload: tool })
   } catch (error) {
@@ -900,9 +1324,7 @@ export const setDrawingBrushRadiusAction = async (radius: number) => {
 
 export const setStickersPanelOpenAction = async (open: boolean) => {
   try {
-    if (open && document.pointerLockElement) {
-      document.exitPointerLock()
-    }
+    if (open) releasePointerLock()
 
     dispatch({ type: 'SET_STICKERS_PANEL_OPEN', payload: open })
   } catch (error) {
@@ -1005,16 +1427,49 @@ export const redoStickersAction = async () => {
 // ─── BOOKMARKS ──────────────────────────────────────────────────────────────────
 //
 
+// Kept per demo under the storage key 'bookmarks'. Without a demo they last as long as the scene.
+
+const restoreBookmarks = async (demo: AsyncParser) => {
+  try {
+    const saved = await readStored<SavedBookmarks>('bookmarks')
+    if (useInstance.getState().parsedDemo !== demo) return
+
+    const { maxTicks } = getState().playback
+    const ticks = (saved?.[getDemoBookmarksKey(demo)]?.demoTicks ?? [])
+      .map(demoTick => demoTick - demo.startDemoTick)
+      .filter(tick => tick >= 1 && tick <= maxTicks)
+    if (ticks.length > 0) dispatch({ type: 'RESTORE_BOOKMARKS', payload: ticks })
+  } catch (error) {
+    console.error(error)
+  }
+}
+
+const persistBookmarks = (
+  change: (demoTicks: number[], toDemoTick: (tick: number) => number) => number[]
+) => {
+  const demo = useInstance.getState().parsedDemo
+  if (!demo) return
+
+  const { startDemoTick } = demo
+  const saveAs = { key: getDemoBookmarksKey(demo), map: demo.header.map }
+  updateStored<SavedBookmarks>('bookmarks', saved =>
+    changeSavedBookmarks(saved, saveAs, demoTicks => change(demoTicks, tick => tick + startDemoTick))
+  ).catch(console.error)
+}
+
 export const toggleBookmarkAction = async (tick?: number) => {
   try {
+    if (!useInstance.getState().parsedDemo) return
+
     const currentTick = tick ?? getState().playback.tick
     const bookmarks = getState().bookmarks
 
     if (bookmarks.includes(currentTick)) {
-      dispatch({ type: 'REMOVE_BOOKMARK', payload: currentTick })
+      removeBookmarkAction(currentTick)
       addEventHistoryAction('removeBookmark', `Tick ${currentTick}`)
     } else {
       dispatch({ type: 'ADD_BOOKMARK', payload: currentTick })
+      persistBookmarks((demoTicks, toDemoTick) => union(demoTicks, [toDemoTick(currentTick)]))
       addEventHistoryAction('addBookmark', `Tick ${currentTick}`)
     }
   } catch (error) {
@@ -1025,6 +1480,7 @@ export const toggleBookmarkAction = async (tick?: number) => {
 export const removeBookmarkAction = async (tick: number) => {
   try {
     dispatch({ type: 'REMOVE_BOOKMARK', payload: tick })
+    persistBookmarks((demoTicks, toDemoTick) => without(demoTicks, toDemoTick(tick)))
   } catch (error) {
     console.error(error)
   }
@@ -1033,7 +1489,8 @@ export const removeBookmarkAction = async (tick: number) => {
 export const clearBookmarksAction = async () => {
   try {
     dispatch({ type: 'CLEAR_BOOKMARKS' })
-    addEventHistoryAction('clearBookmarks')
+    persistBookmarks(() => [])
+    addEventHistoryAction('clearBookmarks', 'Bookmarks cleared')
   } catch (error) {
     console.error(error)
   }
@@ -1068,9 +1525,13 @@ export const addDownloadAction = async ({
 
 export const updateDownloadAction = async (
   url: string,
-  { progress, size }: Pick<Download, 'progress' | 'size'>
+  { progress, size, received }: Pick<Download, 'progress' | 'size' | 'received'>
 ) => {
   try {
+    if (received) {
+      dispatch({ type: 'UPDATE_DOWNLOAD', payload: { url, received } })
+    }
+
     if (size) {
       dispatch({ type: 'UPDATE_DOWNLOAD', payload: { url, size } })
     }
@@ -1084,6 +1545,47 @@ export const updateDownloadAction = async (
     }
   } catch (error) {
     console.error(error)
+  }
+}
+
+/**
+ * Ends a download. Call it on success and on failure: without a Content-Length the progress never reaches 100.
+ * An url without an entry is ignored.
+ */
+export const finishDownloadAction = (url: string, status: 'success' | 'error' = 'success') => {
+  dispatch({
+    type: 'UPDATE_DOWNLOAD',
+    payload: { url, status, ...(status === 'success' ? { progress: 100 } : {}) },
+  })
+}
+
+/** Downloads a file with its progress in the downloads overlay. Rejects with the axios error. */
+export const downloadFileAction = async (
+  download: Pick<Download, 'type' | 'name' | 'url'>,
+  signal?: AbortSignal
+): Promise<ArrayBuffer> => {
+  const { url } = download
+  await addDownloadAction(download)
+  try {
+    // XHR (axios) rather than fetch and a reader: joining the chunks would hold a large demo in memory twice
+    const { data } = await axios.get<ArrayBuffer>(url, {
+      responseType: 'arraybuffer',
+      withCredentials: false,
+      signal,
+      onDownloadProgress: event => {
+        updateDownloadAction(url, {
+          progress: event.progress ? event.progress * 100 : 0,
+          size: event.total,
+          received: event.total ? undefined : event.loaded,
+        })
+      },
+    })
+    finishDownloadAction(url)
+    return data
+  } catch (error) {
+    // cancelDemoLoad has removed an aborted entry, and a new download of the same file may already show there
+    if (!signal?.aborted) finishDownloadAction(url, 'error')
+    throw error
   }
 }
 

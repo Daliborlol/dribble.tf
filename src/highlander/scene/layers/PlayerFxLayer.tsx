@@ -7,6 +7,7 @@ import React, { useEffect, useMemo, useRef } from 'react'
 import { createPortal, useFrame } from '@react-three/fiber'
 
 import { useExtras, useHlSetting } from '@highlander/extras/hooks'
+import { plateSkipsWrites } from '@highlander/perf/nameplates'
 import { actorAt } from '@highlander/players/actorState'
 import { FxFrameCache } from '@highlander/players/frameContext'
 import type { OverlayState } from '@highlander/players/fxState'
@@ -37,14 +38,15 @@ const ActorOverlay = React.memo(({ handles, frameCache }: ActorOverlayProps) => 
   useFrame(() => {
     const ctx = frameCache.get()
     if (!ctx) {
-      rig.update(null, 0)
+      rig.update(null, 0, false)
       return
     }
     if (cached.current.version !== ctx.version) {
       const at = actorAt(ctx, entityId, ctx.tick, false)
       cached.current = { version: ctx.version, overlays: at && at.drawn ? at.overlays : null }
     }
-    rig.update(cached.current.overlays, ctx.tickF)
+    // Hovering shows and hides a plate within a tick. The declutter pass (priority -1) has already run in this frame
+    rig.update(cached.current.overlays, ctx.tickF, !plateSkipsWrites(entityId))
   })
 
   return createPortal(<primitive object={rig.group} dispose={null} />, handles.group)

@@ -10,6 +10,8 @@
 import * as THREE from 'three'
 import type { Material, Object3D, Texture, WebGLRenderer } from 'three'
 
+import { NEUTRAL } from '@highlander/constants'
+
 import { loadPackItem, releaseAssetItem } from './items'
 import { assetPackFile, getAssetPackState } from './pack'
 import type { AssetPackManifestItem } from './types'
@@ -130,7 +132,17 @@ function finishTexture(texture: Texture, item: PackTextureItem, renderer: WebGLR
 
 async function loadDds(url: string, item: PackTextureItem, renderer: WebGLRenderer): Promise<Texture> {
   const loader = await getDdsLoader()
-  const texture = (await loader.loadAsync(url)) as THREE.CompressedTexture
+  // Parsed here, not by loader.loadAsync: that one never settles on a truncated file and answers HTML with an empty
+  // texture, which throws in every draw.
+  const buffer = (await new THREE.FileLoader().setResponseType('arraybuffer').loadAsync(url)) as ArrayBuffer
+  const dds = loader.parse(buffer, true)
+  if (!dds.mipmaps.length || !dds.format) throw new Error('not a DDS file')
+  const texture = new THREE.CompressedTexture(
+    dds.mipmaps as ImageData[],
+    dds.width,
+    dds.height,
+    dds.format as THREE.CompressedPixelFormat
+  )
   // DDSLoader maps every DXT1 to the RGB format and drops the 1-bit alpha (contract 4.6).
   if (item.oneBitAlpha && texture.format === THREE.RGB_S3TC_DXT1_Format)
     texture.format = THREE.RGBA_S3TC_DXT1_Format
@@ -267,8 +279,8 @@ export interface PackTextureBinding {
 /**
  * Binds the pack textures of every mesh material under `root` that carries `userData.dribble.texture`: `map`,
  * `colorSpace` (on the texture), `channel` and the alpha rule; `needsUpdate`. Resolves once every texture loaded
- * or failed; a failed one leaves that material as it was. The caller then runs warmUpObject (4.3) and only then
- * shows the object; `release()` releases every key this call acquired.
+ * or failed; a failed one leaves that material as it was, in the texture's flat colour. The caller then runs
+ * warmUpObject (4.3) and only then shows the object; `release()` releases every key this call acquired.
  */
 export async function bindPackTextures(
   root: Object3D,
@@ -298,6 +310,8 @@ export async function bindPackTextures(
     const texture = textures[i]
     if (!texture) {
       failed++
+      // The flat colour is that of skin 0, so BLU would look RED: neutral says nothing about the team
+      if (job.key !== job.record.key.toLowerCase()) job.material.color?.set(NEUTRAL)
       return
     }
     job.material.map = packTextureForChannel(texture, job.record.uv ?? 0)

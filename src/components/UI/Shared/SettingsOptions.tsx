@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { clamp } from 'lodash'
 
 import { cn } from '@utils/styling'
@@ -42,6 +42,23 @@ export const Option = ({
 )
 
 //
+// ─── SECTION TITLE ──────────────────────────────────────────────────────────────
+//
+
+export const SectionTitle = ({
+  keyCode,
+  children,
+}: {
+  keyCode?: string
+  children: React.ReactNode
+}) => (
+  <div className="mb-4 mt-10 text-xs font-black uppercase first:mt-0">
+    <span className="opacity-60">{children}</span>
+    {!!keyCode && <kbd className="ml-2 font-normal">{keyCode}</kbd>}
+  </div>
+)
+
+//
 // ─── SLIDER OPTION ──────────────────────────────────────────────────────────────
 //
 
@@ -70,6 +87,8 @@ export const SliderOption = ({
   // callback when appropriate (i.e. enter / up / down / blurred)
   const [val, setVal] = useState(value)
   const inputFields = { min: min, max: max, step: step }
+  // The browser steps the number after the keydown, so an arrow applies the value in onChange
+  const isStepping = useRef(false)
 
   useEffect(() => {
     setVal(value)
@@ -84,7 +103,7 @@ export const SliderOption = ({
     <Option label={label} keyCode={keyCode} leftClass="w-5/12" rightClass="w-7/12">
       <input
         type="range"
-        className="slider h-[2px] flex-1 cursor-pointer rounded-md bg-white/30 outline-offset-4 [-webkit-appearance:none]"
+        className="slider h-[2px] min-w-0 flex-1 cursor-pointer rounded-md bg-white/30 outline-offset-4 [-webkit-appearance:none]"
         value={val}
         onChange={({ target }) => callback(Number(target.value))}
         {...inputFields}
@@ -96,13 +115,15 @@ export const SliderOption = ({
           inputClassName
         )}
         value={val}
-        onChange={({ target }) => setVal(Number(target.value))}
+        onChange={({ target }) =>
+          isStepping.current ? callback(Number(target.value)) : setVal(Number(target.value))
+        }
         onBlur={() => callback(val)}
         onKeyDown={({ key }) => {
           if (key === 'Enter') callback(val)
-          if (key === 'ArrowUp') callback(val)
-          if (key === 'ArrowDown') callback(val)
+          isStepping.current = key === 'ArrowUp' || key === 'ArrowDown'
         }}
+        onKeyUp={() => (isStepping.current = false)}
         {...inputFields}
       />
     </Option>
@@ -127,7 +148,7 @@ export const ToggleOption = ({ label, keyCode, checked, disabled, onChange }: To
   }
 
   return (
-    <Option label={label} keyCode={keyCode} onClickLabel={callback}>
+    <Option label={label} keyCode={keyCode} onClickLabel={disabled ? undefined : callback}>
       <input
         type="checkbox"
         className="h-4 w-4"

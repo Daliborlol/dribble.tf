@@ -72,6 +72,33 @@ html {
   }
 }
 
+// Phones get larger controls from the mobile branches (useIsMobile), which are sized in rem: at the 8 px that the
+// clamp gives them a 44 px button was 22 px.
+@media screen and (max-width: 767.98px) {
+  html {
+    font-size: 14px;
+  }
+}
+
+// The viewer fills the visible screen and every panel scrolls itself: the document never scrolls (a panel that
+// reached past the bottom gave it scrollbars, and Space and the arrows scrolled it) and does not rubber-band on iOS.
+// Without dvh the viewer is 100vh tall, and a phone has to scroll to its bottom.
+@supports (height: 100dvh) {
+  html,
+  body {
+    height: 100%;
+    overflow: hidden;
+    overscroll-behavior: none;
+  }
+}
+
+// A long press or a missed camera grab on the scene selected the text around it
+#main-canvas {
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+}
+
 pre,
 code,
 kbd,
@@ -110,6 +137,14 @@ input::-webkit-inner-spin-button {
 /* Disable number input arrows - Firefox */
 input[type='number'] {
   -moz-appearance: textfield;
+}
+
+// Key U (HudHidden): every layer but the notices, the crosshair, the drawing and the scoreboard, which carry hud-keep.
+// The brush toolbar sets its own visibility.
+[data-hud-hidden] .ui-layer:not(.hud-keep),
+[data-hud-hidden] .hud-part,
+[data-hud-hidden] [data-radix-popper-content-wrapper] {
+  visibility: hidden !important;
 }
 
 // as/tflook view.autoHideControls: ControlsAutoHide sets data-hl-idle on .ui-layers while playing and idle

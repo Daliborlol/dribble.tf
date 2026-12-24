@@ -33,7 +33,7 @@ export const BookmarksPanel = () => {
 
   return (
     <div className="flex items-start">
-      <TogglePanelButton onClick={toggleUIPanel}>
+      <TogglePanelButton label="Bookmarks" active={isOpen} onClick={toggleUIPanel}>
         <BsBookmarkFillIcon />
       </TogglePanelButton>
 
@@ -54,7 +54,7 @@ export const BookmarksPanel = () => {
             )}
           </div>
 
-          <div className="max-h-[60vh] overflow-y-auto">
+          <div className="max-h-[min(60vh,calc(100vh-19rem))] overflow-y-auto">
             {bookmarks.length === 0 ? (
               <div className="py-4 text-center text-xs text-white/40">
                 No bookmarks yet. Press <kbd className="mx-1">B</kbd> to bookmark current tick.
@@ -83,6 +83,7 @@ export const BookmarksPanel = () => {
                       e.stopPropagation()
                       removeBookmarkAction(bookmarkTick)
                     }}
+                    aria-label="Remove bookmark"
                   >
                     <FaTrashIcon className="h-3 w-3" />
                   </button>

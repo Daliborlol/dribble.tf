@@ -48,7 +48,7 @@ import {
   sampleMover,
   type MoverSample,
 } from './movers'
-import { getActiveKits, getMovingDrawn, getMovingNearPov, getPackPickupsDrawn, kitSurfaceOptions, povEyePosition } from './Pickups'
+import { getActiveKits, getMovingDrawn, getMovingNearPov, getPackPickupsDrawn, kitSurfaceOptions, povEyePosition } from './PickupItems'
 import {
   PICKUP_KIND_NAMES,
   PICKUP_SIZE_NAMES,

@@ -46,7 +46,8 @@ export const HudLayout = (props: HudLayoutProps) => {
   if (!enabled) {
     return (
       <>
-        <div className="ui-layer m-4 items-start justify-end">
+        {/* on phones the toolbar row fills the top edge */}
+        <div className="ui-layer m-4 items-start justify-end max-md:mt-16">
           <div className="flex flex-col items-end gap-2">
             {demo && <TickKillfeed parser={demo} />}
           </div>

@@ -7,11 +7,18 @@ import * as SkeletonUtils from 'three/addons/utils/SkeletonUtils.js'
 
 import { CachedProjectile } from '@components/Analyse/Data/ProjectileCache'
 import type { AsyncParser } from '@components/Analyse/Data/AsyncParser'
+import { ErrorBoundary } from '@components/Misc/ErrorBoundary'
 import { useStore, useInstance, getState } from '@zus/store'
-import { renderTickOf, useRenderTick } from '@utils/tickData'
+import { MAX_FRAME_MS, renderTickOf, useRenderTick } from '@utils/tickData'
 
 import { TEAM_MAP } from '@constants/mappings'
-import { objCoordsToVector3, eulerizeVector, createStaleFrameGuard, guardedLerpProgress } from '@utils/geometry'
+import {
+  angleVectorsFromSourceAnglesDeg,
+  createStaleFrameGuard,
+  degreesToRadians,
+  guardedLerpProgress,
+  objCoordsToVector3,
+} from '@utils/geometry'
 import { getAsset } from '@utils/misc'
 
 import { NEUTRAL, TEAM_FX, teamKey } from '@highlander/constants'
@@ -19,7 +26,7 @@ import { getHlSetting, useExtras, useHlSetting } from '@highlander/extras/hooks'
 import type { HighlanderExtras } from '@highlander/extras/types'
 import { packParticlesDrawing } from '@highlander/combat/packParticles'
 import { CRIT_GLOW_RADIUS, CRIT_GLOW_SOFTNESS, critGlowOpacity, DEFLECT_RING_RADIUS } from '@highlander/combat/combatData'
-import { FxInstances, makeFxMaterial, pixelScaleOf, RibbonBatch } from '@highlander/combat/fx'
+import { cylinderX, FxInstances, makeFxMaterial, pixelScaleOf, RibbonBatch } from '@highlander/combat/fx'
 import { baseRecord, pointList, recordingEnabled, resetRecord } from '@highlander/combat/frameRecord'
 import { landedPoseAt } from '@highlander/combat/landing'
 import {
@@ -32,6 +39,7 @@ import {
   projectilesDrawnAt,
   projectilesDrawnIn,
   projectileTeamAt,
+  quatForwardX,
   quatLookBack,
 } from '@highlander/combat/projectileData'
 import { getProjectileSource } from '@highlander/combat/projectileSource'
@@ -61,6 +69,10 @@ import '@highlander/memory/projectileMemory'
 //
 
 const TELEPORT_LERP_DISTANCE = 4096
+// A step of more ticks than these is a seek: what one frame may advance in playback (forwardStepLimit), and always less
+// than the 50 the seek buttons step
+const MIN_FORWARD_STEP_LIMIT = 12
+const MAX_FORWARD_STEP_LIMIT = 49
 const PROJECTILE_POSITION_SMOOTH_SECONDS = 0.05
 const PROJECTILE_ROTATION_SMOOTH_SECONDS = 0.08
 const EXPLOSION_DURATION_MS = 200
@@ -121,6 +133,29 @@ function interpolatePosition(
 }
 
 //
+// ─── ORIENTATION OF THE LEGACY PATH ─────────────────────────────────────────────
+//
+
+/** A rocket along its flight to the next sample, or along its networked angles when that is the same or no flight. */
+function rocketQuaternion({ position, positionNext, rotation }: InterpolatedProjectile): THREE.Quaternion {
+  const direction = objCoordsToVector3(positionNext).sub(position)
+  const length = direction.length()
+  if (length < 0.001 || length > TELEPORT_LERP_DISTANCE) {
+    direction.copy(angleVectorsFromSourceAnglesDeg({ pitch: rotation.x, yaw: rotation.y }).forward)
+  }
+  return quatLookBack(direction.normalize(), new THREE.Quaternion())
+}
+
+/** The pipe and sticky GLBs are Y-up exports: their x, y and z are y, z and x of the Source model. */
+const GRENADE_MODEL_BASIS = new THREE.Quaternion(0.5, 0.5, 0.5, 0.5)
+
+/** Orientation of a pipe or sticky from its networked QAngle (degrees; x pitch, y yaw, z roll). */
+function grenadeQuaternion(angles: { x: number; y: number; z: number }): THREE.Quaternion {
+  const euler = new THREE.Euler(degreesToRadians(angles.z), degreesToRadians(angles.x), degreesToRadians(angles.y), 'ZYX')
+  return new THREE.Quaternion().setFromEuler(euler).multiply(GRENADE_MODEL_BASIS)
+}
+
+//
 // ─── PROJECTILE MODEL ───────────────────────────────────────────────────────────
 //
 
@@ -144,9 +179,11 @@ export interface ProjectileModelProps {
   backface?: boolean
 }
 
+const projectileModelUrl = (type: string, team: string) =>
+  getAsset(`/models/projectiles/${normalizeProjectileModelKey(type, team)}.glb`)
+
 export const ProjectileModel = (props: ProjectileModelProps) => {
-  const modelKey = normalizeProjectileModelKey(props.type, props.team)
-  const model = getAsset(`/models/projectiles/${modelKey}.glb`)
+  const model = projectileModelUrl(props.type, props.team)
   const gltf = useGLTF(model, true)
 
   // One clone per loaded model. A projectile component stays mounted when its entity id passes to a projectile of
@@ -185,6 +222,43 @@ function fallbackMaterial(color: string): THREE.MeshBasicMaterial {
 const ProjectileFallback = ({ color = TRAIL_FALLBACK_COLOR }: { color?: string }) => (
   <mesh geometry={fallbackGeometry} material={fallbackMaterial(color)} />
 )
+
+// A failed model file leaves its projectiles as plain spheres. The loader's cache keeps the failure for this time,
+// or each new rocket would ask for the file again. After it new projectiles ask, and those still there by themselves.
+const MODEL_RETRY_MS = 3000
+const MODEL_RETRY_DELAYS = [MODEL_RETRY_MS, 10000, 30000, 60000]
+const failedModels = new Map<string, ReturnType<typeof setTimeout>>()
+
+function keepFailedModel(url: string) {
+  if (failedModels.has(url)) return
+  failedModels.set(url, setTimeout(() => dropFailedModel(url), MODEL_RETRY_MS))
+}
+
+function dropFailedModel(url: string) {
+  // Another projectile may have asked again since: its request or its model stays
+  if (!failedModels.has(url)) return
+  clearTimeout(failedModels.get(url))
+  failedModels.delete(url)
+  useGLTF.clear(url)
+}
+
+const ProjectileBody = ({ color, ...model }: ProjectileModelProps & { color?: string }) => {
+  const url = projectileModelUrl(model.type, model.team)
+  return (
+    <ErrorBoundary
+      key={url}
+      name={`${model.type} model`}
+      fallback={<ProjectileFallback color={color} />}
+      retryDelays={MODEL_RETRY_DELAYS}
+      onError={() => keepFailedModel(url)}
+      onRetry={() => dropFailedModel(url)}
+    >
+      <Suspense fallback={<ProjectileFallback color={color} />}>
+        <ProjectileModel {...model} />
+      </Suspense>
+    </ErrorBoundary>
+  )
+}
 
 //
 // ─── INTERPOLATED PROJECTILE ────────────────────────────────────────────────────
@@ -613,7 +687,7 @@ let nextEffectId = 0
  * Draws the base cache projectiles. Once the Highlander extras are ready (and Highlander is on), positions,
  * orientation, trails, smoke, crit glows and deflect rings come from the extras samples, so nothing depends on
  * wall-clock time (contract D12/D13, section 5 F3 edits 1 to 4). Until then, or with Highlander off, the legacy
- * smoothed path below runs unchanged.
+ * smoothed path below runs.
  */
 /** The base projectile rows of a render tick with their next-tick samples (Projectiles.tsx reads only those). */
 function interpolatedProjectilesAt(demo: AsyncParser, tick: number): InterpolatedProjectile[] {
@@ -654,6 +728,13 @@ export const Projectiles = ({ intervalPerTick }: { intervalPerTick: number }) =>
   return <TickLegacyProjectiles demo={demo} intervalPerTick={intervalPerTick} explosions={explosions} />
 }
 
+/** The most ticks a step forward may have to count as playback: those of its longest frame at the current speed. */
+const forwardStepLimit = (intervalPerTick: number) => {
+  const { playing, speed } = getState().playback
+  const longestFrame = playing ? Math.ceil((MAX_FRAME_MS * speed) / (1000 * intervalPerTick)) : 0
+  return THREE.MathUtils.clamp(longestFrame, MIN_FORWARD_STEP_LIMIT, MAX_FORWARD_STEP_LIMIT)
+}
+
 const LegacyProjectiles = (props: ProjectilesProps & { explosions: boolean }) => {
   const { projectiles = [], tick, intervalPerTick, explosions: explosionsEnabled } = props
 
@@ -666,7 +747,7 @@ const LegacyProjectiles = (props: ProjectilesProps & { explosions: boolean }) =>
     const currentIds = new Set(projectiles.map(p => p.entityId))
     const tickChanged = tick !== prevTick.current
     const tickDelta = tick - prevTick.current
-    const isForwardStep = tickChanged && tickDelta >= 1 && tickDelta <= 3
+    const isForwardStep = tickChanged && tickDelta >= 1 && tickDelta <= forwardStepLimit(intervalPerTick)
     const isScrubbedOrJumped = tickChanged && !isForwardStep
     const now = performance.now()
 
@@ -844,20 +925,12 @@ export interface BaseProjectileProps extends InterpolatedProjectile {
 
 export const RocketProjectile = (props: BaseProjectileProps) => {
   const ref = useRef<THREE.Group>(null)
-  const prevLookAtPosition = useRef<THREE.Vector3>(objCoordsToVector3(props.position))
   const interpolatedPosition = useRef(new THREE.Vector3())
   const smoothedPosition = useRef(new THREE.Vector3())
   const position = objCoordsToVector3(props.position)
   const positionNext = objCoordsToVector3(props.positionNext)
   const hasRenderInit = useRef(false)
   const staleGuard = useRef(createStaleFrameGuard(props.position))
-
-  useEffect(() => {
-    if (!prevLookAtPosition.current?.equals(position)) {
-      ref.current?.lookAt(prevLookAtPosition.current)
-      prevLookAtPosition.current = objCoordsToVector3(position)
-    }
-  }, [position])
 
   useFrame((_, delta) => {
     const frameProgress = useInstance.getState().frameProgress
@@ -880,10 +953,8 @@ export const RocketProjectile = (props: BaseProjectileProps) => {
   })
 
   return (
-    <group name="rocket" ref={ref} position={position} userData={{ hlProjectile: 'legacy', entityId: props.entityId }}>
-      <Suspense fallback={<ProjectileFallback />}>
-        <ProjectileModel type="rocket" team="shared" />
-      </Suspense>
+    <group name="rocket" ref={ref} position={position} quaternion={rocketQuaternion(props)} userData={{ hlProjectile: 'legacy', entityId: props.entityId }}>
+      <ProjectileBody type="rocket" team="shared" />
     </group>
   )
 }
@@ -900,10 +971,8 @@ export const PipebombProjectile = (props: BaseProjectileProps) => {
   const smoothedPosition = useRef(new THREE.Vector3())
   const position = objCoordsToVector3(props.position)
   const positionNext = objCoordsToVector3(props.positionNext)
-  const rotation = eulerizeVector(props.rotation)
-  const rotationNext = eulerizeVector(props.rotationNext)
-  const currentQuat = useRef(new THREE.Quaternion())
-  const nextQuat = useRef(new THREE.Quaternion())
+  const quaternion = grenadeQuaternion(props.rotation)
+  const quaternionNext = grenadeQuaternion(props.rotationNext)
   const interpolatedQuat = useRef(new THREE.Quaternion())
   const hasRenderInit = useRef(false)
   const staleGuard = useRef(createStaleFrameGuard(props.position))
@@ -921,16 +990,14 @@ export const PipebombProjectile = (props: BaseProjectileProps) => {
 
     if (didTeleport) {
       ref.current.position.copy(position)
-      ref.current.rotation.copy(rotation)
+      ref.current.quaternion.copy(quaternion)
       smoothedPosition.current.copy(position)
       hasRenderInit.current = true
       return
     }
 
     interpolatePosition(position, positionNext, lerpProgress, interpolatedPosition.current)
-    currentQuat.current.setFromEuler(rotation)
-    nextQuat.current.setFromEuler(rotationNext)
-    interpolatedQuat.current.copy(currentQuat.current).slerp(nextQuat.current, lerpProgress)
+    interpolatedQuat.current.copy(quaternion).slerp(quaternionNext, lerpProgress)
 
     if (!hasRenderInit.current) {
       smoothedPosition.current.copy(interpolatedPosition.current)
@@ -945,10 +1012,8 @@ export const PipebombProjectile = (props: BaseProjectileProps) => {
   })
 
   return (
-    <group name="pipebomb" ref={ref} position={position} rotation={rotation} userData={{ hlProjectile: 'legacy', entityId: props.entityId }}>
-      <Suspense fallback={<ProjectileFallback color={teamColor} />}>
-        {team && <ProjectileModel type="pipebomb" team={team} />}
-      </Suspense>
+    <group name="pipebomb" ref={ref} position={position} quaternion={quaternion} userData={{ hlProjectile: 'legacy', entityId: props.entityId }}>
+      {team && <ProjectileBody type="pipebomb" team={team} color={teamColor} />}
     </group>
   )
 }
@@ -965,10 +1030,8 @@ export const StickybombProjectile = (props: BaseProjectileProps) => {
   const smoothedPosition = useRef(new THREE.Vector3())
   const position = objCoordsToVector3(props.position)
   const positionNext = objCoordsToVector3(props.positionNext)
-  const rotation = eulerizeVector(props.rotation)
-  const rotationNext = eulerizeVector(props.rotationNext)
-  const currentQuat = useRef(new THREE.Quaternion())
-  const nextQuat = useRef(new THREE.Quaternion())
+  const quaternion = grenadeQuaternion(props.rotation)
+  const quaternionNext = grenadeQuaternion(props.rotationNext)
   const interpolatedQuat = useRef(new THREE.Quaternion())
   const hasRenderInit = useRef(false)
   const staleGuard = useRef(createStaleFrameGuard(props.position))
@@ -986,16 +1049,14 @@ export const StickybombProjectile = (props: BaseProjectileProps) => {
 
     if (didTeleport) {
       ref.current.position.copy(position)
-      ref.current.rotation.copy(rotation)
+      ref.current.quaternion.copy(quaternion)
       smoothedPosition.current.copy(position)
       hasRenderInit.current = true
       return
     }
 
     interpolatePosition(position, positionNext, lerpProgress, interpolatedPosition.current)
-    currentQuat.current.setFromEuler(rotation)
-    nextQuat.current.setFromEuler(rotationNext)
-    interpolatedQuat.current.copy(currentQuat.current).slerp(nextQuat.current, lerpProgress)
+    interpolatedQuat.current.copy(quaternion).slerp(quaternionNext, lerpProgress)
 
     if (!hasRenderInit.current) {
       smoothedPosition.current.copy(interpolatedPosition.current)
@@ -1010,10 +1071,8 @@ export const StickybombProjectile = (props: BaseProjectileProps) => {
   })
 
   return (
-    <group name="stickybomb" ref={ref} position={position} rotation={rotation} userData={{ hlProjectile: 'legacy', entityId: props.entityId }}>
-      <Suspense fallback={<ProjectileFallback color={teamColor} />}>
-        {team && <ProjectileModel type="stickybomb" team={team} />}
-      </Suspense>
+    <group name="stickybomb" ref={ref} position={position} quaternion={quaternion} userData={{ hlProjectile: 'legacy', entityId: props.entityId }}>
+      {team && <ProjectileBody type="stickybomb" team={team} color={teamColor} />}
     </group>
   )
 }
@@ -1083,6 +1142,9 @@ const deflectRingGeometry = new THREE.TorusGeometry(DEFLECT_RING_RADIUS, 1, 8, 2
 // The healing bolt (extras-drawn and legacy), shared by every bolt: drei's <Sphere> with a JSX material would leave
 // both allocated after each unmount (r3f's idle-priority dispose never runs here).
 const healingBoltGeometry = new THREE.SphereGeometry(5)
+// Extras path only: along +X like the placeholders, thicker and longer than those so it reads from the RTS camera.
+// TF2 flies its syringe model at 3 times its size.
+const orientedBoltGeometry = cylinderX(1.8, 20, -10)
 const healingBoltMaterial = new THREE.MeshLambertMaterial({ color: 'yellow' })
 
 function critGlowMaterial(color: string): THREE.ShaderMaterial {
@@ -1209,7 +1271,8 @@ const ExtrasBaseProjectile = React.memo(({ x, demo, entityId, type, teamNumber }
     }
     group.visible = true
     group.position.copy(s.pos)
-    if (type !== 'healingBolt') group.quaternion.copy(quatLookBack(landed ? s.dir : directionAt(x, j, tickF, s.dir), s.quat))
+    const direction = landed ? s.dir : directionAt(x, j, tickF, s.dir)
+    group.quaternion.copy(type === 'healingBolt' ? quatForwardX(direction, s.quat) : quatLookBack(direction, s.quat))
     group.userData.hlInstance = j
     group.userData.hlLanded = landed
 
@@ -1234,13 +1297,13 @@ const ExtrasBaseProjectile = React.memo(({ x, demo, entityId, type, teamNumber }
   return (
     <group name={type} ref={ref} visible={false} userData={{ hlProjectile: 'base', entityId, hlInstance: -1, hlLanded: false }}>
       {type === 'healingBolt' ? (
-        <mesh geometry={healingBoltGeometry} material={healingBoltMaterial} />
+        <mesh geometry={orientedBoltGeometry} material={healingBoltMaterial} />
       ) : (
-        <Suspense fallback={<ProjectileFallback color={type === 'rocket' ? TRAIL_FALLBACK_COLOR : teamColor} />}>
-          {type === 'rocket' && <ProjectileModel type="rocket" team="shared" />}
-          {type === 'pipebomb' && team && <ProjectileModel type="pipebomb" team={team} />}
-          {type === 'stickybomb' && team && <ProjectileModel type="stickybomb" team={team} />}
-        </Suspense>
+        <>
+          {type === 'rocket' && <ProjectileBody type="rocket" team="shared" />}
+          {type === 'pipebomb' && team && <ProjectileBody type="pipebomb" team={team} color={teamColor} />}
+          {type === 'stickybomb' && team && <ProjectileBody type="stickybomb" team={team} color={teamColor} />}
+        </>
       )}
       <mesh name="hl-crit-glow" ref={glowRef} visible={false} geometry={critGlowGeometry} material={critGlowMaterial(teamGlowColor(teamNumber))} />
       <mesh name="hl-deflect-ring" ref={ringRef} visible={false} geometry={deflectRingGeometry} material={deflectRingMaterial(teamGlowColor(teamNumber))} />

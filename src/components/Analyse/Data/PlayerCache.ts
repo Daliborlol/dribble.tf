@@ -30,7 +30,8 @@ export class PlayerCache {
   healTargetCache: SparseDataCache
   connectedCache: SparseDataCache
   duckCache: SparseDataCache
-  respawnTickCache: Map<string, number | null> = new Map()
+  /** Last answer of getRespawnTick per player: it holds for every health bucket in [from, until). */
+  respawnMemo: ({ from: number; until: number; tick: number | null } | undefined)[] = []
 
   constructor(tickCount: number, positionOffset: Vector) {
     this.tickCount = tickCount
@@ -51,29 +52,19 @@ export class PlayerCache {
 
   getRespawnTick(playerId: number, tick: number): number | null {
     const sparse = this.healthCache.sparse
-    const sparseIndex = tick >> sparse
-    const cacheKey = `${playerId}-${sparseIndex}`
-
-    if (this.respawnTickCache.has(cacheKey)) {
-      return this.respawnTickCache.get(cacheKey)!
-    }
+    const bucket = tick >> sparse
+    const memo = this.respawnMemo[playerId]
+    if (memo && bucket >= memo.from && bucket < memo.until) return memo.tick
 
     const data = this.healthCache.data[playerId]
-    if (!data) {
-      this.respawnTickCache.set(cacheKey, null)
-      return null
-    }
+    if (!data) return null
 
-    for (let i = sparseIndex + 1; i < data.length; i++) {
-      if (data[i] > 0) {
-        const respawnTick = i << sparse
-        this.respawnTickCache.set(cacheKey, respawnTick)
-        return respawnTick
-      }
-    }
-
-    this.respawnTickCache.set(cacheKey, null)
-    return null
+    let next = bucket + 1
+    while (next < data.length && !(data[next] > 0)) next++
+    const found = next < data.length
+    const respawnTick = found ? next << sparse : null
+    this.respawnMemo[playerId] = { from: bucket, until: found ? next : Infinity, tick: respawnTick }
+    return respawnTick
   }
 
   getPlayer(tick: number, playerId: number, user: UserInfo): CachedPlayer {
@@ -105,7 +96,7 @@ export class PlayerCache {
     SparseDataCache.rehydrate(data.connectedCache)
     SparseDataCache.rehydrate(data.duckCache)
 
-    data.respawnTickCache = new Map()
+    data.respawnMemo = []
     Object.setPrototypeOf(data, PlayerCache.prototype)
   }
 }

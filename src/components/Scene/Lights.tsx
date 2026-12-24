@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import '@react-three/fiber'
 
+import { useInstance } from '@zus/store'
 import { fetchMapConversion } from '@utils/mapAssets'
 
 type LightingProfile = {
@@ -110,10 +111,12 @@ const deriveLightingProfile = (
 
 export const Lights = ({ map }: { map?: string }) => {
   const [profile, setProfile] = useState<LightingProfile>(DEFAULT_LIGHTING)
+  // A map on the screen has its conversion.json, also when the request made here failed
+  const isMapReady = useInstance(state => state.mapStatus.state === 'ready')
+
+  useEffect(() => setProfile(DEFAULT_LIGHTING), [map])
 
   useEffect(() => {
-    setProfile(DEFAULT_LIGHTING)
-
     let cancelled = false
 
     fetchMapConversion(map || '')
@@ -133,7 +136,7 @@ export const Lights = ({ map }: { map?: string }) => {
     return () => {
       cancelled = true
     }
-  }, [map])
+  }, [map, isMapReady])
 
   return (
     <group name="lights">

@@ -5,6 +5,8 @@
 // to scene space in place, then adds `derived` (flag masks and index lists). Excluded groups arrive empty
 // (section 2.2), so every step runs on them unchanged.
 
+// Relative: Vite does not resolve the tsconfig aliases inside a worker
+import { pausedTicks, tickWithoutPauses, type PauseStep } from '../../components/Analyse/Data/Pauses'
 import { deriveFlags } from './enums'
 import type { ByPlayer, ExtrasRaw, F32, HighlanderExtras, U8 } from './types'
 
@@ -66,8 +68,32 @@ function byEntity(entityId: Uint16Array, count: number): Map<number, number[]> {
   return map
 }
 
+/** The events the parser derives from entities, so their ticks need no correction (section 2.5.8). */
+const ENTITY_EVENTS = new Set(['buildStart', 'buildDone', 'upgrade', 'carry', 'redeploy', 'overtimeStart', 'overtimeEnd'])
+
+/**
+ * Moves what the parser stored by demo tick back by the pauses before it (PauseStep). The parse ran with the paused
+ * ticks on top of the timeline (loadExtras.ts), or it would have dropped the last events; the timeline gets its own
+ * length back here.
+ */
+function removePauses(raw: ExtrasRaw, pauses: PauseStep[]): void {
+  const move = (row: { tick: number }) => {
+    row.tick = tickWithoutPauses(pauses, row.tick)
+  }
+  raw.meta.ticks -= pausedTicks(pauses)
+  raw.meta.convars.forEach(move)
+  raw.meta.pauses.forEach(move)
+  raw.events.forEach(e => {
+    if (!ENTITY_EVENTS.has(e.t)) move(e)
+  })
+  raw.events.sort((a, b) => a.tick - b.tick)
+  const hurts = raw.hurts.tick
+  for (let i = 0; i < hurts.length; i++) hurts[i] = tickWithoutPauses(pauses, hurts[i])
+}
+
 /** Section 3.5. Mutates `raw` (positions shift in place) and returns it with `derived` attached. */
-export function hydrate(raw: ExtrasRaw, sceneOrigin: SceneOrigin): HighlanderExtras {
+export function hydrate(raw: ExtrasRaw, sceneOrigin: SceneOrigin, pauses: PauseStep[] = []): HighlanderExtras {
+  if (pauses.length > 0) removePauses(raw, pauses)
   const origin: SceneOrigin = { x: sceneOrigin.x || 0, y: sceneOrigin.y || 0, z: sceneOrigin.z || 0 }
 
   // 1. Absolute Source coordinates -> scene space. Velocities, normals, half extents and quaternions stay.

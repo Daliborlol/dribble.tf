@@ -1,6 +1,7 @@
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import { pipeline } from 'node:stream'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 
 import { defineConfig, type Plugin } from 'vite'
@@ -68,9 +69,8 @@ function assetPackPlugin(): Plugin {
     res.setHeader('Content-Length', String(stat.size))
     res.setHeader('Cache-Control', 'no-cache')
     if (req.method === 'HEAD') return void res.end()
-    const stream = fs.createReadStream(file)
-    stream.on('error', () => res.destroy())
-    stream.pipe(res)
+    // Unlike pipe(), pipeline() closes the file when the browser aborts the download
+    pipeline(fs.createReadStream(file), res, () => {})
   }
   // The raw request URL, checked before connect strips the prefix: '/tf2-assets/../x' must stay a 404.
   const guard = (req: IncomingMessage, res: ServerResponse, next: () => void) => {
@@ -99,4 +99,25 @@ function assetPackPlugin(): Plugin {
 // https://vitejs.dev/config/
 export default defineConfig({
   plugins: [react(), tsconfigPaths(), nodePolyfills({ include: ['events'] }), assetPackPlugin()],
+  build: {
+    // Vite writes files under 4 KB into the script as base64. For the kill icons that was a third of the main bundle,
+    // while a match shows a few dozen of them. skull.png stands in for unknown icons, crit.png is a background.
+    assetsInlineLimit: file =>
+      /\/assets\/kill_icons\/(?!(skull|crit)\.png)/.test(file.replace(/\\/g, '/'))
+        ? false
+        : undefined,
+    rollupOptions: {
+      output: {
+        // three.js and React change far less often than the app: in chunks of their own they stay cached over a deploy.
+        // Only packages that import nothing from the rest, so no chunk cycle, and only three's core: its loaders stay
+        // in the lazy chunks that import them (asset contract 3.6).
+        manualChunks: id =>
+          /\/node_modules\/three\/build\//.test(id)
+            ? 'three'
+            : /\/node_modules\/(react|react-dom|scheduler)\//.test(id)
+              ? 'react'
+              : undefined,
+      },
+    },
+  },
 })

@@ -10,6 +10,13 @@ import { compressToEncodedURIComponent, decompressFromEncodedURIComponent } from
 
 const SETUP_HASH_PARAM = 's'
 
+// A link is opened without a click, and a few KB of it can expand to hundreds of thousands of stickers or to a name of
+// millions of characters. A setup of 1000 stickers is a token of 16 KB and 35 KB of JSON.
+const MAX_SHARED_STICKERS = 1000
+const MAX_SHARED_TOKEN = 64 * 1024
+const MAX_SHARED_JSON = 256 * 1024
+const MAX_SHARED_NAME = 100
+
 type CameraWire =
   | ['r', [number, number, number], [number, number, number]]
   | ['s', [number, number, number], [number, number, number, number]]
@@ -24,6 +31,7 @@ type SharedSetupPayload = {
   m: string
   c: CameraWire
   s: StickerWire[]
+  o?: [number, number, number]
 }
 
 type SupportedStickerSymbol = typeof StickerSymbol[keyof typeof StickerSymbol]
@@ -85,6 +93,43 @@ export function cloneSetupStickers(stickers: StickerAnnotation[]): StickerAnnota
   }))
 }
 
+/** The camera and stickers of a setup for a scene whose origin is `sceneOrigin`. */
+export function getSetupInScene(
+  setup: SavedSetup,
+  sceneOrigin: { x: number; y: number; z: number }
+): Pick<SavedSetup, 'camera' | 'stickers'> {
+  const camera = cloneSetupCamera(setup.camera)
+  const stickers = cloneSetupStickers(setup.stickers)
+  if (!setup.origin) return { camera, stickers }
+
+  const [x, y, z] = setup.origin
+  const offset = [x - sceneOrigin.x, y - sceneOrigin.y, z - sceneOrigin.z]
+  const move = (point: [number, number, number]) =>
+    point.map((value, axis) => value + offset[axis]) as [number, number, number]
+
+  camera.position = move(camera.position)
+  if (camera.mode === 'rts') camera.target = move(camera.target)
+  stickers.forEach(sticker => (sticker.position = move(sticker.position)))
+  return { camera, stickers }
+}
+
+//
+// ─── CHANGES TO A LIST OF SETUPS ────────────────────────────────────────────────
+//
+
+export const upsertSetup = (setups: SavedSetup[], setup: SavedSetup): SavedSetup[] => [
+  setup,
+  ...setups.filter(({ id }) => id !== setup.id),
+]
+
+export const renameSetup = (
+  setups: SavedSetup[],
+  { id, name, updatedAt }: Pick<SavedSetup, 'id' | 'name' | 'updatedAt'>
+): SavedSetup[] => setups.map(setup => (setup.id === id ? { ...setup, name, updatedAt } : setup))
+
+export const removeSetup = (setups: SavedSetup[], id: string): SavedSetup[] =>
+  setups.filter(setup => setup.id !== id)
+
 export function parseSetupHash(hash: string): string | null {
   const params = new URLSearchParams(hash.replace(/^#/, ''))
   const token = params.get(SETUP_HASH_PARAM)
@@ -105,6 +150,7 @@ export function serializeSetupToShareToken(setup: SavedSetup): string {
     m: setup.map,
     c: encodeCamera(setup.camera),
     s: setup.stickers.map(encodeSticker),
+    ...(setup.origin ? { o: roundTuple(setup.origin, 1, 3) as [number, number, number] } : {}),
   }
 
   return compressToEncodedURIComponent(JSON.stringify(payload))
@@ -112,8 +158,9 @@ export function serializeSetupToShareToken(setup: SavedSetup): string {
 
 export function deserializeSetupFromShareToken(token: string): SavedSetup | null {
   try {
+    if (token.length > MAX_SHARED_TOKEN) return null
     const json = decompressFromEncodedURIComponent(token)
-    if (!json) return null
+    if (!json || json.length > MAX_SHARED_JSON) return null
 
     const payload = JSON.parse(json) as SharedSetupPayload
 
@@ -124,11 +171,13 @@ export function deserializeSetupFromShareToken(token: string): SavedSetup | null
     if (!isNonEmptyString(payload.n) || !isNonEmptyString(payload.m) || !Array.isArray(payload.s)) {
       return null
     }
+    if (payload.m.length > MAX_SHARED_NAME) return null
 
     const camera = decodeCamera(payload.c)
     if (!camera) return null
 
     const stickers = payload.s
+      .slice(0, MAX_SHARED_STICKERS)
       .map(decodeSticker)
       .filter((sticker): sticker is StickerAnnotation => sticker !== null)
 
@@ -137,8 +186,9 @@ export function deserializeSetupFromShareToken(token: string): SavedSetup | null
     return {
       id: createSetupId(),
       version: SETUP_STORAGE_VERSION,
-      name: payload.n,
+      name: payload.n.trim().slice(0, MAX_SHARED_NAME),
       map: payload.m,
+      ...(isNumberTuple(payload.o, 3) ? { origin: payload.o as [number, number, number] } : {}),
       camera,
       stickers,
       createdAt: timestamp,
@@ -190,6 +240,9 @@ function normalizeStoredSetup(rawValue: unknown): SavedSetup | null {
     version: SETUP_STORAGE_VERSION,
     name: candidate.name,
     map: candidate.map,
+    ...(isNumberTuple(candidate.origin, 3)
+      ? { origin: candidate.origin as [number, number, number] }
+      : {}),
     camera,
     stickers,
     createdAt: candidate.createdAt,
@@ -274,8 +327,9 @@ function encodeCamera(camera: SavedSetupCamera): CameraWire {
   if (camera.mode === 'rts') {
     return [
       'r',
-      roundTuple(camera.position, 1, 3) as [number, number, number],
-      roundTuple(camera.target, 1, 3) as [number, number, number],
+      // Seen from almost straight above, the few units between these two hold the heading
+      roundTuple(camera.position, 2, 3) as [number, number, number],
+      roundTuple(camera.target, 2, 3) as [number, number, number],
     ]
   }
 

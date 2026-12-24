@@ -8,6 +8,7 @@ import {
   applySetupByIdAction,
   copySetupShareUrlAction,
   deleteSetupAction,
+  loadSetupsAction,
   renameSetupAction,
   saveCurrentSetupAction,
   setSetupDraftNameAction,
@@ -46,6 +47,14 @@ export const SetupsPanel = () => {
 
   const setupCountLabel =
     selectedMap === ALL_SETUP_MAPS ? setups.length : `${filteredSetups.length}/${setups.length}`
+
+  // Setups may have been saved in another tab since this one read them
+  useEffect(() => {
+    if (!isOpen) return
+    loadSetupsAction()
+    document.addEventListener('visibilitychange', loadSetupsAction)
+    return () => document.removeEventListener('visibilitychange', loadSetupsAction)
+  }, [isOpen])
 
   useEffect(() => {
     if (!editingSetupId) return
@@ -108,7 +117,7 @@ export const SetupsPanel = () => {
 
   return (
     <div className="flex items-start">
-      <TogglePanelButton onClick={toggleUIPanel}>
+      <TogglePanelButton label="Setups" active={isOpen} onClick={toggleUIPanel}>
         <SetupsIcon />
       </TogglePanelButton>
 
@@ -169,7 +178,7 @@ export const SetupsPanel = () => {
             </label>
           )}
 
-          <div className="max-h-[60vh] overflow-y-auto">
+          <div className="max-h-[min(60vh,calc(100vh-20rem))] overflow-y-auto">
             {setups.length === 0 ? (
               <div className="rounded-xl border border-dashed border-white/10 px-4 py-5 text-center text-xs text-white/40">
                 No setups yet. Save the current map board to reuse or share it later.

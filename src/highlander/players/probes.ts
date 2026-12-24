@@ -8,9 +8,11 @@
 
 import * as THREE from 'three'
 
+import { userAt } from '@components/Analyse/Data/Stays'
 import { getState, useInstance } from '@zus/store'
 import { registerHlProbe } from '@highlander/debug'
 import { HL } from '@highlander/extras/enums'
+import { plateSkipsWrites } from '@highlander/perf/nameplates'
 import { getActor, allActors } from '@highlander/scene/actorRegistry'
 
 import { actorAt, type ActorInputs } from './actorState'
@@ -30,6 +32,8 @@ function jsonSafe<T>(value: T): T {
 
 const round = (v: number, digits = 4) => Math.round(v * 10 ** digits) / 10 ** digits
 const renderTickNow = () => Math.max(1, (getState().playback.tick ?? 1) - 2)
+/** Whether the player's nameplate is on screen; at another tick than the drawn one nobody knows, and it counts as shown. */
+const plateShownAt = (entityId: number, tick: number) => tick !== renderTickNow() || !plateSkipsWrites(entityId)
 
 /** Rigs mounted by PlayerFxLayer, by entity id (only for the probes). */
 export const mountedRigs = new Map<number, OverlayRig>()
@@ -93,7 +97,7 @@ registerHlProbe('fx.actor', (entityId: number, tickArg?: number) => {
   const at = actorAt(inputs, id, tick, true)
   if (!at) return { error: `no extras player for entity ${entityId}` }
   const { state } = at
-  const name = inputs.demo.entityPlayerMap.get(at.p)?.user.name ?? null
+  const name = userAt(inputs.demo, at.p, tick)?.name ?? null
   return jsonSafe({
     entityId: id,
     p: at.p,
@@ -115,7 +119,7 @@ registerHlProbe('fx.actor', (entityId: number, tickArg?: number) => {
     disguise: state.disguise,
     pov: inputs.pov,
     povOwner: inputs.povOwner ?? null,
-    overlays: overlayNames(at.overlays, tick),
+    overlays: overlayNames(at.overlays, tick, plateShownAt(id, tick)),
     rendered: tick === renderTickNow() ? renderedModel(id) : null,
   })
 })
@@ -130,8 +134,8 @@ registerHlProbe('fx.overlays', (tickArg?: number) => {
     const at = actorAt(inputs, handles.entityId, tick, false)
     rows.push({
       entityId: handles.entityId,
-      name: at ? inputs.demo.entityPlayerMap.get(at.p)?.user.name ?? null : null,
-      effects: at ? overlayNames(at.overlays, tick) : [],
+      name: at ? userAt(inputs.demo, at.p, tick)?.name ?? null : null,
+      effects: at ? overlayNames(at.overlays, tick, plateShownAt(handles.entityId, tick)) : [],
       drawn: live ? mountedRigs.get(handles.entityId)?.visibleParts() ?? null : null,
     })
   }

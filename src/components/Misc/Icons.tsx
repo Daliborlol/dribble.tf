@@ -374,3 +374,22 @@ export const FaTrashIcon = (props: SVGProps<SVGSVGElement>) => {
     </svg>
   )
 }
+
+export const CameraIcon = (props: SVGProps<SVGSVGElement>) => {
+  return (
+    <svg
+      stroke="currentColor"
+      fill="none"
+      strokeWidth="2"
+      strokeLinejoin="round"
+      viewBox="0 0 24 24"
+      height="1rem"
+      width="1rem"
+      xmlns="http://www.w3.org/2000/svg"
+      {...props}
+    >
+      <path d="M3 8a2 2 0 0 1 2-2h2l2-2h6l2 2h2a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"></path>
+      <circle cx="12" cy="12.5" r="3.5"></circle>
+    </svg>
+  )
+}

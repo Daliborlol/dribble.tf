@@ -805,7 +805,8 @@ export const loadSettingsAction = async () => {
   }
 }
 
-export const updateSettingsOptionAction = async (option: string, value: any) => {
+/** `option` is a path like 'ui.showChat', or its keys when one of them can hold a dot. */
+export const updateSettingsOptionAction = async (option: string | string[], value: any) => {
   try {
     dispatch({ type: 'UPDATE_SETTINGS_OPTION', payload: { option, value } })
 
@@ -867,7 +868,8 @@ export const setSceneRtsCenterAction = async (point: { x: number; y: number; z: 
         )
       : point
 
-    await updateSettingsOptionAction(`scene.rtsCenters.${mapKey}`, settingsCenter)
+    // A workshop map has a dot in its name
+    await updateSettingsOptionAction(['scene', 'rtsCenters', mapKey], settingsCenter)
   } catch (error) {
     console.error(error)
   }

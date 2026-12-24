@@ -665,6 +665,7 @@ class DemoViewer extends Component<DemoViewerProps> {
 
   // Timing variables for animation loop
   elapsedTime = 0
+  lastSpeed = getState().playback.speed
   lastTimestamp = 0
   animationFrame = 0
   tapStart: { x: number; y: number } | null = null
@@ -712,6 +713,9 @@ class DemoViewer extends Component<DemoViewerProps> {
     const millisPerTick = 1000 * intervalPerTick * (1 / playback.speed)
     const frameDelta = timestamp - this.lastTimestamp
 
+    // The part of a tick waited for so far stays the same part at another speed
+    this.elapsedTime *= this.lastSpeed / playback.speed
+    this.lastSpeed = playback.speed
     this.elapsedTime += THREE.MathUtils.clamp(frameDelta, 0, MAX_FRAME_MS)
 
     if (playback.playing) {

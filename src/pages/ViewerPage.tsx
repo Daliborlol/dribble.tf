@@ -19,6 +19,7 @@ import { HudHidden } from '@components/UI/HudHidden'
 import { useStore, useInstance } from '@zus/store'
 import { applySetupAction } from '@zus/actions'
 import { useIsMobile } from '@utils/hooks'
+import { isTouchScreen } from '@utils/misc'
 
 const Viewer = () => {
   const parser = useStore(state => state.parser)
@@ -123,8 +124,9 @@ const Viewer = () => {
       {/* A demo or map that does not load */}
       <LoadNotice />
 
-      {/* Camera tip panels overlays - hidden on mobile (keyboard shortcuts not relevant) */}
-      {!isMobile && (
+      {/* Camera tip panels overlays - they list the mouse and the keys, so not on touch screens. The About panel and the
+          Keys tab have the gestures; here they would cover the RED column */}
+      {!isMobile && !isTouchScreen() && (
         <div className="ui-layer pointer-events-none bottom-0 right-0 items-end justify-end overflow-hidden p-4 [&>div]:pointer-events-none">
           <POVCameraTipPanel />
           <SpectatorCameraTipPanel />

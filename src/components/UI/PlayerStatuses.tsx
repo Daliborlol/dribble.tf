@@ -89,7 +89,8 @@ export const PlayerStatuses = (props: PlayerStatusesProps) => {
 
   return (
     <>
-      <div className="absolute left-0 mx-[1.5px] flex flex-col items-start gap-[1.5px]">
+      {/* In a short window the list reaches up to the toolbar and stands beside it */}
+      <div className="absolute left-0 mx-[1.5px] flex flex-col items-start gap-[1.5px] [@media(max-height:780px)]:left-16">
         {bluePlayers.sort(sortPlayersByClassId).map((player, index) => (
           <StatusItem
             key={`blue-player-status-item-${index}`}

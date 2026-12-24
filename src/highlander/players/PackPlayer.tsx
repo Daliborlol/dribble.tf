@@ -20,6 +20,8 @@ import { getState, useInstance } from '@zus/store'
 import { copyCharacterShading } from '@pack/characterShading'
 import { packTeamSkin, usePackModel } from '@pack/models'
 import type { PackModelHandle } from '@pack/models'
+import { bodygroupParts, showBodygroups } from '@pack/playerBodygroups'
+import type { BodygroupPart } from '@pack/playerBodygroups'
 import { followsWeapon, registerThirdPersonCopy, thirdPersonModels } from '@pack/thirdPerson'
 import { applyPlayerPose, copyBones, createPlayerPose, evaluatePlayerPose, playerRig, playerSlot as playerSlotOf } from '@pack/playerAnim'
 import type { PlayerAnimInput, PlayerModelItem, PlayerPose, PlayerRigData } from '@pack/playerAnim'
@@ -372,7 +374,7 @@ export const PackPlayer = React.memo((props: PackPlayerProps) => {
   const defRef = useRef(weaponDef)
   defRef.current = weaponDef
 
-  const body = useMemo<BodyContext & { materials: THREE.Material[]; input: PlayerAnimInput }>(() => {
+  const body = useMemo<BodyContext & { materials: THREE.Material[]; input: PlayerAnimInput; parts: BodygroupPart[] }>(() => {
     const rig = playerRig(handle, item)
     const copy = handle.instantiate(packTeamSkin(item, team === 'blue' ? 3 : 2))
     const materials = ownMaterials(copy)
@@ -395,6 +397,7 @@ export const PackPlayer = React.memo((props: PackPlayerProps) => {
     })
     const ctx = {
       eyes, rig, copy, bones, byName, mergers: new Set<Merger>(), pose, flat, materials, input, anchor: null as BodyContext['anchor'],
+      parts: bodygroupParts(copy, item),
       neutral(def: number) {
         const n = createAnimInput()
         n.slot = playerSlotOf(item, def)
@@ -431,6 +434,10 @@ export const PackPlayer = React.memo((props: PackPlayerProps) => {
   useLayoutEffect(() => {
     applyLook(body.materials, opacity, tint, emissive)
   }, [body, opacity, tint, emissive])
+
+  useLayoutEffect(() => {
+    showBodygroups(body.parts, classKey, weaponDef, loadoutDefs)
+  }, [body, classKey, weaponDef, loadoutDefs])
 
   const groupRef = useRef<THREE.Group>(null)
   // hidden (dead, or out of view): three's scene update skips the copy's bones too

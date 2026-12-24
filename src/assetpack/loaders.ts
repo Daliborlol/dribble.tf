@@ -226,7 +226,8 @@ export function shareEyeMaterial(root: Object3D): void {
  * (as/perf; player models only, called by models.ts): a pack player draws 4 to 8 meshes, often several with the
  * same material (the scout's body parts, the pyro's five), and every draw costs the renderer the same whatever its
  * size. Attributes become float arrays (skin indices 16-bit), which the shader reads as the same values; triangle
- * order within the merged mesh is the old draw order. Meshes of hidden bodygroups keep their own mesh.
+ * order within the merged mesh is the old draw order. Meshes of hidden bodygroups keep their own mesh, and so do the
+ * parts an item can switch (playerBodygroups.ts).
  */
 export function mergeSkinnedByMaterial(root: Object3D): number {
   const groups = new Map<string, SkinnedMesh[]>()
@@ -234,6 +235,7 @@ export function mergeSkinnedByMaterial(root: Object3D): number {
     const mesh = node as SkinnedMesh
     if (!mesh.isSkinnedMesh || !mesh.skeleton || Array.isArray(mesh.material)) return
     if (node.userData?.defaultBodygroup === false || !mesh.visible || mesh.children.length) return
+    if (node.userData?.itemBodygroup) return
     const material = mesh.material as Material
     if (material.transparent) return
     const geometry = mesh.geometry as BufferGeometry

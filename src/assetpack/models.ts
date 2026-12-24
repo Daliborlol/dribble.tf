@@ -27,7 +27,9 @@ import { bindPackTextures } from './modelTextures'
 import { bindCharacterShading } from './characterShading'
 import type { CharacterShadingBinding } from './characterShading'
 import type { PackTextureBinding } from './modelTextures'
+import type { PlayerModelItem } from './playerAnim'
 import { getAssetPackState, subscribeAssetPack } from './pack'
+import { playerBodygroups } from './playerBodygroups'
 
 export interface PackModelAttachment {
   bone: string | null
@@ -165,10 +167,12 @@ function skinTemplate(model: PackModel): Object3D {
 }
 
 /**
- * The bodygroups the buildings layer switches: a mini sentry's light and the parts that appear while a sequence plays
- * (any building's, because sentry1_heavy builds with the sequence of its include model).
+ * The bodygroups something switches. On players, what their items switch; in the buildings layer, a mini sentry's light
+ * and the parts that appear while a sequence plays (any building's, because sentry1_heavy builds with the sequence of
+ * its include model).
  */
 function switchedBodygroups(info: PackModelItem): Set<number> {
+  if (info.role === 'player:model') return playerBodygroups(info, (info as PlayerModelItem).class)
   const names = new Set(info.variants?.mini ? ['mini_sentry_light'] : [])
   if (info.role === 'building') {
     for (const item of Object.values(getAssetPackState().manifest?.items ?? {}) as unknown as PackModelItem[]) {
@@ -238,7 +242,8 @@ function keepIdle(key: string, entry: Entry): boolean {
 async function build(key: string, entry: Entry, renderer: WebGLRenderer, scene: Scene, camera: Camera) {
   const info = modelItem(key)
   if (!info) return null
-  const model = await loadPackItem(key, url => loadPackModel(url, switchedBodygroups(info)))
+  const switched = switchedBodygroups(info)
+  const model = await loadPackItem(key, url => loadPackModel(url, switched))
   if (!model) return null
   if (entry.disposed || entry.refs <= 0) {
     model.dispose()
@@ -247,6 +252,9 @@ async function build(key: string, entry: Entry, renderer: WebGLRenderer, scene: 
   entry.model = model
   // as/perf: one draw per material for the player models (their meshes share one skeleton since shareSkins)
   if (info.role === 'player:model') {
+    model.gltf.scene.traverse(node => {
+      if (switched.has(node.userData.sourceBodyPart)) node.userData.itemBodygroup = true
+    })
     shareEyeMaterial(model.gltf.scene)
     mergeSkinnedByMaterial(model.gltf.scene)
   }

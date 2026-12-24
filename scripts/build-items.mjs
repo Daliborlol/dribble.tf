@@ -22,6 +22,8 @@
  *   bt  "set_buff_type" (banner: 1=buff banner, 2=battalion's backup, 3=concheror, ...)
  *   pt  "override_projectile_type" (ProjectileType_t, e.g. 19 festive arrow)
  *   o   "min_viewmodel_offset" ("x y z" used by tf_use_min_viewmodels)
+ *   bg  "player_bodygroups": what the item switches on the player model, body group -> model ({ rightarm: 1 })
+ *   bh  "hide_bodygroups_deployed_only": 1 when bg holds only while the item is held (heavy's gloves)
  *
  * Usage:
  *   node scripts/build-items.mjs [--items <items_game.txt>] [--lang <tf_english.txt>]
@@ -442,6 +444,9 @@ const main = async () => {
     if (attrs.set_buff_type !== undefined) entry.bt = num(attrs.set_buff_type)
     if (attrs.override_projectile_type !== undefined) entry.pt = num(attrs.override_projectile_type)
     if (attrs.min_viewmodel_offset !== undefined) entry.o = attrs.min_viewmodel_offset
+    const bodygroups = Object.entries(def.visuals?.player_bodygroups || {})
+    if (bodygroups.length) entry.bg = Object.fromEntries(bodygroups.map(([group, model]) => [group, num(model)]))
+    if (entry.bg && def.hide_bodygroups_deployed_only === '1') entry.bh = 1
 
     items[defIndex] = entry
     report.categories[category] = (report.categories[category] || 0) + 1

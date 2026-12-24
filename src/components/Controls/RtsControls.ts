@@ -543,6 +543,13 @@ export class RtsControls extends THREE.EventDispatcher<{ change: object }> {
     return (2 * Math.tan(THREE.MathUtils.degToRad(this.object.fov / 2))) / height
   }
 
+  /** How far the near plane reaches below the camera. */
+  private nearPlaneDrop() {
+    const { near, fov } = this.object
+    const { phi } = this.goal
+    return near * (Math.cos(phi) + Math.tan(THREE.MathUtils.degToRad(fov / 2)) * Math.sin(phi))
+  }
+
   /**
    * What zooming out keeps under the pointer: the ground there, at the orbit point's height. The camera then always
    * rises, and the orbit point stays on the ground. About a wall higher than the camera it would sink under the map.
@@ -595,9 +602,12 @@ export class RtsControls extends THREE.EventDispatcher<{ change: object }> {
         const { direction } = ray
         let left = distance - this.minDistance
         const floor = this.raycastWorld(ray.at(distance - 1, new THREE.Vector3()), DOWN)
-        if (floor && point.z - floor.z < 2) {
+        if (floor && direction.z < 0) {
           // On a floor the camera stops as high as it stands over the orbit point, which goes along
-          const height = this.minDistance * Math.cos(this.goal.phi)
+          let height = this.minDistance * Math.cos(this.goal.phi)
+          const above = point.z - floor.z
+          // Toward the foot of a wall it stops before the near plane cuts the floor there
+          if (above >= 2) height = this.nearPlaneDrop() + 1 - above
           left = Math.min(left, distance - height / -direction.z)
         }
         if (surface) left = Math.max(left, passed + ROOM_HEIGHT / 4)

@@ -39,18 +39,27 @@ export function bodygroupParts(copy: Object3D, info: PackModelItem): BodygroupPa
   return parts
 }
 
-/** Shows the parts that `weaponDef` (held) and `loadoutDefs` (comma separated) ask for, the default ones elsewhere. */
-export function showBodygroups(parts: BodygroupPart[], classKey: string, weaponDef: number, loadoutDefs: string): void {
-  if (!parts.length) return
+/**
+ * Shows the parts that `weaponDef` (held) and `loadoutDefs` (comma separated) ask for, the default ones elsewhere.
+ * `drawn` holds the keys of the weapon and wearable models on the body now.
+ */
+export function showBodygroups(
+  parts: BodygroupPart[],
+  classKey: string,
+  weaponDef: number,
+  loadoutDefs: string,
+  drawn: Set<string>
+): void {
   const carried = loadoutDefs.split(',').map(Number)
   const shown: Record<string, number> = {}
   for (const { def, classes, bodygroups, bodygroupsHeldOnly } of bodygroupItems()) {
     const held = def === weaponDef
     if (!classes.includes(classKey) || !(held || (!bodygroupsHeldOnly && carried.includes(def)))) continue
-    // a switch that only hides a part waits for the model that takes its place
+    // a switch that only hides a part waits until the model that takes its place is drawn (it may load or have failed)
     const { weapon, wearable } = thirdPersonModels(classKey, def)
     const adds = parts.some(({ group, model }) => bodygroups![group] === model)
-    if (adds || wearable || (held && weapon)) Object.assign(shown, bodygroups)
+    const replaced = (!!wearable && drawn.has(wearable)) || (held && !!weapon && drawn.has(weapon))
+    if (adds || replaced) Object.assign(shown, bodygroups)
   }
   for (const { group, model, node } of parts) node.visible = model === (shown[group] ?? 0)
 }

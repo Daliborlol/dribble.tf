@@ -133,7 +133,8 @@ const TeamTable = ({ team, rows, columns, header }: { team: number; rows: ScoreR
             {c.label}
           </span>
         ))}
-        <span className="w-[38px] text-right" title="classes played">cls</span>
+        {/* phones need the room for the names */}
+        <span className="w-[38px] text-right max-md:hidden" title="classes played">cls</span>
       </div>
       {rows.map(row => (
         <div
@@ -153,7 +154,7 @@ const TeamTable = ({ team, rows, columns, header }: { team: number; rows: ScoreR
               {cellText(row, c.key)}
             </span>
           ))}
-          <span className="flex w-[38px] shrink-0 items-center justify-end gap-[1px]" title={`classes played: ${row.classes.length}`}>
+          <span className="flex w-[38px] shrink-0 items-center justify-end gap-[1px] max-md:hidden" title={`classes played: ${row.classes.length}`}>
             {row.classes.length > MAX_CLASS_ICONS && <span className="text-[9px] text-white/60">+{row.classes.length - MAX_CLASS_ICONS + 1}</span>}
             {(row.classes.length > MAX_CLASS_ICONS ? row.classes.slice(0, MAX_CLASS_ICONS - 1) : row.classes).map(cls => (
               <ClassIcon key={cls} classId={cls} size={11} />

@@ -55,9 +55,16 @@ export interface TimelineRound {
   winningTeam: string
 }
 
+/** The round ends. The base parser leaves out the wins on the time limit, the extras have every one. */
+function roundEnds(demo: AsyncParser, x: HighlanderExtras | undefined): { endTick: number; winner?: string }[] {
+  const wins = x ? eventsOf(x, 'roundWin') : []
+  if (wins.length === 0) return demo.rounds ?? []
+  return wins.map(({ tick, team }) => ({ endTick: tick, winner: team === 2 ? 'red' : team === 3 ? 'blue' : undefined }))
+}
+
 /** The rounds of a demo: from the round state when the extras have it, else estimated from the round ends. */
 export function timelineRounds(demo: AsyncParser, x: HighlanderExtras | undefined): TimelineRound[] {
-  const ends = demo.rounds ?? []
+  const ends = roundEnds(demo, x)
   const starts = x ? roundStarts(x) : []
 
   if (starts.length === 0) {

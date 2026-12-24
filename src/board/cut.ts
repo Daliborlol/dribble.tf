@@ -270,8 +270,12 @@ class MapClipper {
    * compiling one holds the picture up for some tens of milliseconds.
    */
   warmUp(gl: THREE.WebGLRenderer, scene: THREE.Scene, camera: THREE.Camera) {
-    // Asking a lost context for a shader throws
-    if (this.queue.length === 0 || gl.getContext().isContextLost()) return
+    if (gl.getContext().isContextLost()) {
+      // Asking it for a shader throws, and the next one starts without any
+      this.warmed = new WeakSet()
+      return
+    }
+    if (this.queue.length === 0) return
     const drawnInto = gl.getRenderTarget()
     const wasClipping = gl.localClippingEnabled
     const { scene: one, target } = (this.warmUpScene ??= makeWarmUpScene())

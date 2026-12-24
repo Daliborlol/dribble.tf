@@ -253,6 +253,7 @@ export class RtsControls extends THREE.EventDispatcher<{ change: object }> {
    * so that their first drag, scroll or key takes over from this view and goes on with it.
    */
   followOrbit(orbit: OrbitState) {
+    this.isFollowing = true
     copyState(this.goal, orbit)
     this.widenLimits()
     this.clampState(this.goal)
@@ -260,7 +261,6 @@ export class RtsControls extends THREE.EventDispatcher<{ change: object }> {
     this.panDepth = Math.max(orbit.radius, MIN_PAN_DEPTH)
     this.wheel = null
     this.anchorAt = 'turn'
-    this.isFollowing = true
   }
 
   /** The watched view stays as the user's own. */
@@ -360,7 +360,8 @@ export class RtsControls extends THREE.EventDispatcher<{ change: object }> {
   }
 
   private clampState(state: OrbitState) {
-    state.radius = clamp(state.radius, this.minDistance, this.maxDistance)
+    // The camera of someone else can be nearer while it backs off for a turn (anchorToTurn)
+    state.radius = clamp(state.radius, this.isFollowing ? 1 : this.minDistance, this.maxDistance)
     state.phi = clamp(state.phi, STRAIGHT_ABOVE, this.maxPolarAngle)
     if (this.limits) {
       const { min, max } = this.limits

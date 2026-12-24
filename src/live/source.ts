@@ -296,6 +296,7 @@ const applySource = async (source: SessionSource, rev: number) => {
   if (isOnScreen(source)) {
     if (applying !== null) beginDemoLoad() // stops the load of the one before
     applying = null
+    forgetBoard()
     reportLoad({ state: 'ready' })
     alignPlayback()
     return

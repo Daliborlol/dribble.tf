@@ -86,7 +86,8 @@ const orbitBetween = (a: Pose, b: Pose, share: number): FollowedView['orbit'] =>
   const turn = thetaB - thetaA - 2 * Math.PI * Math.round((thetaB - thetaA) / (2 * Math.PI))
   return {
     target: a.target.map((value, axis) => lerp(value, b.target![axis], share)) as Point,
-    radius: Math.exp(lerp(Math.log(Math.max(radiusA, 1)), Math.log(Math.max(radiusB, 1)), share)),
+    // Like the target: when that jumps along the view, as at the start of a turn, the camera stays where it is
+    radius: lerp(radiusA, radiusB, share),
     theta: thetaA + turn * share,
     phi: lerp(tiltOf(a, radiusA), tiltOf(b, radiusB), share),
   }

@@ -51,6 +51,8 @@ type ZoomGesture = Hold & {
 
 /** Radians turned by dragging across the full height of the view, at rotate speed 1. */
 const ROTATE_PER_VIEW_HEIGHT = 0.6 * 2 * Math.PI
+/** How many pixels a drag has to go to turn the view: a click, a tap and the last finger of a pinch slip a little. */
+const TURN_START_PIXELS = 4
 /** Zoom per pixel of wheel scroll, and per pixel of trackpad pinch (sent as Ctrl + wheel). */
 const WHEEL_ZOOM_PER_PIXEL = 0.002
 const PINCH_ZOOM_PER_PIXEL = 0.01
@@ -143,8 +145,8 @@ export class RtsControls extends THREE.EventDispatcher<{ change: object }> {
     | null = null
   private lastDownAt = -Infinity
   private touches = new Map<number, { x: number; y: number }>()
-  /** Whether this drag, or the finger that is down, has turned the view: a click, a tap and a finger lifted do not. */
-  private turning = false
+  /** How far this drag, or the finger that is down, has gone without turning the view; null once it turns. */
+  private slip: { x: number; y: number } | null = null
   private pinch: (ZoomGesture & Grab & { distance: number }) | null = null
   private keys = new Set<string>()
   private wheel: (ZoomGesture & { time: number }) | null = null
@@ -530,9 +532,15 @@ export class RtsControls extends THREE.EventDispatcher<{ change: object }> {
   //
 
   private rotateBy(dx: number, dy: number) {
-    if (!dx && !dy) return
-    if (!this.turning) this.anchorToTurn()
-    this.turning = true
+    const { slip } = this
+    if (slip) {
+      // Once it is a turn, it makes up for what was held back
+      dx = slip.x += dx
+      dy = slip.y += dy
+      if (Math.hypot(dx, dy) < TURN_START_PIXELS) return
+      this.slip = null
+      this.anchorToTurn()
+    }
     const height = this.domElement.clientHeight || 1
     const speed = (ROTATE_PER_VIEW_HEIGHT * this.rotateSpeed) / height
     this.goal.theta -= dx * speed
@@ -744,7 +752,7 @@ export class RtsControls extends THREE.EventDispatcher<{ change: object }> {
 
     if (event.pointerType === 'touch') {
       this.touches.set(event.pointerId, { x: event.clientX, y: event.clientY })
-      this.turning = false
+      this.slip = { x: 0, y: 0 }
       if (this.touches.size === 2) this.startPinch()
       return
     }
@@ -765,7 +773,7 @@ export class RtsControls extends THREE.EventDispatcher<{ change: object }> {
     // Shift swaps the buttons, but not in flight, where it is the boost
     const swap = event.ctrlKey || event.metaKey || (event.shiftKey && !this.isMoving())
     const mode = (button === 0 ? swap : !swap) ? 'pan' : 'rotate'
-    this.turning = false
+    this.slip = { x: 0, y: 0 }
 
     const buttons = event.buttons || BUTTON_BITS[button]
     const point = mode === 'pan' ? this.pickGround(x, y, this.goal) : null
@@ -821,7 +829,7 @@ export class RtsControls extends THREE.EventDispatcher<{ change: object }> {
       if (!this.touches.delete(event.pointerId)) return
       this.pinch = null
       // The finger that stays goes on turning the view
-      this.turning = false
+      this.slip = { x: 0, y: 0 }
       if (this.touches.size === 2) this.startPinch()
       return
     }

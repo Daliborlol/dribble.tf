@@ -128,7 +128,7 @@ export const onUploadDemoAction = async (files: File[]) => {
       "Couldn't open this file",
       `${demoFile.name} could not be read. It may have been moved, or it may still be being written.`
     )
-    restoreBoard()
+    if (load) restoreBoard() // without its header this file has stopped nothing: the board is the running load's
     return
   }
 

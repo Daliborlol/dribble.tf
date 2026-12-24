@@ -46,6 +46,9 @@ function stopWorker(): void {
   running = null
 }
 
+/** False while the status is 'loading' when a newer demo load has ended the parse: no result comes any more. */
+export const isHighlanderExtrasRunning = () => running !== null
+
 /** D4: terminate a running extras parse. Any message it still sends is dropped. True when a parse was running. */
 export function cancelHighlanderExtras(): boolean {
   const wasRunning = running !== null

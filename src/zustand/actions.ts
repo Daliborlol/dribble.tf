@@ -51,7 +51,11 @@ import {
   UIPanelType,
 } from '@constants/types'
 import { StickerDragKind } from './drawing'
-import { cancelHighlanderExtras, startHighlanderExtras } from '@highlander/extras/loadExtras'
+import {
+  cancelHighlanderExtras,
+  isHighlanderExtrasRunning,
+  startHighlanderExtras,
+} from '@highlander/extras/loadExtras'
 
 import { dispatch, getState, initialState, StoreState, useInstance } from './store'
 import { readStored, updateStored } from './persist'
@@ -128,9 +132,12 @@ export const openRecentDemoAction = async (key: string) => {
   const load = beginDemoLoad()
   clearNotice()
 
-  // The one on screen is not loaded again, unless its extras failed: their notice asks for that
+  // The one on screen is not loaded again, unless its extras failed, which their notice asks for, or the load that this
+  // click stopped had already ended their parse
   const { parsedDemo, extrasStatus } = useInstance.getState()
-  if (parsedDemo && getDemoBookmarksKey(parsedDemo) === key && extrasStatus !== 'error') {
+  const extrasLost =
+    extrasStatus === 'error' || (extrasStatus === 'loading' && !isHighlanderExtrasRunning())
+  if (parsedDemo && getDemoBookmarksKey(parsedDemo) === key && !extrasLost) {
     toggleUIPanelAction('About', false)
     const heldTick = getHeldTick(parsedDemo)
     if (heldTick) goToTickAction(heldTick)

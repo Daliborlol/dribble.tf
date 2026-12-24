@@ -1,7 +1,7 @@
 // Auto-hiding controls (as/tflook, `view.autoHideControls`): while playback runs and the mouse has been idle for
 // IDLE_MS, the elements marked `hl-autohide` (the playback bar and the side toolbar) fade out; any mouse move, click,
-// wheel or key brings them back. The pointer resting on one of them keeps them shown. UI timing only: nothing drawn
-// in the scene depends on it (D12).
+// wheel or key brings them back. The pointer resting on one of them or an open panel keeps them shown. UI timing only:
+// nothing drawn in the scene depends on it (D12).
 
 import { useEffect, type RefObject } from 'react'
 
@@ -16,7 +16,9 @@ export const ControlsAutoHide = ({ target }: { target: RefObject<HTMLElement> })
   const hlOn = useHlSetting<boolean>('enabled') === true
   const autoHide = useHlSetting<boolean>('view.autoHideControls') === true
   const playing = useStore(state => state.playback.playing)
-  const active = hlOn && autoHide && playing
+  // The panels are inside the toolbar's elements, and one that is open is there to be read
+  const panelOpen = useStore(state => state.ui.activePanels.length > 0)
+  const active = hlOn && autoHide && playing && !panelOpen
 
   useEffect(() => {
     const el = target.current

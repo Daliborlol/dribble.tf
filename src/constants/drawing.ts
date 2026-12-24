@@ -1,11 +1,11 @@
 export const BRUSH_COLOR_OPTIONS = [
-  { color: '#111111' },
-  { color: '#ffffff' },
-  { color: '#ff0202' },
-  { color: '#0374ff' },
-  { color: '#f800d7' },
-  { color: '#f8a300' },
-  { color: '#40db14' },
+  { color: '#111111', label: 'Black' },
+  { color: '#ffffff', label: 'White' },
+  { color: '#ff0202', label: 'Red' },
+  { color: '#0374ff', label: 'Blue' },
+  { color: '#f800d7', label: 'Pink' },
+  { color: '#f8a300', label: 'Orange' },
+  { color: '#40db14', label: 'Green' },
 ]
 
 export const BRUSH_RADIUS_OPTIONS = [

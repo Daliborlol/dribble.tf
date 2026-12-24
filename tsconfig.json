@@ -21,10 +21,12 @@
     "baseUrl": ".",
     "paths": {
       "@assets/*": ["src/assets/*"],
+      "@board/*": ["src/board/*"],
       "@components/*": ["src/components/*"],
       "@constants/*": ["src/constants/*"],
       "@highlander/*": ["src/highlander/*"],
       "@libs/*": ["src/libs/*"],
+      "@live/*": ["src/live/*"],
       "@pack/*": ["src/assetpack/*"],
       "@pages/*": ["src/pages/*"],
       "@zus/*": ["src/zustand/*"],

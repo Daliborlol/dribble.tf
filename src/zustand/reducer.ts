@@ -1,8 +1,7 @@
 import { set, cloneDeep, clamp, uniq, without, sortedUniq, sortBy } from 'lodash'
 
 import { StoreState, StoreAction, useInstance } from './store'
-import { SavedSetup, StickerAnnotation } from '@constants/types'
-import { redoHistoryState, pushHistoryState, undoHistoryState } from '@utils/history'
+import { SavedSetup } from '@constants/types'
 import { removeSetup, renameSetup, upsertSetup } from '@utils/setups'
 import { createInitialStickerDragState } from './drawing'
 
@@ -51,7 +50,7 @@ const reducers = (state: StoreState, action: StoreAction) => {
         ...state,
         scene: action.payload.scene,
         playback: action.payload.playback,
-        drawing: resetDrawingStickers(state.drawing),
+        drawing: closeStickers(state.drawing),
         bookmarks: [],
       }
 
@@ -62,10 +61,7 @@ const reducers = (state: StoreState, action: StoreAction) => {
         scene: { ...action.payload.scene, controls: state.scene.controls },
         playback: action.payload.playback,
         bookmarks: action.payload.bookmarks,
-        drawing: {
-          ...resetDrawingStickers(state.drawing),
-          stickerHistory: action.payload.stickerHistory,
-        },
+        drawing: closeStickers(state.drawing),
       }
 
     case 'CHANGE_CONTROLS_MODE':
@@ -120,6 +116,13 @@ const reducers = (state: StoreState, action: StoreAction) => {
 
     case 'PLAYBACK_END_REACHED':
       return { ...state, playback: { ...state.playback, playing: false } }
+
+    // Tick, playing and speed at once: a pause at a tick must not show the tick before it
+    case 'SET_TRANSPORT':
+      return {
+        ...state,
+        playback: { ...state.playback, ...action.payload },
+      }
 
     case 'TOGGLE_PLAYBACK':
       return { ...state, playback: { ...state.playback, playing: action.payload } }
@@ -225,24 +228,11 @@ const reducers = (state: StoreState, action: StoreAction) => {
         },
       }
 
-    case 'APPLY_SETUP_STICKERS':
+    case 'APPLY_SETUP':
       return {
         ...state,
-        drawing: {
-          ...state.drawing,
-          stickersPanelOpen: false,
-          selectedStickerId: undefined,
-          stickerHistory: {
-            past: [],
-            present: action.payload.stickers,
-            future: [],
-          },
-          stickerDrag: createInitialStickerDragState(),
-        },
-        setups: {
-          ...state.setups,
-          draftName: action.payload.name ?? state.setups.draftName,
-        },
+        drawing: closeStickers(state.drawing),
+        setups: { ...state.setups, draftName: action.payload.name },
       }
 
     //
@@ -281,32 +271,6 @@ const reducers = (state: StoreState, action: StoreAction) => {
     case 'SET_HUD_HIDDEN':
       return { ...state, ui: { ...state.ui, hudHidden: action.payload } }
 
-    case 'SET_DRAWING_ACTIVE':
-      return {
-        ...state,
-        drawing: { ...state.drawing, enabled: true },
-      }
-
-    case 'SET_DRAWING_INACTIVE':
-      return {
-        ...state,
-        drawing: {
-          ...state.drawing,
-          enabled: false,
-          stickerDrag: createInitialStickerDragState(),
-        },
-      }
-
-    case 'SET_DRAWING_TOOL':
-      return {
-        ...state,
-        drawing: {
-          ...state.drawing,
-          tool: action.payload,
-          stickerDrag: createInitialStickerDragState(),
-        },
-      }
-
     case 'SET_DRAWING_BRUSH_COLOR':
       return {
         ...state,
@@ -328,24 +292,11 @@ const reducers = (state: StoreState, action: StoreAction) => {
         },
       }
 
-    case 'SET_SELECTED_STICKER':
-      return {
-        ...state,
-        drawing: {
-          ...state.drawing,
-          selectedStickerId: action.payload,
-        },
-      }
-
     case 'START_STICKER_DRAG':
       return {
         ...state,
         drawing: {
           ...state.drawing,
-          selectedStickerId:
-            action.payload.kind === 'create'
-              ? undefined
-              : action.payload.stickerId ?? state.drawing.selectedStickerId,
           stickerDrag: {
             active: true,
             kind: action.payload.kind,
@@ -365,117 +316,6 @@ const reducers = (state: StoreState, action: StoreAction) => {
           stickerDrag: createInitialStickerDragState(),
         },
       }
-
-    case 'ADD_STICKER': {
-      const nextStickers = [...state.drawing.stickerHistory.present, action.payload]
-
-      return {
-        ...state,
-        drawing: {
-          ...state.drawing,
-          selectedStickerId: action.payload.id,
-          stickerDrag: createInitialStickerDragState(),
-          stickerHistory: pushHistoryState(state.drawing.stickerHistory, nextStickers),
-        },
-      }
-    }
-
-    case 'MOVE_STICKER': {
-      let changed = false
-      const nextStickers = state.drawing.stickerHistory.present.map(sticker => {
-        if (sticker.id !== action.payload.id) return sticker
-        if (sameStickerPosition(sticker.position, action.payload.position)) return sticker
-        changed = true
-        return {
-          ...sticker,
-          position: action.payload.position,
-        }
-      })
-
-      if (!changed) {
-        return {
-          ...state,
-          drawing: {
-            ...state.drawing,
-            stickerDrag: createInitialStickerDragState(),
-          },
-        }
-      }
-
-      return {
-        ...state,
-        drawing: {
-          ...state.drawing,
-          selectedStickerId: action.payload.id,
-          stickerDrag: createInitialStickerDragState(),
-          stickerHistory: pushHistoryState(state.drawing.stickerHistory, nextStickers),
-        },
-      }
-    }
-
-    case 'DELETE_STICKER': {
-      const nextStickers = state.drawing.stickerHistory.present.filter(
-        sticker => sticker.id !== action.payload
-      )
-
-      if (nextStickers.length === state.drawing.stickerHistory.present.length) return state
-
-      return {
-        ...state,
-        drawing: {
-          ...state.drawing,
-          selectedStickerId:
-            state.drawing.selectedStickerId === action.payload
-              ? undefined
-              : state.drawing.selectedStickerId,
-          stickerHistory: pushHistoryState(state.drawing.stickerHistory, nextStickers),
-        },
-      }
-    }
-
-    case 'CLEAR_STICKERS':
-      if (state.drawing.stickerHistory.present.length === 0) return state
-
-      return {
-        ...state,
-        drawing: {
-          ...state.drawing,
-          selectedStickerId: undefined,
-          stickerHistory: pushHistoryState(state.drawing.stickerHistory, []),
-        },
-      }
-
-    case 'UNDO_STICKERS': {
-      const stickerHistory = undoHistoryState(state.drawing.stickerHistory)
-
-      return {
-        ...state,
-        drawing: {
-          ...state.drawing,
-          stickerHistory,
-          selectedStickerId: resolveSelectedStickerId(
-            stickerHistory.present,
-            state.drawing.selectedStickerId
-          ),
-        },
-      }
-    }
-
-    case 'REDO_STICKERS': {
-      const stickerHistory = redoHistoryState(state.drawing.stickerHistory)
-
-      return {
-        ...state,
-        drawing: {
-          ...state.drawing,
-          stickerHistory,
-          selectedStickerId: resolveSelectedStickerId(
-            stickerHistory.present,
-            state.drawing.selectedStickerId
-          ),
-        },
-      }
-    }
 
     //
     // ─── EVENT HISTORY ───────────────────────────────────────────────
@@ -551,33 +391,9 @@ const reducers = (state: StoreState, action: StoreAction) => {
   }
 }
 
-function resetDrawingStickers(drawing: StoreState['drawing']): StoreState['drawing'] {
-  return {
-    ...drawing,
-    stickersPanelOpen: false,
-    selectedStickerId: undefined,
-    stickerHistory: {
-      past: [],
-      present: [],
-      future: [],
-    },
-    stickerDrag: createInitialStickerDragState(),
-  }
-}
-
-function sameStickerPosition(
-  left: [number, number, number],
-  right: [number, number, number]
-): boolean {
-  return left[0] === right[0] && left[1] === right[1] && left[2] === right[2]
-}
-
-function resolveSelectedStickerId(
-  stickers: StickerAnnotation[],
-  selectedStickerId?: string
-): string | undefined {
-  if (!selectedStickerId) return undefined
-  return stickers.some(sticker => sticker.id === selectedStickerId) ? selectedStickerId : undefined
+/** Another scene: the palette closes and a drag ends. The stickers themselves stay on the board, by map. */
+function closeStickers(drawing: StoreState['drawing']): StoreState['drawing'] {
+  return { ...drawing, stickersPanelOpen: false, stickerDrag: createInitialStickerDragState() }
 }
 
 function sortSavedSetups(setups: SavedSetup[]): SavedSetup[] {

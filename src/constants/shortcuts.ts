@@ -3,7 +3,7 @@
 //
 // The handlers are CanvasKeyHandler (with the scene focused), GlobalKeyHandler (anywhere but in a text field) and the
 // cameras themselves (RtsControls, SpectatorControls). A key can have two meanings only where one of them never
-// listens: C flies down in the spectator camera and clears a drawing everywhere else.
+// listens: C flies down in the spectator camera and clears the screen brush, under which that camera does not fly.
 
 export type Shortcut = {
   /** Each entry is one key, or keys pressed together, and gets its own <kbd> */
@@ -92,21 +92,37 @@ export const SHORTCUTS: Record<ShortcutGroup, { title: string; items: Shortcut[]
     ],
   },
   drawing: {
-    title: 'Drawing and stickers',
+    title: 'Drawing on the map',
     items: [
-      { keys: ['F'], label: 'Draw on the screen', basic: true },
+      { keys: ['F'], label: 'Draw, or only while held', basic: true },
+      { keys: ['5'], label: 'Arrow; click a player to trace their path' },
+      { keys: ['6'], label: 'Pen' },
+      { keys: ['7'], label: 'Sightline' },
+      { keys: ['8'], label: 'Circle; click to ring what is nearest' },
+      { keys: ['9'], label: 'Text' },
+      { keys: ['0'], label: 'Eraser' },
       { keys: ['G'], label: 'Stickers' },
-      { keys: ['C'], label: 'Clear' },
+      { keys: ['K'], label: 'Ping, or the laser while held', basic: true },
+      { keys: ['L'], label: 'Follow the floor / stick to what you see' },
+      { keys: ['Y'], label: 'Pin a drawing to its moment' },
+      { keys: ['J'], label: 'Look into the building under the pointer' },
+      { keys: ['J + Scroll'], label: 'Height of the cut' },
+      { keys: ['Shift + J'], label: 'Close the last storey again' },
+      { keys: ['Shift'], label: 'Straight, while drawing' },
+      { keys: ['Right mouse'], label: 'Pan or look around, while drawing' },
+      { keys: ['Middle mouse'], label: 'Rotate, while drawing' },
       { keys: ['Z'], label: 'Undo' },
-      { keys: ['Shift + Z'], label: 'Redo a sticker' },
-      { keys: ['Delete'], label: 'Delete the selected sticker' },
+      { keys: ['Shift + Z'], label: 'Redo' },
+      { keys: ['Delete'], label: 'Delete the selected drawing' },
+      { keys: ['Shift + F'], label: 'Screen brush, on the glass' },
+      { keys: ['C'], label: 'Clear the screen brush' },
     ],
   },
   panels: {
     title: 'Panels',
     items: [
       { keys: ['?'], label: 'All keys' },
-      { keys: ['Esc'], label: 'Close, or bring the HUD back' },
+      { keys: ['Esc'], label: 'Drop a stroke, close, or bring the HUD back' },
     ],
   },
 }
@@ -115,6 +131,8 @@ export const SHORTCUTS: Record<ShortcutGroup, { title: string; items: Shortcut[]
 export const TOUCH_CONTROLS: Shortcut[] = [
   { keys: ['Drag'], label: 'Rotate camera' },
   { keys: ['Pinch'], label: 'Zoom and pan' },
+  { keys: ['One finger'], label: 'Draw, with a drawing tool on' },
+  { keys: ['Two fingers'], label: 'Move the camera while drawing' },
   { keys: ['Double tap'], label: 'Jump back (left half) or forward (right half)' },
   { keys: ['Tap a class icon'], label: "Watch that player's POV" },
   { keys: ['Tap the timer'], label: 'Scoreboard', highlander: true },

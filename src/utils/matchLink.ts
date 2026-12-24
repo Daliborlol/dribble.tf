@@ -1,3 +1,5 @@
+import { linkHook } from '@live/hooks'
+import { parseSessionHash, SESSION_HASH_PARAM } from '@live/link'
 import { parseSetupHash } from '@utils/setups'
 
 //
@@ -12,7 +14,7 @@ import { parseSetupHash } from '@utils/setups'
 // @utils/embed checks really is one before parsing it.
 //
 
-type DemoLink = { param: 'demo' | 'demoUrl'; value: string } | { viewerUrl: string }
+export type DemoLink = { param: 'demo' | 'demoUrl'; value: string } | { viewerUrl: string }
 
 export type MatchLink = DemoLink | { error: string }
 
@@ -41,7 +43,10 @@ export const parseMatchLink = (input: string): MatchLink => {
   // Hosts are compared, not origins, because the scheme may be the one added above
   if (
     url.host === window.location.host &&
-    (url.searchParams.has('demo') || url.searchParams.has('demoUrl') || parseSetupHash(url.hash))
+    (url.searchParams.has('demo') ||
+      url.searchParams.has('demoUrl') ||
+      parseSetupHash(url.hash) ||
+      parseSessionHash(url.hash))
   ) {
     url.protocol = window.location.protocol
     return { viewerUrl: url.href }
@@ -62,7 +67,9 @@ export const getDemoPageUrl = ({ demoId, demoUrl }: { demoId?: string; demoUrl?:
   for (const name of ['demo', 'demoUrl', 'map', 'tick']) url.searchParams.delete(name)
   if (demoId) url.searchParams.set('demo', demoId)
   else if (demoUrl) url.searchParams.set('demoUrl', demoUrl)
-  url.hash = ''
+  // In a live session the address goes on naming it
+  const sessionId = parseSessionHash(url.hash)
+  url.hash = sessionId ? `${SESSION_HASH_PARAM}=${sessionId}` : ''
   return url.href
 }
 
@@ -74,6 +81,9 @@ export const replaceDemoPageUrl = (link: { demoId?: string; demoUrl?: string } =
   window.history.replaceState(window.history.state, '', getDemoPageUrl(link))
 
 const go = (link: DemoLink) => {
+  // A live session loads it for everyone, without leaving the page
+  if (linkHook.open?.(link)) return
+
   if ('viewerUrl' in link) {
     // Going to the URL the page is at does nothing when it has a hash, as a setup link does
     if (link.viewerUrl === window.location.href) window.location.reload()

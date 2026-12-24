@@ -3,9 +3,11 @@ import { useEffect, useMemo, useState } from 'react'
 import { TogglePanel, TogglePanelButton } from '@components/UI/Shared/TogglePanel'
 import { SetupsIcon, FaTrashIcon } from '@components/Misc/Icons'
 
-import { useStore } from '@zus/store'
+import { getState, useStore } from '@zus/store'
 import {
+  applySetupAction,
   applySetupByIdAction,
+  clearPendingSharedSetupAction,
   copySetupShareUrlAction,
   deleteSetupAction,
   loadSetupsAction,
@@ -16,17 +18,48 @@ import {
   updateSetupFromCurrentAction,
 } from '@zus/actions'
 import { focusMainCanvas } from '@utils/misc'
+import { lossOf } from '@utils/setupLoss'
 import { cn } from '@utils/styling'
 
 const ALL_SETUP_MAPS = '__all_setup_maps__'
+
+const countOf = (count: number, what: string) => `${count} ${what}${count === 1 ? '' : 's'}`
+
+const Loss = ({ text }: { text: string }) => (
+  <div className="mb-2 text-xs text-amber-200" role="status">
+    {text}
+  </div>
+)
+
+const Answers = ({ onLoad, onCancel }: { onLoad: () => void; onCancel: () => void }) => (
+  <>
+    <button
+      className="rounded-md bg-red-500/60 px-2.5 py-1.5 font-medium transition-colors hover:bg-red-500/70"
+      onClick={onLoad}
+    >
+      Load anyway
+    </button>
+    <button className="rounded-md bg-white/10 px-2.5 py-1.5 transition-colors hover:bg-white/15" onClick={onCancel}>
+      Cancel
+    </button>
+  </>
+)
 
 export const SetupsPanel = () => {
   const isOpen = useStore(state => state.ui.activePanels.includes('Setups'))
   const draftName = useStore(state => state.setups.draftName)
   const setups = useStore(state => state.setups.items)
+  // From a link that was opened in a session: it waits for an answer when the others lose something by it
+  const linked = useStore(state => state.setups.pendingSharedSetup)
+  const linkedLoss = linked ? lossOf(linked.map) : null
   const [editingSetupId, setEditingSetupId] = useState<string>()
   const [editingName, setEditingName] = useState('')
   const [selectedMap, setSelectedMap] = useState(ALL_SETUP_MAPS)
+  // The setup whose link was copied without its drawings
+  const [shortLinkId, setShortLinkId] = useState<string>()
+
+  // Loading it takes something from the others in the session, which is asked first
+  const [asking, setAsking] = useState<{ id: string; loss: string }>()
 
   const setupMapOptions = useMemo(() => {
     const setupCountsByMap = new Map<string, number>()
@@ -50,7 +83,13 @@ export const SetupsPanel = () => {
 
   // Setups may have been saved in another tab since this one read them
   useEffect(() => {
-    if (!isOpen) return
+    setAsking(undefined)
+    if (!isOpen) {
+      // Closed without an answer
+      const { pendingSharedSetup } = getState().setups
+      if (pendingSharedSetup && lossOf(pendingSharedSetup.map)) clearPendingSharedSetupAction()
+      return
+    }
     loadSetupsAction()
     document.addEventListener('visibilitychange', loadSetupsAction)
     return () => document.removeEventListener('visibilitychange', loadSetupsAction)
@@ -76,6 +115,7 @@ export const SetupsPanel = () => {
     toggleUIPanelAction('About', false)
     toggleUIPanelAction('MatchKillfeed', false)
     toggleUIPanelAction('Bookmarks', false)
+    toggleUIPanelAction('Session', false)
     toggleUIPanelAction('Setups')
   }
 
@@ -90,9 +130,20 @@ export const SetupsPanel = () => {
   }
 
   const loadSetup = async (setupId: string) => {
+    setAsking(undefined)
     const didApply = await applySetupByIdAction(setupId)
     if (!didApply) return
     focusMainCanvas()
+  }
+
+  const loadLinked = async () => {
+    if (linked && (await applySetupAction(linked, { fromShared: true }))) focusMainCanvas()
+  }
+
+  const onClickLoad = (setup: { id: string; map: string }) => {
+    const loss = lossOf(setup.map)
+    if (loss) setAsking({ id: setup.id, loss })
+    else loadSetup(setup.id)
   }
 
   const updateSetup = async (setupId: string) => {
@@ -104,7 +155,8 @@ export const SetupsPanel = () => {
   }
 
   const copySetupLink = async (setupId: string) => {
-    await copySetupShareUrlAction(setupId)
+    const link = await copySetupShareUrlAction(setupId)
+    setShortLinkId(link && !link.hasAllDrawings ? setupId : undefined)
   }
 
   const commitRename = async () => {
@@ -178,6 +230,17 @@ export const SetupsPanel = () => {
             </label>
           )}
 
+          {linked && linkedLoss && (
+            <div className="mb-3 rounded-xl border border-amber-200/40 bg-white/[0.03] p-3">
+              <div className="font-medium">{linked.name}</div>
+              <div className="mb-2 mt-1 text-xs text-white/45">{linked.map} · from a link</div>
+              <Loss text={linkedLoss} />
+              <div className="flex flex-wrap gap-2 text-xs">
+                <Answers onLoad={loadLinked} onCancel={clearPendingSharedSetupAction} />
+              </div>
+            </div>
+          )}
+
           <div className="max-h-[min(60vh,calc(100vh-20rem))] overflow-y-auto">
             {setups.length === 0 ? (
               <div className="rounded-xl border border-dashed border-white/10 px-4 py-5 text-center text-xs text-white/40">
@@ -219,14 +282,23 @@ export const SetupsPanel = () => {
                       <div className="mb-3">
                         <div className="font-medium">{setup.name}</div>
                         <div className="mt-1 text-xs text-white/45">
-                          {setup.map} · {setup.stickers.length} sticker
-                          {setup.stickers.length === 1 ? '' : 's'}
+                          {setup.map} · {countOf(setup.stickers.length, 'sticker')}
+                          {setup.drawings && ` · ${countOf(setup.drawings.length, 'drawing')}`}
                         </div>
+                        {shortLinkId === setup.id && (
+                          <div className="mt-1 text-xs text-amber-200" role="status">
+                            Link copied without the drawings: with them it would be too long.
+                          </div>
+                        )}
                       </div>
                     )}
 
+                    {asking?.id === setup.id && <Loss text={asking.loss} />}
+
                     <div className="flex flex-wrap gap-2 text-xs">
-                      {isEditing ? (
+                      {asking?.id === setup.id ? (
+                        <Answers onLoad={() => loadSetup(setup.id)} onCancel={() => setAsking(undefined)} />
+                      ) : isEditing ? (
                         <>
                           <button
                             className="rounded-md bg-white px-2.5 py-1.5 font-medium text-black transition-colors hover:bg-white/90"
@@ -248,7 +320,7 @@ export const SetupsPanel = () => {
                         <>
                           <button
                             className="rounded-md bg-white px-2.5 py-1.5 font-medium text-black transition-colors hover:bg-white/90"
-                            onClick={() => loadSetup(setup.id)}
+                            onClick={() => onClickLoad(setup)}
                           >
                             Load
                           </button>

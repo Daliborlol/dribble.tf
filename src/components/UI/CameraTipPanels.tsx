@@ -3,6 +3,8 @@ import { motion } from 'framer-motion'
 
 import { ShortcutRow } from '@components/UI/Shared/ShortcutRow'
 
+import { useBoard } from '@board/store'
+import { useLive } from '@live/store'
 import { useStore } from '@zus/store'
 import { usePointerLock } from '@utils/hooks'
 import { ControlsMode } from '@constants/types'
@@ -52,7 +54,12 @@ export const POVCameraTipPanel = () => {
 
 export const SpectatorCameraTipPanel = () => {
   const { isPointerLocked } = usePointerLock()
-  const { showing } = useShowTimeout('spectator', { forceShow: !isPointerLocked })
+  // Flying waits for a click only while the mouse is the camera's: not with a drawing tool, or in someone else's view
+  const isDrawing = useBoard(state => state.isOpen)
+  const isFollowing = useLive(state => state.followingId !== undefined)
+  const { showing } = useShowTimeout('spectator', {
+    forceShow: !isPointerLocked && !isDrawing && !isFollowing,
+  })
 
   return (
     <motion.div

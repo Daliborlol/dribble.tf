@@ -6,7 +6,6 @@ import { IoArrowForwardSharpIcon } from '@components/Misc/Icons'
 import { GlobalKeyHandler } from '@components/Misc/GlobalKeyHandler'
 import { DemoDropzone } from '@components/Misc/DemoDropzone'
 import { LoadNotice } from '@components/Misc/LoadNotice'
-import { DemoDrawing } from '@components/Misc/DemoDrawing'
 import { ErrorBoundary, FailurePanel } from '@components/Misc/ErrorBoundary'
 import { DemoViewer } from '@components/DemoViewer'
 import {
@@ -20,6 +19,7 @@ import { useStore, useInstance } from '@zus/store'
 import { applySetupAction } from '@zus/actions'
 import { useIsMobile } from '@utils/hooks'
 import { isTouchScreen } from '@utils/misc'
+import { lossOf } from '@utils/setupLoss'
 
 const Viewer = () => {
   const parser = useStore(state => state.parser)
@@ -52,6 +52,8 @@ const Viewer = () => {
 
   useEffect(() => {
     if (!pendingSharedSetup || !setupCameraBridge) return
+    // The setups panel asks first
+    if (lossOf(pendingSharedSetup.map)) return
     applySetupAction(pendingSharedSetup, { fromShared: true })
   }, [pendingSharedSetup, setupCameraBridge])
 
@@ -133,11 +135,6 @@ const Viewer = () => {
           <RtsCameraTipPanel />
         </div>
       )}
-
-      {/* Drawing overlay */}
-      <div className="ui-layer hud-keep">
-        <DemoDrawing />
-      </div>
 
       {/* Dropzone overlay */}
       <div className="ui-layer hud-keep">

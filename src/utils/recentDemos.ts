@@ -50,7 +50,15 @@ export type RecentDemo = {
 }
 
 /** What a demo load knows about its file. */
-export type DemoSource = { name: string; demoId?: string; demoUrl?: string; file?: File }
+export type DemoSource = {
+  name: string
+  demoId?: string
+  demoUrl?: string
+  file?: File
+  isSample?: boolean
+  /** Not kept in the recent demos: the sample is always one click away, a live session's file goes with the session. */
+  isTemporary?: boolean
+}
 
 // Headless runs must neither store demos nor load a stored one in place of a request. ?recents=on is for testing this.
 const isAvailable = () =>

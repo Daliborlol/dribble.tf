@@ -6,6 +6,24 @@ import { onUploadDemoAction } from '@zus/actions'
 import { reportError } from '@utils/notice'
 import { cn } from '@utils/styling'
 
+// A saved board goes on the map, everything else is taken for a demo, whose opening says what is wrong with it. The code
+// for boards loads with the first file that could be one.
+const openFile = async (file: File) => {
+  if (!/\.dem$/i.test(file.name)) {
+    // Out of reach without a connection, and after an update of the site
+    const boards = await import('@board/boardFile').catch(error => void console.error(error))
+    if (boards) {
+      if (await boards.isBoardFile(file)) return boards.openBoardFile(file)
+    } else if (/\.json$/i.test(file.name)) {
+      return reportError(
+        "Couldn't open this file",
+        'A part of this page could not be loaded. Check the connection or reload the page.'
+      )
+    }
+  }
+  return onUploadDemoAction([file])
+}
+
 // Only files from outside the page. Dragged text and links carry no 'Files', a dragged image of the page does, next to
 // its HTML.
 const isFileDrag = (e: DragEvent) => {
@@ -34,8 +52,8 @@ export const DemoDropzone = () => {
 
   // Callback to do something with the files
   useEffect(() => {
-    if (acceptedFiles.length > 0) onUploadDemoAction(acceptedFiles)
-  }, [acceptedFiles, onUploadDemoAction])
+    if (acceptedFiles.length > 0) void openFile(acceptedFiles[0])
+  }, [acceptedFiles])
 
   // Reset dropzone active state after user has dropped files
   useEffect(() => {
@@ -92,6 +110,8 @@ export const DemoDropzone = () => {
             <div className="mt-2 text-lg">
               Only <span className="font-bold">STV demos</span> are supported!
             </div>
+
+            <div className="mt-2 text-sm opacity-70">A saved board works too.</div>
           </div>
         </div>
       )}

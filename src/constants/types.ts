@@ -1,3 +1,5 @@
+import type { StrokeElement, TextElement } from '@live/shared/board'
+
 export const SceneMode = {
   WIREFRAME: 'wireframe',
   UNTEXTURED: 'untextured',
@@ -28,13 +30,6 @@ export const DrawingActivation = {
 } as const
 
 export type DrawingActivation = (typeof DrawingActivation)[keyof typeof DrawingActivation]
-
-export const DrawingTool = {
-  BRUSH: 'brush',
-  STICKERS: 'stickers',
-} as const
-
-export type DrawingTool = (typeof DrawingTool)[keyof typeof DrawingTool]
 
 export type StickerTeam = 'red' | 'blue'
 
@@ -72,6 +67,7 @@ export const UIPanelType = {
   MATCH_KILLFEED: 'MatchKillfeed',
   BOOKMARKS: 'Bookmarks',
   SETUPS: 'Setups',
+  SESSION: 'Session',
 } as const
 
 export type UIPanelType = (typeof UIPanelType)[keyof typeof UIPanelType]
@@ -94,6 +90,9 @@ export type SetupSpectatorCamera = {
 
 export type SavedSetupCamera = SetupRtsCamera | SetupSpectatorCamera
 
+/** A drawing in a setup. Loading the setup gives it an id, an author and a map of its own. */
+export type SetupDrawing = StrokeElement | TextElement
+
 export type SavedSetup = {
   id: string
   version: typeof SETUP_STORAGE_VERSION
@@ -107,6 +106,11 @@ export type SavedSetup = {
   origin?: [number, number, number]
   camera: SavedSetupCamera
   stickers: StickerAnnotation[]
+  /**
+   * What else is drawn on the map. In Source map units like everything on the board, so unlike the stickers these are
+   * not relative to `origin`. Setups from before the drawing tools have none.
+   */
+  drawings?: SetupDrawing[]
   createdAt: number
   updatedAt: number
 }

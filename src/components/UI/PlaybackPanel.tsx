@@ -11,9 +11,10 @@ import {
   IoMdPlayIcon,
   BsBookmarkIcon,
   BsBookmarkFillIcon,
+  PencilIcon,
   StickerToolIcon,
 } from '@components/Misc/Icons'
-import { EventHistoryText } from './EventHistoryText'
+import { ActionNote } from './ActionNote'
 import { StickerPalette } from './StickerPalette'
 
 import { useInstance, useStore } from '@zus/store'
@@ -27,7 +28,14 @@ import {
 import { focusMainCanvas } from '@utils/misc'
 import { cn } from '@utils/styling'
 import { getDurationFromTicks } from '@utils/parser'
+import { getDemoBookmarksKey } from '@utils/bookmarks'
 import { useIsMobile } from '@utils/hooks'
+
+import { boardMapOf, toPlaybackTick } from '@board/scene'
+import { useBoard } from '@board/store'
+import { toggleDrawing } from '@board/tools/actions'
+import { selectHasDrawBar, useIsBarCompact } from '@board/ui/layout'
+import { isInSession, selectDriver, selectIsDriver, useLive } from '@live/store'
 
 import { TEAM_HUD } from '@highlander/constants'
 import { useExtras, useHlSetting } from '@highlander/extras/hooks'
@@ -180,6 +188,7 @@ const TickText = ({ faded }: { faded: boolean }) => {
 
 interface PlaybackButtonsProps {
   isMobile: boolean
+  isCompact: boolean
   hasDemo: boolean
   playing: boolean
   speed: number
@@ -188,10 +197,12 @@ interface PlaybackButtonsProps {
   stickersOpen: boolean
   stickerDragActive: boolean
   isBookmarked: boolean
+  isDrawing: boolean
 }
 
 const PlaybackButtons = React.memo((props: PlaybackButtonsProps) => {
-  const { isMobile, hasDemo, playing, speed, maxTicks, faded, stickersOpen, stickerDragActive, isBookmarked } = props
+  const { isMobile, isCompact, hasDemo, playing, speed, maxTicks, faded, stickersOpen, stickerDragActive, isBookmarked, isDrawing } =
+    props
 
   const togglePlayback = () => {
     togglePlaybackAction()
@@ -216,7 +227,8 @@ const PlaybackButtons = React.memo((props: PlaybackButtonsProps) => {
     <div
       className={cn(
         'z-20 flex items-center justify-center rounded-full px-5 py-3 transition-all duration-500',
-        isMobile ? 'gap-3' : 'gap-6',
+        // On a phone on its side there are player columns to both of its sides
+        isCompact ? 'gap-3' : 'gap-6',
         faded ? 'scale-90 opacity-0 delay-700' : 'bg-black/70 delay-0',
         'group-hover:scale-100 group-hover:bg-black/70 group-hover:opacity-100 group-hover:delay-0'
       )}
@@ -411,6 +423,33 @@ const PlaybackButtons = React.memo((props: PlaybackButtonsProps) => {
         }
         onClick={() => {
           toggleBookmarkAction()
+          focusMainCanvas()
+        }}
+      />
+
+      {/* Drawing toggle */}
+
+      <PlaybackAction
+        icon={
+          <button
+            type="button"
+            aria-label="Draw on the map"
+            aria-pressed={isDrawing}
+            className={cn(
+              'flex h-9 w-9 items-center justify-center rounded-full transition-all',
+              isDrawing && 'bg-white text-black opacity-100'
+            )}
+          >
+            <PencilIcon width="1.45rem" height="1.45rem" />
+          </button>
+        }
+        content={
+          <div>
+            Draw on the map <kbd className="ml-2">F</kbd>
+          </div>
+        }
+        onClick={() => {
+          toggleDrawing()
           focusMainCanvas()
         }}
       />
@@ -662,8 +701,80 @@ const RoundButtons = React.memo(({ rounds, isMobile, onClickRound }: { rounds: T
   )
 })
 
-const onClickRound = async (round: TimelineRound) => {
-  await goToTickAction(round.tick)
+/** In a session, for those who do not have the playback in their hands: who does. */
+const DriverNote = React.memo(() => {
+  const driver = useLive(state => (isInSession(state) && !selectIsDriver(state) ? selectDriver(state)?.name : undefined))
+  if (driver === undefined) return null
+  return (
+    <div
+      className="text-outline mx-3 flex min-w-0 items-center gap-1 text-sm"
+      title={`${driver} controls the playback for everyone. Using it yourself takes you off it.`}
+    >
+      <IoMdPlayIcon className="h-3 w-3 shrink-0" />
+      <span className="max-w-[9rem] truncate max-md:max-w-[5rem]">{driver}</span>
+    </div>
+  )
+})
+
+/**
+ * Marks under the track for the drawings that are pinned to a moment of this demo; one for all that were made at the same
+ * place of it. Renders with the board and never with the playhead.
+ */
+const DrawingMarkers = React.memo(({ maxTicks, isMobile }: { maxTicks: number; isMobile: boolean }) => {
+  const elements = useBoard(state => state.elements)
+  const map = useStore(state => boardMapOf(state.scene.map))
+  const demo = useInstance(state => state.parsedDemo)
+  const marks = useMemo(() => {
+    if (!demo || maxTicks <= 1) return []
+    const key = getDemoBookmarksKey(demo)
+    // As far apart as the marks are wide
+    const step = Math.max(1, maxTicks / 70)
+    const places = new Map<number, { tick: number; color: string; count: number }>()
+    for (const { moment, map: drawnOn, color } of elements.values()) {
+      if (moment?.demo !== key || drawnOn !== map) continue
+      const tick = Math.round(toPlaybackTick(demo, moment.tick))
+      if (tick < 1 || tick > maxTicks) continue
+      const place = places.get(Math.round(tick / step))
+      if (place) {
+        place.count++
+        place.tick = Math.min(place.tick, tick)
+      } else {
+        places.set(Math.round(tick / step), { tick, color, count: 1 })
+      }
+    }
+    return [...places.values()]
+  }, [elements, map, demo, maxTicks])
+
+  return (
+    <>
+      {marks.map(({ tick, color, count }) => {
+        const what = `${count === 1 ? 'Drawing' : `${count} drawings`} at ${getDurationFromTicks(tick).formatted}`
+        return (
+          <button
+            key={tick}
+            type="button"
+            title={what}
+            aria-label={`${what}. Go there`}
+            className={cn(
+              'group/mark absolute top-[calc(50%+4px)] z-10 flex -translate-x-1/2 items-start justify-center',
+              isMobile ? 'h-[22px] w-[22px] pt-[3px]' : 'h-[11px] w-[11px] pt-[2px]'
+            )}
+            style={{ left: `${((tick - 1) / (maxTicks - 1)) * 100}%` }}
+            onClick={() => seekFromPanel(tick)}
+          >
+            <span
+              className="h-[7px] w-[7px] shrink-0 rounded-full border border-black/60 transition-transform group-hover/mark:scale-150"
+              style={{ backgroundColor: color }}
+            />
+          </button>
+        )
+      })}
+    </>
+  )
+})
+
+const onClickRound = (round: TimelineRound) => {
+  goToTickAction(round.tick)
   focusMainCanvas()
 }
 
@@ -680,15 +791,17 @@ export const PlaybackPanel = () => {
   const forceShowPanel = useStore(state => state.playback.forceShowPanel)
   const bookmarks = useStore(state => state.bookmarks)
   const isBookmarked = useStore(state => state.bookmarks.includes(state.playback.tick))
-  const lastEventHistory = useStore(state => state.eventHistory)?.[0]
   const stickerDragActive = useStore(state => state.drawing.stickerDrag.active)
   const stickersOpen = useStore(state => state.drawing.stickersPanelOpen)
   const isMobile = useIsMobile()
+  const isDrawing = useBoard(state => state.isOpen)
+  const isBarCompact = useIsBarCompact()
+  const hasDrawBar = useBoard(selectHasDrawBar)
 
   const hasDemo = !!parsedDemo
   // Touch has no hover to bring the faded buttons back with, and a tap would press them blind: there they stay
   const touch = window.matchMedia('(hover: none), (pointer: coarse)').matches
-  const faded = playing && !forceShowPanel && !stickersOpen && !touch
+  const faded = playing && !forceShowPanel && !stickersOpen && !isDrawing && !touch
 
   const extras = useExtras()
   const highlander = useHlSetting<boolean>('enabled')
@@ -699,21 +812,16 @@ export const PlaybackPanel = () => {
   const layers = useTimelineLayers(rounds, !isMobile && maxTicks > 1)
   const timelineRef = useRef<HTMLDivElement>(null)
 
+  // The drawing tools take its place on a phone
+  if (isBarCompact && isDrawing) return null
+
   return (
     <div className={cn('group relative m-4 max-w-full rounded-2xl px-6 py-2')}>
-      {lastEventHistory && (
-        <div className={cn('transition-all', playing && !touch ? '-mb-16 delay-700 group-hover:mb-0' : '')}>
-          <motion.div
-            className="pointer-events-none inline-block rounded-3xl bg-black/70 p-2"
-            initial={{ opacity: 1, y: 4 }}
-            // Text stays a moment to be read, and until a hidden bar has faded in; the icons of play and seek do not
-            animate={{ opacity: lastEventHistory.value ? [1, 1, 0] : 0, y: 0 }}
-            transition={{ duration: lastEventHistory.value ? 1.6 : 0.6 }}
-            key={`${lastEventHistory.type}.${lastEventHistory.timestamp}`}
-          >
-            <EventHistoryText {...lastEventHistory} />
-          </motion.div>
-        </div>
+      {/* The drawing bar has it above its own rows, which stand right here */}
+      {!hasDrawBar && (
+        <ActionNote
+          className={cn('transition-all', playing && !touch && '-mb-16 delay-700 group-hover:mb-0')}
+        />
       )}
 
       <div className="relative mt-4 flex justify-center">
@@ -734,6 +842,7 @@ export const PlaybackPanel = () => {
 
         <PlaybackButtons
           isMobile={isMobile}
+          isCompact={isBarCompact}
           hasDemo={hasDemo}
           playing={playing}
           speed={speed}
@@ -742,6 +851,7 @@ export const PlaybackPanel = () => {
           stickersOpen={stickersOpen}
           stickerDragActive={stickerDragActive}
           isBookmarked={isBookmarked}
+          isDrawing={isDrawing}
         />
       </div>
 
@@ -754,6 +864,9 @@ export const PlaybackPanel = () => {
           {/* Highlander timeline markers ([ and ] step through them) */}
           {/* Keyed by demo: mounted over one, when a phone is turned, useExtras would keep that demo's extras */}
           {!isMobile && <HlTimelineMarkers key={parsedDemo?.id} maxTicks={maxTicks} />}
+
+          {/* Drawings that belong to a moment */}
+          <DrawingMarkers key={`drawings-${parsedDemo?.id}`} maxTicks={maxTicks} isMobile={isMobile} />
 
           {!isMobile && hasDemo && <TimelineHover containerRef={timelineRef} maxTicks={maxTicks} />}
 
@@ -780,6 +893,8 @@ export const PlaybackPanel = () => {
                 <RoundButtons rounds={rounds} isMobile={isMobile} onClickRound={onClickRound} />
               </div>
             </div>
+
+            <DriverNote />
 
             {/* Duration (Current Time / Total Time) */}
 

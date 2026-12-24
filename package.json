@@ -55,6 +55,8 @@
     "dev": "vite",
     "build": "vite build",
     "preview": "vite preview",
+    "live": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON server/src/main.ts",
+    "test:live": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --test \"server/test/*.test.ts\"",
     "convert:map": "node scripts/convert-map.mjs",
     "update:map-bounds": "node scripts/update-map-bounds.mjs",
     "setup:bsp": "node scripts/setup-bsp-to-glb.mjs",

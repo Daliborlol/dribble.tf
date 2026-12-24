@@ -1,7 +1,8 @@
 import * as THREE from 'three'
 import keycode from 'keycode'
-import { once } from 'lodash'
 
+import { isCutAway, sceneCut } from '@board/cutState'
+import { areMapTreesReady, retainMapTrees } from '@board/trees'
 import { isDrawnUnder } from '@utils/raycast'
 
 /**
@@ -18,6 +19,8 @@ import { isDrawnUnder } from '@utils/raycast'
  *   Shift while no move key is down), the wheel zooms, double-click centres on that spot.
  * - Keys (while the canvas has focus): WASD pan, Q/E turn, Shift goes faster, R resets the view.
  * - Touch: one finger rotates; two fingers pinch to zoom and drag to pan.
+ * - With a drawing tool on (`pointerTool`) the left button and one finger are the tool's. The rest stays, also while
+ *   something is being drawn, and the middle button rotates.
  *
  * Input moves a goal; the camera eases toward it at a rate in seconds, so it feels the same at
  * any frame rate (`smoothing` off jumps straight there).
@@ -86,14 +89,12 @@ const STOPPED_ZOOM = 0.4
 const DOWN = new THREE.Vector3(0, 0, -1)
 /** As close to straight above as a pose can be and still have a heading. */
 const STRAIGHT_ABOVE = 1e-6
+/** How far the pointer goes, in pixels, before a drag takes the camera back from the person it follows. */
+const TAKE_OVER_PX = 5
 /** The mouse buttons' bits in PointerEvent.buttons, by PointerEvent.button. */
 const BUTTON_BITS = [1, 4, 2]
 
 const MOVE_KEYS = new Set(['w', 'a', 's', 'd', 'q', 'e'])
-
-// Loaded once a map is there to raycast. Until then, and while the trees build, the flat ground stands in for it.
-let bvh: typeof import('@utils/bvh') | undefined
-const loadBvh = once(() => import('@utils/bvh').then(module => (bvh = module), console.error))
 
 const cloneState = (state: OrbitState): OrbitState => ({ ...state, target: state.target.clone() })
 
@@ -114,6 +115,15 @@ export class RtsControls extends THREE.EventDispatcher<{ change: object }> {
 
   /** Off while something else owns the pointer (dragging a sticker). */
   enabled = true
+
+  /** A drawing tool has the left button, one finger and the double click. */
+  pointerTool = false
+  /** Off while Shift means something else: a drawing tool draws straight with it. */
+  boostWithShift = true
+
+  /** Someone else's camera moves this one (followOrbit) until the user moves it. Called at that moment. */
+  onTakeOver: () => void = () => {}
+  private isFollowing = false
 
   // Settings (multipliers; 1 is the default feel)
   rotateSpeed = 1
@@ -165,6 +175,7 @@ export class RtsControls extends THREE.EventDispatcher<{ change: object }> {
   private worldCache?: THREE.Object3D
   /** Picks the map only once its bounds trees are built; until then the flat ground stands in. */
   private treesReady = false
+  private releaseTrees?: () => void
   private scratchCamera = new THREE.PerspectiveCamera()
   private lastTarget = new THREE.Vector3(NaN, NaN, NaN)
   private lastTheta = NaN
@@ -174,6 +185,7 @@ export class RtsControls extends THREE.EventDispatcher<{ change: object }> {
     this.object = object
     this.domElement = domElement
     this.scene = scene
+    if (scene) this.releaseTrees = retainMapTrees(scene)
 
     this.current = { target: new THREE.Vector3(), radius: 1000, theta: 0, phi: 1 }
     this.goal = cloneState(this.current)
@@ -236,6 +248,31 @@ export class RtsControls extends THREE.EventDispatcher<{ change: object }> {
     this.apply()
   }
 
+  /**
+   * Shows the view of another RTS camera; call it every frame. Unlike setOrbit it leaves the user's own gesture alone,
+   * so that their first drag, scroll or key takes over from this view and goes on with it.
+   */
+  followOrbit(orbit: OrbitState) {
+    this.isFollowing = true
+    copyState(this.goal, orbit)
+    this.widenLimits()
+    this.clampState(this.goal)
+    copyState(this.current, this.goal)
+    this.panDepth = Math.max(orbit.radius, MIN_PAN_DEPTH)
+    this.wheel = null
+    this.anchorAt = 'turn'
+  }
+
+  /** The watched view stays as the user's own. */
+  stopFollowing() {
+    this.isFollowing = false
+  }
+
+  /** The heading and distance of the view now, for others to follow. */
+  get orbit(): Readonly<OrbitState> {
+    return this.current
+  }
+
   /** Keeps the orbit point inside these x/y limits (scene coordinates); null lifts them. */
   setBounds(bounds: THREE.Box2 | null) {
     this.bounds = bounds
@@ -249,6 +286,7 @@ export class RtsControls extends THREE.EventDispatcher<{ change: object }> {
 
   /** Goes back to the view saveState() remembered. */
   reset(immediate = false) {
+    this.takeOver()
     this.setOrbit(cloneState(this.saved), immediate)
     this.anchorAt = 'turn'
   }
@@ -285,6 +323,7 @@ export class RtsControls extends THREE.EventDispatcher<{ change: object }> {
   }
 
   dispose() {
+    this.releaseTrees?.()
     const { domElement } = this
     domElement.removeEventListener('pointerdown', this.onPointerDown)
     domElement.removeEventListener('pointermove', this.onPointerMove)
@@ -321,7 +360,8 @@ export class RtsControls extends THREE.EventDispatcher<{ change: object }> {
   }
 
   private clampState(state: OrbitState) {
-    state.radius = clamp(state.radius, this.minDistance, this.maxDistance)
+    // The camera of someone else can be nearer while it backs off for a turn (anchorToTurn)
+    state.radius = clamp(state.radius, this.isFollowing ? 1 : this.minDistance, this.maxDistance)
     state.phi = clamp(state.phi, STRAIGHT_ABOVE, this.maxPolarAngle)
     if (this.limits) {
       const { min, max } = this.limits
@@ -338,6 +378,23 @@ export class RtsControls extends THREE.EventDispatcher<{ change: object }> {
       Math.abs(current.theta - goal.theta) < 1e-4 &&
       Math.abs(current.phi - goal.phi) < 1e-4
     )
+  }
+
+  /** The user moves the camera while it follows someone: from here on it is theirs. */
+  private takeOver() {
+    if (!this.isFollowing) return
+    this.isFollowing = false
+    this.onTakeOver()
+    // What a gesture took hold of belongs to an older view
+    const { drag } = this
+    if (drag?.mode === 'pan') {
+      drag.point = this.pickGround(drag.x, drag.y, this.goal)
+      drag.depth = this.depthOf(drag.point)
+    } else {
+      // A turn that goes on finds its orbit point anew
+      this.slip = { x: 0, y: 0 }
+    }
+    if (this.pinch) this.startPinch()
   }
 
   private isInteracting() {
@@ -461,11 +518,9 @@ export class RtsControls extends THREE.EventDispatcher<{ change: object }> {
     return this.worldCache
   }
 
-  /** Builds the map's bounds trees a few ms a frame, and again for meshes that load later. */
+  /** The map's bounds trees are built a few ms a frame by their one owner; until all are there the flat ground stands in. */
   private buildTrees() {
-    const world = this.findWorld()
-    if (world?.children.length) loadBvh()
-    this.treesReady = world && bvh ? bvh.ensureBoundsTrees(world) : false
+    this.treesReady = !!this.findWorld() && areMapTreesReady()
   }
 
   private intersectWorld(origin: THREE.Vector3, direction: THREE.Vector3, firstHitOnly: boolean) {
@@ -475,10 +530,12 @@ export class RtsControls extends THREE.EventDispatcher<{ change: object }> {
     this.raycaster.set(origin, direction)
     this.raycaster.near = 0
     this.raycaster.far = this.maxDistance * 2
-    this.raycaster.firstHitOnly = firstHitOnly
+    // The camera looks through what the user has cut away
+    const isCut = sceneCut.current !== null
+    this.raycaster.firstHitOnly = firstHitOnly && !isCut
     return this.raycaster
       .intersectObject(world, true)
-      .filter(({ object }) => isDrawnUnder(object, world))
+      .filter(({ object, point }) => isDrawnUnder(object, world) && !(isCut && isCutAway(point)))
   }
 
   private raycastWorld(origin: THREE.Vector3, direction: THREE.Vector3) {
@@ -719,7 +776,7 @@ export class RtsControls extends THREE.EventDispatcher<{ change: object }> {
     const right = has('d') - has('a')
     // Q swings the camera left around the target (the map turns right), as in most RTS games.
     const turn = has('e') - has('q')
-    const boost = this.keys.has('shift') ? KEY_BOOST : 1
+    const boost = this.boostWithShift && this.keys.has('shift') ? KEY_BOOST : 1
 
     if (forward || right) {
       const { theta } = this.goal
@@ -748,9 +805,13 @@ export class RtsControls extends THREE.EventDispatcher<{ change: object }> {
 
   private onPointerDown = (event: PointerEvent) => {
     if (!this.enabled) return
+    const isTool = this.pointerTool && event.button === 0
+    if (isTool && event.pointerType !== 'touch') return
     this.lastDownAt = performance.now()
 
     if (event.pointerType === 'touch') {
+      // The first finger: none that was missed on its way out is still there
+      if (event.isPrimary) this.touches.clear()
       this.touches.set(event.pointerId, { x: event.clientX, y: event.clientY })
       this.slip = { x: 0, y: 0 }
       if (this.touches.size === 2) this.startPinch()
@@ -772,7 +833,9 @@ export class RtsControls extends THREE.EventDispatcher<{ change: object }> {
     const { pointerId, clientX: x, clientY: y } = event
     // Shift swaps the buttons, but not in flight, where it is the boost
     const swap = event.ctrlKey || event.metaKey || (event.shiftKey && !this.isMoving())
-    const mode = (button === 0 ? swap : !swap) ? 'pan' : 'rotate'
+    // The left button that turns the view belongs to a tool then, so the middle one does it
+    const pans = button === 0 || (button === 1 && this.pointerTool) ? swap : !swap
+    const mode = pans ? 'pan' : 'rotate'
     this.slip = { x: 0, y: 0 }
 
     const buttons = event.buttons || BUTTON_BITS[button]
@@ -791,9 +854,16 @@ export class RtsControls extends THREE.EventDispatcher<{ change: object }> {
       const previous = this.touches.get(event.pointerId)
       if (!previous) return
       const next = { x: event.clientX, y: event.clientY }
+      if (this.isFollowing && !(this.touches.size === 1 && this.pointerTool)) {
+        // A finger that only rests on the screen does not end the following
+        if (Math.hypot(next.x - previous.x, next.y - previous.y) < TAKE_OVER_PX) return
+        this.takeOver()
+      }
       this.touches.set(event.pointerId, next)
 
-      if (this.touches.size === 1) this.rotateBy(next.x - previous.x, next.y - previous.y)
+      if (this.touches.size === 1 && !this.pointerTool) {
+        this.rotateBy(next.x - previous.x, next.y - previous.y)
+      }
       const { pinch } = this
       if (this.touches.size === 2 && pinch) {
         const { x, y, distance } = this.pinchPoints()
@@ -805,20 +875,36 @@ export class RtsControls extends THREE.EventDispatcher<{ change: object }> {
     }
 
     const { drag } = this
-    if (!drag || drag.pointerId !== event.pointerId) return
     const { clientX: x, clientY: y, buttons } = event
+    if (!drag && this.pointerTool && buttons & 1 && buttons & ~1) {
+      // The tool took the press, and a second button of the same mouse only shows in the moves
+      return this.startDrag(event, BUTTON_BITS.findIndex((bit, i) => i > 0 && buttons & bit))
+    }
+    if (!drag || drag.pointerId !== event.pointerId) return
     // Released where the canvas did not hear of it, such as in a system dialog
     if (!buttons) return this.onPointerUp(event)
 
     // While a button is down, another one only sends a pointermove: the drag goes on with the one pressed last
     if (buttons !== drag.buttons) {
-      const added = BUTTON_BITS.findIndex(bit => buttons & bit & ~drag.buttons)
-      const held = BUTTON_BITS.findIndex(bit => buttons & bit)
+      // The left button is the tool's, also when it goes down during a drag of the camera
+      const isOurs = (index: number) => !(this.pointerTool && index === 0)
+      const added = BUTTON_BITS.findIndex((bit, i) => isOurs(i) && buttons & bit & ~drag.buttons)
+      const held = BUTTON_BITS.findIndex((bit, i) => isOurs(i) && buttons & bit)
       drag.buttons = buttons
       if (added >= 0) return this.startDrag(event, added)
-      if (!(buttons & BUTTON_BITS[drag.button]) && held >= 0) return this.startDrag(event, held)
+      if (!(buttons & BUTTON_BITS[drag.button])) {
+        if (held >= 0) return this.startDrag(event, held)
+        // Only the tool's button is left, and with it the capture of the pointer
+        this.drag = null
+        return
+      }
     }
 
+    if (this.isFollowing) {
+      // A click that slips a little is no wish to leave
+      if (Math.hypot(x - drag.x, y - drag.y) < TAKE_OVER_PX) return
+      this.takeOver()
+    }
     if (drag.mode === 'pan') return this.panTo(drag, x, y)
     this.rotateBy(x - drag.x, y - drag.y)
     Object.assign(drag, { x, y })
@@ -867,6 +953,7 @@ export class RtsControls extends THREE.EventDispatcher<{ change: object }> {
     // Shift, which speeds up the keys, makes a mouse wheel scroll sideways
     const pixels = (event.deltaY || (event.shiftKey ? event.deltaX : 0)) * unit
     if (!pixels) return
+    this.takeOver()
     const rate = event.ctrlKey ? PINCH_ZOOM_PER_PIXEL : WHEEL_ZOOM_PER_PIXEL
     const factor = Math.exp(clamp(pixels * rate * this.zoomSpeed, -1, 1))
 
@@ -890,7 +977,8 @@ export class RtsControls extends THREE.EventDispatcher<{ change: object }> {
 
   private onDoubleClick = (event: MouseEvent) => {
     // A double-click on a sticker is not for the camera: Stickers takes its presses before they get here
-    if (!this.enabled || performance.now() - this.lastDownAt > 1000) return
+    if (!this.enabled || this.pointerTool || performance.now() - this.lastDownAt > 1000) return
+    this.takeOver()
     const point = this.pickGround(event.clientX, event.clientY, this.goal)
     if (!point) return
     this.goal.target.copy(point)
@@ -910,6 +998,7 @@ export class RtsControls extends THREE.EventDispatcher<{ change: object }> {
 
     const key = keycode(event)
     if (MOVE_KEYS.has(key)) {
+      this.takeOver()
       if ((key === 'q' || key === 'e') && !event.repeat) this.anchorToTurn()
       this.keys.add(key)
       event.preventDefault()

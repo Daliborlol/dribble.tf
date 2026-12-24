@@ -27,13 +27,31 @@ import {
 } from '@utils/recentDemos'
 import { replaceDemoPageUrl } from '@utils/matchLink'
 import { clearNotice, reportError } from '@utils/notice'
+import { rememberDemoSource } from '@utils/demoSource'
+import { lossOf } from '@utils/setupLoss'
+import { followHook, isPickBlocked } from '@live/hooks'
+import type { BoardElement, Point } from '@live/shared/board'
+import {
+  canChange,
+  changeBoard,
+  createElementId,
+  ownAuthor,
+  putElement,
+  rememberSteps,
+  removeElements,
+  replaceElements,
+} from '@board/edit'
+import { momentOpacity } from '@board/moments'
+import { currentBoardMap, currentMoment } from '@board/scene'
+import { useBoard } from '@board/store'
 import {
   buildSetupShareUrl,
   cloneSetupCamera,
-  cloneSetupStickers,
   createSetupId,
   deserializeSetupFromShareToken,
-  getSetupInScene,
+  getSetupCamera,
+  getSetupElements,
+  getSetupFromBoard,
   normalizeStoredSetups,
   parseSetupHash,
   removeSetup,
@@ -41,16 +59,15 @@ import {
   upsertSetup,
 } from '@utils/setups'
 import { CLASS_ORDER_MAP } from '@constants/mappings'
+import { getStickerColor } from '@constants/stickers'
 import {
   ControlsMode,
   Download,
-  DrawingTool,
   SavedSetup,
   SETUP_STORAGE_VERSION,
   SceneMode,
   SettingsTab,
   StickerDefinition,
-  StickerAnnotation,
   UIPanelType,
 } from '@constants/types'
 import { StickerDragKind } from './drawing'
@@ -61,6 +78,7 @@ import {
 } from '@highlander/extras/loadExtras'
 
 import { dispatch, getState, initialState, StoreState, useInstance } from './store'
+import { transport, type TransportChange } from './transport'
 import { readStored, updateStored } from './persist'
 import { isMobile } from 'react-device-detect'
 
@@ -106,7 +124,11 @@ export const beginDemoLoad = (pick = ++picks): AbortSignal => {
 const reportNoDemoFile = (name = 'The file') =>
   reportError("Couldn't open this file", `${name} is not a SourceTV demo (.dem).`)
 
+/** In a live session only one person picks what everyone sees. */
+export const isDemoPickBlocked = () => isPickBlocked(reason => reportError("You can't open this now", reason))
+
 export const onUploadDemoAction = async (files: File[]) => {
+  if (isDemoPickBlocked()) return
   const demoFile: File = files[0]
   const pick = ++picks
   let load: AbortSignal | undefined
@@ -138,6 +160,7 @@ export const onUploadDemoAction = async (files: File[]) => {
 
 /** Opens a demo kept in this browser (@utils/recentDemos) where playback was left. */
 export const openRecentDemoAction = async (key: string) => {
+  if (isDemoPickBlocked()) return
   const load = beginDemoLoad()
   clearNotice()
 
@@ -181,22 +204,26 @@ export const openRecentDemoAction = async (key: string) => {
   if (isOnScreen) useInstance.getState().setExtrasStatus('idle', 0)
 
   const { recent, file, buffer } = kept
-  const demo = await openDemoFileAction(buffer, load, { name: recent.name, file })
+  const { name, demoId, demoUrl } = recent
+  const demo = await openDemoFileAction(buffer, load, { name, file, demoId, demoUrl })
   if (!demo) return
 
   replaceDemoPageUrl(recent)
-  if (recent.left) goToTickAction(recent.left.demoTick - demo.startDemoTick)
+  if (recent.left) startAtTickAction(recent.left.demoTick - demo.startDemoTick)
 }
 
-/** Remembers the map board on screen with its stickers and camera. The returned function brings it back. */
+/** Remembers the empty map on screen with its camera and undo steps. The returned function brings it back. */
 const rememberBoard = () => {
-  const { scene, playback, bookmarks, drawing } = getState()
+  const { scene, playback, bookmarks } = getState()
   const camera = useInstance.getState().setupCameraBridge?.capture()
+  const restoreSteps = rememberSteps()
   return () => {
     dispatch({
       type: 'RESTORE_BOARD',
-      payload: { scene, playback, bookmarks, stickerHistory: drawing.stickerHistory },
+      payload: { scene, playback, bookmarks },
     })
+    // Drawings belong to their map and are still there; undo is forgotten with every change of the map
+    restoreSteps()
     if (camera) useInstance.getState().setupCameraBridge?.apply(camera)
   }
 }
@@ -204,6 +231,11 @@ const rememberBoard = () => {
 /** Call it when a demo load ends without a demo, but not when it was aborted: the newer pick then decides. */
 export const restoreBoard = () => {
   heldBoard?.()
+  heldBoard = undefined
+}
+
+/** The map that a demo load shows stays, also when the demo does not come. */
+export const forgetBoard = () => {
   heldBoard = undefined
 }
 
@@ -281,13 +313,15 @@ export const parseDemoAction = async (
 
     dispatch({ type: 'PARSE_DEMO_SUCCESS' })
 
+    // Before the demo is on screen: whoever hears of it there may ask where it came from
+    if (source) rememberDemoSource(parsedDemo, source)
     await loadSceneFromDemoAction(parsedDemo, load)
     if (load.aborted) throw load.reason
 
     // The base worker hands the file buffer back (contract 3.2). Take it in every case so a disabled
     // Highlander setting does not keep a copy of the file alive on the parser.
     const returnedBuffer = parsedDemo.takeFileBuffer()
-    if (source) void saveRecentDemo(parsedDemo, source, returnedBuffer)
+    if (source && !source.isTemporary) void saveRecentDemo(parsedDemo, source, returnedBuffer)
     const extrasBuffer = wantExtras ? returnedBuffer : undefined
     if (!wantExtras) useInstance.getState().setExtrasStatus('disabled')
     else if (!extrasBuffer) useInstance.getState().setExtrasStatus('error', 100, 'file buffer not returned by the parser')
@@ -611,9 +645,16 @@ const ACTOR_MOUNT_FRAMES = 30
 // Every camera jump takes a number, so a POV jump that waits for its actor gives way to a newer one
 let cameraJumps = 0
 
-/** `resume: true` returns to the last POV (RTS or spectator to POV) and does not count as a pick */
-export const jumpToPlayerPOVCamera = async (entityId: number, options: { resume?: boolean } = {}) => {
+/**
+ * `resume: true` returns to the last POV (RTS or spectator to POV) and does not count as a pick. `follow: true` is a
+ * live session showing someone else's view: any other call is the user's own and ends the following.
+ */
+export const jumpToPlayerPOVCamera = async (
+  entityId: number,
+  options: { resume?: boolean; follow?: boolean } = {}
+) => {
   try {
+    if (!options.follow) followHook.takeOver?.()
     const jump = ++cameraJumps
     const demo = useInstance.getState().parsedDemo
     const findActor = () =>
@@ -642,8 +683,9 @@ export const jumpToPlayerPOVCamera = async (entityId: number, options: { resume?
   }
 }
 
-export const jumpToSpectatorCamera = async () => {
+export const jumpToSpectatorCamera = async (options: { follow?: boolean } = {}) => {
   try {
+    if (!options.follow) followHook.takeOver?.()
     cameraJumps++
     dispatch({ type: 'CHANGE_CONTROLS_MODE', payload: 'spectator' })
 
@@ -654,8 +696,9 @@ export const jumpToSpectatorCamera = async () => {
   }
 }
 
-export const jumpToRtsCamera = async () => {
+export const jumpToRtsCamera = async (options: { follow?: boolean } = {}) => {
   try {
+    if (!options.follow) followHook.takeOver?.()
     cameraJumps++
     dispatch({ type: 'CHANGE_CONTROLS_MODE', payload: 'rts' })
 
@@ -695,19 +738,57 @@ export const changeSceneModeAction = async (mode: SceneMode | 'next') => {
 // ─── PLAYBACK ───────────────────────────────────────────────────────────────────
 //
 
-export const goToTickAction = async (tick: number) => {
+/**
+ * Play, pause, seek or speed as the user asks for it. In a live session it may be swallowed (transport.gate), and then
+ * this is false: show no note about it.
+ */
+const requestTransport = (change: TransportChange): boolean => {
+  const { maxTicks } = getState().playback
+  const next = { ...change }
+  if (next.tick !== undefined) {
+    next.tick = clamp(Math.round(next.tick) || 1, 1, maxTicks)
+    // Playback pauses once it has reached the last tick
+    if (next.tick >= maxTicks) next.playing = false
+  }
+  if (useInstance.getState().parsedDemo && transport.gate && !transport.gate(next)) return false
+  dispatch({ type: 'SET_TRANSPORT', payload: next })
+  return true
+}
+
+/** Changes the transport for a live session: no gate, no note, and nothing without a demo. */
+export const applyTransportAction = (change: TransportChange) => {
+  if (!useInstance.getState().parsedDemo) return
+  const { playback } = getState()
+  const next = { ...change }
+  if (next.tick !== undefined) next.tick = clamp(Math.round(next.tick) || 1, 1, playback.maxTicks)
+  // Every dispatch runs all selectors of the page
+  const isSame = (Object.keys(next) as (keyof TransportChange)[]).every(
+    key => next[key] === undefined || next[key] === playback[key]
+  )
+  if (!isSame) dispatch({ type: 'SET_TRANSPORT', payload: next })
+}
+
+/** Seeks, as asked for by the user. False when a live session did not let it through. */
+export const goToTickAction = (tick: number): boolean => {
   try {
-    const maxTicks = getState().playback.maxTicks
-
-    dispatch({ type: 'GO_TO_TICK', payload: tick })
-
-    // Automatically pause playback once it has reached the last tick
-    if (tick >= maxTicks) {
-      dispatch({ type: 'TOGGLE_PLAYBACK', payload: false })
-    }
+    return requestTransport({ tick })
   } catch (error) {
     console.error(error)
+    return false
   }
+}
+
+/** The playback loop's own step. */
+export const advancePlaybackAction = (tick: number) => {
+  const { maxTicks } = getState().playback
+  dispatch({ type: 'GO_TO_TICK', payload: tick })
+  // Automatically pause playback once it has reached the last tick
+  if (tick >= maxTicks) dispatch({ type: 'TOGGLE_PLAYBACK', payload: false })
+}
+
+/** Where a demo that has just loaded starts. In a live session everyone starts where the others are. */
+export const startAtTickAction = (tick: number) => {
+  if (!transport.gate) goToTickAction(tick)
 }
 
 export const playbackJumpAction = async (direction: string) => {
@@ -719,23 +800,19 @@ export const playbackJumpAction = async (direction: string) => {
 
     switch (direction) {
       case 'seekBackward':
-        goToTickAction(tick - PLAYBACK_JUMP_TICK_INCREMENT)
-        addEventHistoryAction('seekBackward')
+        if (goToTickAction(tick - PLAYBACK_JUMP_TICK_INCREMENT)) addEventHistoryAction('seekBackward')
         break
 
       case 'seekForward':
-        goToTickAction(tick + PLAYBACK_JUMP_TICK_INCREMENT)
-        addEventHistoryAction('seekForward')
+        if (goToTickAction(tick + PLAYBACK_JUMP_TICK_INCREMENT)) addEventHistoryAction('seekForward')
         break
 
       case 'previousTick':
-        goToTickAction(tick - 1)
-        addEventHistoryAction('previousTick')
+        if (goToTickAction(tick - 1)) addEventHistoryAction('previousTick')
         break
 
       case 'nextTick':
-        goToTickAction(tick + 1)
-        addEventHistoryAction('nextTick')
+        if (goToTickAction(tick + 1)) addEventHistoryAction('nextTick')
         break
 
       default:
@@ -755,17 +832,15 @@ export const togglePlaybackAction = async (playing = undefined) => {
     const isAtEnd = getState().playback.maxTicks === getState().playback.tick
 
     // Pressing play when at the end of playback should trigger restart
-    if (isAtEnd) {
-      dispatch({ type: 'GO_TO_TICK', payload: 1 })
-    }
-
-    dispatch({ type: 'TOGGLE_PLAYBACK', payload: isPlaying })
-
-    addEventHistoryAction(isPlaying ? 'play' : 'pause')
+    const change = { playing: isPlaying, ...(isAtEnd ? { tick: 1 } : {}) }
+    if (requestTransport(change)) addEventHistoryAction(isPlaying ? 'play' : 'pause')
   } catch (error) {
     console.error(error)
   }
 }
+
+/** Play or pause without the note over the playback bar. */
+export const setPlayingAction = (playing: boolean) => requestTransport({ playing })
 
 export const changePlaySpeedAction = async (speed: 'faster' | 'slower' | number) => {
   try {
@@ -778,34 +853,14 @@ export const changePlaySpeedAction = async (speed: 'faster' | 'slower' | number)
     const prevIndex = clamp(currentIndex - 1, 0, PLAYBACK_SPEED_OPTIONS.length - 1)
     const nextIndex = clamp(currentIndex + 1, 0, PLAYBACK_SPEED_OPTIONS.length - 1)
 
-    switch (speed) {
-      case 'faster':
-        dispatch({
-          type: 'CHANGE_PLAY_SPEED',
-          payload: PLAYBACK_SPEED_OPTIONS[prevIndex].value,
-        })
-        addEventHistoryAction(
-          'changePlaySpeed',
-          PLAYBACK_SPEED_OPTIONS[prevIndex].value + '× speed'
-        )
-        break
-
-      case 'slower':
-        dispatch({
-          type: 'CHANGE_PLAY_SPEED',
-          payload: PLAYBACK_SPEED_OPTIONS[nextIndex].value,
-        })
-        addEventHistoryAction(
-          'changePlaySpeed',
-          PLAYBACK_SPEED_OPTIONS[nextIndex].value + '× speed'
-        )
-
-        break
-
-      default:
-        dispatch({ type: 'CHANGE_PLAY_SPEED', payload: speed })
-        break
-    }
+    const next =
+      speed === 'faster'
+        ? PLAYBACK_SPEED_OPTIONS[prevIndex].value
+        : speed === 'slower'
+          ? PLAYBACK_SPEED_OPTIONS[nextIndex].value
+          : speed
+    if (!requestTransport({ speed: next }) || typeof speed === 'number') return
+    addEventHistoryAction('changePlaySpeed', next + '× speed')
   } catch (error) {
     console.error(error)
   }
@@ -991,7 +1046,7 @@ export const bootstrapSharedSetupFromHashAction = async () => {
       dispatch({ type: 'SET_UI_PANEL_INACTIVE', payload: { name } })
     )
     // Below this width (useIsMobile) the panel is a sheet that covers the board
-    if (window.innerWidth >= 768) {
+    if (window.innerWidth >= 768 || lossOf(setup.map)) {
       dispatch({ type: 'SET_UI_PANEL_ACTIVE', payload: { name: UIPanelType.SETUPS } })
     }
     return setup
@@ -1007,6 +1062,14 @@ export const clearPendingSharedSetupAction = async () => {
   } catch (error) {
     console.error(error)
   }
+}
+
+/** What is drawn on this map and shows now, for a setup. */
+const captureBoard = (): Pick<SavedSetup, 'map' | 'origin' | 'stickers' | 'drawings'> => {
+  const { map, bounds } = getState().scene
+  // A setup opens without a demo: what is pinned to a moment comes along while it shows, and is pinned no more
+  const shown = elementsOnMap().filter(({ moment }) => momentOpacity(moment) > 0)
+  return { map, origin: bounds.min.toArray(), ...getSetupFromBoard(shown, bounds.min) }
 }
 
 export const captureCurrentSetupAction = async (name: string): Promise<SavedSetup | null> => {
@@ -1026,10 +1089,8 @@ export const captureCurrentSetupAction = async (name: string): Promise<SavedSetu
       id: createSetupId(),
       version: SETUP_STORAGE_VERSION,
       name: trimmedName,
-      map: getState().scene.map,
-      origin: getState().scene.bounds.min.toArray(),
+      ...captureBoard(),
       camera: cloneSetupCamera(camera),
-      stickers: cloneSetupStickers(getState().drawing.stickerHistory.present),
       createdAt: timestamp,
       updatedAt: timestamp,
     }
@@ -1087,10 +1148,8 @@ export const updateSetupFromCurrentAction = async (id: string) => {
 
     const nextSetup: SavedSetup = {
       ...existingSetup,
-      map: getState().scene.map,
-      origin: getState().scene.bounds.min.toArray(),
+      ...captureBoard(),
       camera: cloneSetupCamera(camera),
-      stickers: cloneSetupStickers(getState().drawing.stickerHistory.present),
       updatedAt: Date.now(),
     }
 
@@ -1122,6 +1181,11 @@ export const applySetupAction = async (
   options: { fromShared?: boolean } = {}
 ) => {
   try {
+    if (isDemoPickBlocked()) {
+      dispatch({ type: 'CLEAR_PENDING_SHARED_SETUP' })
+      return false
+    }
+
     const setupCameraBridge = useInstance.getState().setupCameraBridge
     if (!setupCameraBridge) {
       console.warn('Unable to apply setup because the viewer camera bridge is missing.')
@@ -1152,10 +1216,20 @@ export const applySetupAction = async (
       }
     }
 
-    const { camera, stickers } = getSetupInScene(setup, getState().scene.bounds.min)
-
-    dispatch({ type: 'APPLY_SETUP_STICKERS', payload: { stickers, name: setup.name } })
-    setupCameraBridge.apply(camera)
+    const sceneOrigin = getState().scene.bounds.min
+    const map = currentBoardMap()
+    // New ids: the same setup may be on the board already, in a session as someone else's
+    const elements = getSetupElements(setup, sceneOrigin, () => ({
+      id: createElementId(),
+      by: ownAuthor(),
+      map,
+    }))
+    replaceElements(
+      elementsOnMap().filter(canChange).map(({ id }) => id),
+      elements
+    )
+    dispatch({ type: 'APPLY_SETUP', payload: { name: setup.name } })
+    setupCameraBridge.apply(getSetupCamera(setup, sceneOrigin))
     dispatch({ type: 'CLEAR_PENDING_SHARED_SETUP' })
     // A shared one is what the address bar names
     if (!options.fromShared) replaceDemoPageUrl()
@@ -1179,15 +1253,16 @@ export const applySetupByIdAction = async (id: string, options: { fromShared?: b
   }
 }
 
+/** Copies the link and says whether the drawings are in it. Null when nothing was copied. */
 export const copySetupShareUrlAction = async (setupOrId: SavedSetup | string) => {
   try {
     const setup = typeof setupOrId === 'string' ? getSetupById(setupOrId) : setupOrId
     if (!setup || !navigator.clipboard) return null
 
-    const shareUrl = buildSetupShareUrl(setup)
-    await navigator.clipboard.writeText(shareUrl)
+    const link = buildSetupShareUrl(setup)
+    await navigator.clipboard.writeText(link.url)
     addEventHistoryAction('copySetupLink', setup.name)
-    return shareUrl
+    return link
   } catch (error) {
     console.error(error)
     return null
@@ -1245,8 +1320,6 @@ export const toggleShortcutsAction = async () => {
 
     // The spectator camera holds the cursor that scrolls the list
     releasePointerLock()
-    // The brush's canvas lies over every panel
-    if (getState().drawing.enabled) toggleUIDrawingAction(false)
 
     without(activePanels, UIPanelType.SETTINGS).forEach(name =>
       dispatch({ type: 'SET_UI_PANEL_INACTIVE', payload: { name } })
@@ -1271,39 +1344,10 @@ export const setHudHiddenAction = async (hidden: boolean) => {
 // ─── DRAWING ────────────────────────────────────────────────────────────────────
 //
 
-export const toggleUIDrawingAction = async (active?: boolean) => {
-  try {
-    // Use {active} value if provided - otherwise use the inverse of current value
-    const isActive = active !== undefined ? active : !getState().drawing.enabled
-
-    if (isActive) {
-      // The brush needs the cursor the spectator camera holds
-      releasePointerLock()
-
-      dispatch({ type: 'SET_DRAWING_ACTIVE' })
-    } else {
-      dispatch({ type: 'SET_DRAWING_INACTIVE' })
-
-      const shouldAutoClear = getState().settings.drawing.autoClear
-      const drawingCanvas = useInstance.getState().drawingCanvas
-
-      if (shouldAutoClear) {
-        drawingCanvas?.clear()
-      }
-    }
-  } catch (error) {
-    console.error(error)
-  }
-}
-
-export const setDrawingToolAction = async (tool: DrawingTool) => {
-  try {
-    if (tool === DrawingTool.STICKERS) releasePointerLock()
-
-    dispatch({ type: 'SET_DRAWING_TOOL', payload: tool })
-  } catch (error) {
-    console.error(error)
-  }
+/** Everything on the board that belongs to this map. */
+const elementsOnMap = (): BoardElement[] => {
+  const map = currentBoardMap()
+  return [...useBoard.getState().elements.values()].filter(element => element.map === map)
 }
 
 export const setDrawingBrushColorAction = async (color: string) => {
@@ -1332,13 +1376,8 @@ export const setStickersPanelOpenAction = async (open: boolean) => {
   }
 }
 
-export const selectStickerAction = async (stickerId?: string) => {
-  try {
-    dispatch({ type: 'SET_SELECTED_STICKER', payload: stickerId })
-  } catch (error) {
-    console.error(error)
-  }
-}
+export const selectStickerAction = (stickerId?: string) =>
+  useBoard.setState({ selectedId: stickerId })
 
 export const startStickerDragAction = async (payload: {
   kind: StickerDragKind
@@ -1362,66 +1401,39 @@ export const cancelStickerDragAction = async () => {
   }
 }
 
-export const addStickerAction = async (sticker: StickerAnnotation) => {
-  try {
-    dispatch({ type: 'ADD_STICKER', payload: sticker })
-  } catch (error) {
-    console.error(error)
-  }
+/** Puts a sticker on the board. The position is in Source units. */
+export const addStickerAction = (sticker: StickerDefinition, position: Point) => {
+  const { isPinning } = useBoard.getState()
+  const moment = isPinning ? currentMoment() : null
+  const id = createElementId()
+  const isAdded = putElement({
+    kind: 'sticker',
+    id,
+    by: ownAuthor(),
+    map: currentBoardMap(),
+    color: getStickerColor(sticker),
+    ...(moment ? { moment } : {}),
+    position,
+    sticker,
+  })
+  if (isAdded) selectStickerAction(id)
 }
 
-export const moveStickerAction = async (id: string, position: [number, number, number]) => {
-  try {
-    dispatch({ type: 'MOVE_STICKER', payload: { id, position } })
-  } catch (error) {
-    console.error(error)
-  }
+export const moveStickerAction = (id: string, position: Point) => {
+  const element = useBoard.getState().elements.get(id)
+  // Someone may have removed it during the drag
+  if (element?.kind !== 'sticker') return
+  if (element.position.every((value, axis) => value === position[axis])) return
+  changeBoard({ do: 'put', elements: [{ ...element, position }] })
 }
 
-export const deleteStickerAction = async (id: string) => {
-  try {
-    dispatch({ type: 'DELETE_STICKER', payload: id })
-  } catch (error) {
-    console.error(error)
-  }
-}
-
-export const deleteSelectedStickerAction = async () => {
-  try {
-    const selectedStickerId = getState().drawing.selectedStickerId
-    if (!selectedStickerId) return
-    dispatch({ type: 'DELETE_STICKER', payload: selectedStickerId })
-  } catch (error) {
-    console.error(error)
-  }
-}
-
-export const clearStickersAction = async () => {
-  try {
-    if (getState().drawing.stickerHistory.present.length === 0) return
-    dispatch({ type: 'CLEAR_STICKERS' })
-  } catch (error) {
-    console.error(error)
-  }
-}
-
-export const undoStickersAction = async () => {
-  try {
-    if (getState().drawing.stickerHistory.past.length === 0) return
-    dispatch({ type: 'UNDO_STICKERS' })
-  } catch (error) {
-    console.error(error)
-  }
-}
-
-export const redoStickersAction = async () => {
-  try {
-    if (getState().drawing.stickerHistory.future.length === 0) return
-    dispatch({ type: 'REDO_STICKERS' })
-  } catch (error) {
-    console.error(error)
-  }
-}
+/** Removes the stickers of this map that one may change. The drawings stay. */
+export const clearStickersAction = () =>
+  removeElements(
+    elementsOnMap()
+      .filter(element => element.kind === 'sticker' && canChange(element))
+      .map(({ id }) => id)
+  )
 
 //
 // ─── BOOKMARKS ──────────────────────────────────────────────────────────────────

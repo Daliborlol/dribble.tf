@@ -1,0 +1,14 @@
+.git
+.codex
+.github
+.env*
+**/node_modules
+dist
+build
+blender
+server/data
+scripts/temp
+scripts/hl
+specs
+Dockerfile
+.dockerignore

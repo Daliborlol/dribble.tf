@@ -9,6 +9,7 @@ import { sortPlayersByClassId, parseClassHealth } from '@utils/players'
 import { focusMainCanvas } from '@utils/misc'
 import { cn } from '@utils/styling'
 import { useIsMobile } from '@utils/hooks'
+import { hasLiveServer } from '@live/LiveRoot'
 
 import { useInstance } from '@zus/store'
 import { jumpToPlayerPOVCamera } from '@zus/actions'
@@ -90,7 +91,15 @@ export const PlayerStatuses = (props: PlayerStatusesProps) => {
   return (
     <>
       {/* In a short window the list reaches up to the toolbar and stands beside it */}
-      <div className="absolute left-0 mx-[1.5px] flex flex-col items-start gap-[1.5px] [@media(max-height:780px)]:left-16">
+      <div
+        className={cn(
+          'absolute left-0 mx-[1.5px] flex flex-col items-start gap-[1.5px]',
+          // The button of the live sessions makes the toolbar longer, on touch screens above that of the camera
+          hasLiveServer
+            ? '[@media(max-height:870px)]:left-16 [@media(max-height:950px)_and_(pointer:coarse)]:left-16'
+            : '[@media(max-height:780px)]:left-16'
+        )}
+      >
         {bluePlayers.sort(sortPlayersByClassId).map((player, index) => (
           <StatusItem
             key={`blue-player-status-item-${index}`}

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, type MutableRefObject } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, type MutableRefObject } from 'react'
 
 import * as THREE from 'three'
 import { useFrame, useLoader, useThree } from '@react-three/fiber'
@@ -12,18 +12,26 @@ import {
   selectStickerAction,
   startStickerDragAction,
 } from '@zus/actions'
-import { STICKER_CLASS_IDS } from '@constants/stickers'
-import { CLASS_ORDER_MAP } from '@constants/mappings'
+import { isCutAway } from '@board/cutState'
+import { canChange } from '@board/edit'
+import { momentOpacity } from '@board/moments'
+import { markOpacity } from '@board/render/marks'
+import { boardMapOf, sceneToSource, sourceToScene } from '@board/scene'
+import { getActiveTool, useBoard } from '@board/store'
+import type { Moment, Point, StickerContent, StickerElement } from '@live/shared/board'
 import {
-  StickerAnnotation,
-  StickerDefinition,
-  StickerSymbol,
-  StickerTeam,
-} from '@constants/types'
+  STICKER_CLASS_IDS,
+  STICKER_SYMBOL_COLORS,
+  STICKER_TEAM_COLORS,
+} from '@constants/stickers'
+import { CLASS_ORDER_MAP } from '@constants/mappings'
+import { StickerSymbol, StickerTeam } from '@constants/types'
 import { useIsMobile } from '@utils/hooks'
 import { isDrawnUnder } from '@utils/raycast'
 
 const STICKER_GROUP_NAME = 'stickers'
+/** Above the drawings on the map, below texts and name tags (src/board/render). */
+const STICKER_RENDER_ORDER = 31
 const STICKER_MARKER_NAME = 'sticker-marker'
 const IS_FIXED_SIZE = true
 const STICKER_FIXED_SCREEN_SIZE_PX = 45
@@ -36,24 +44,17 @@ const STICKER_RING_ANIMATION_SPEED = 12
 const STICKER_RING_SCALE_MIN = 1.1
 const STICKER_RING_SCALE_MAX = 1.45
 
-const STICKER_TEAM_COLORS: Record<StickerTeam, string> = {
-  red: '#cf4a2e',
-  blue: '#5885a2',
-}
-
-type SurfaceHit = {
-  position: [number, number, number]
-}
-
 type SceneStickerProps = {
   stickerId?: string
-  position: [number, number, number]
+  /** In Source units, like the group all stickers are in */
+  position: Point
+  moment?: Moment
   texture?: THREE.Texture
   selected?: boolean
   preview?: boolean
   dragged?: boolean
   ringTexture: THREE.Texture
-  dragPreviewPositionRef?: MutableRefObject<THREE.Vector3 | null>
+  dragPreviewPositionRef: MutableRefObject<THREE.Vector3 | null>
 }
 
 /** Drops the atlas from the loader's cache, a failed one included: the next mount asks for it again. */
@@ -69,13 +70,31 @@ export const StickersFallback = () => {
   return null
 }
 
+const NO_POSITION: Point = [0, 0, 0]
+
+/** The stickers of the board (src/board): placed from the palette, dragged and selected with the mouse. */
 export const Stickers = () => {
   const { camera, gl, scene } = useThree()
   const isMobile = useIsMobile()
 
-  const stickers = useStore(state => state.drawing.stickerHistory.present)
+  const map = useStore(state => state.scene.map)
+  const origin = useStore(state => state.scene.bounds.min)
+  const elements = useBoard(state => state.elements)
+  const stickers = useMemo(() => {
+    const boardMap = boardMapOf(map)
+    return [...elements.values()].filter(
+      (element): element is StickerElement => element.kind === 'sticker' && element.map === boardMap
+    )
+  }, [elements, map])
   const stickerDrag = useStore(state => state.drawing.stickerDrag)
-  const selectedStickerId = useStore(state => state.drawing.selectedStickerId)
+  const selectedId = useBoard(state => state.selectedId)
+
+  // Moves with the scene's origin only, so its matrix need not be composed every frame
+  const groupRef = useRef<THREE.Group>(null)
+  useLayoutEffect(() => {
+    groupRef.current?.position.copy(origin).negate()
+    groupRef.current?.updateMatrix()
+  }, [origin])
 
   const classIconsAtlas = useLoader(THREE.TextureLoader, classIconsAtlasUrl)
   const stickerTextures = useMemo(
@@ -111,22 +130,22 @@ export const Stickers = () => {
       if (event.button !== 0) return
       // In flight the hidden cursor stays where it was; a sticker there is not what was clicked
       if (document.pointerLockElement) return
-      if (isStickerPanelPointerEvent(event)) return
+      // Buttons that act on the selected sticker must find it still selected
+      if (event.target !== gl.domElement) return
+      // The press belongs to the tool
+      if (getActiveTool()) return
 
-      const stickerId = isSceneCanvasPointerEvent(event, gl.domElement)
-        ? getStickerIdFromScreen({
-            camera,
-            domElement: gl.domElement,
-            scene,
-            screenX: event.clientX,
-            screenY: event.clientY,
-          })
-        : null
+      const stickerId = getStickerIdFromScreen({
+        camera,
+        domElement: gl.domElement,
+        scene,
+        screenX: event.clientX,
+        screenY: event.clientY,
+      })
 
       if (!stickerId) {
-        if (selectedStickerId) {
-          selectStickerAction(undefined)
-        }
+        const { elements, selectedId } = useBoard.getState()
+        if (selectedId && elements.get(selectedId)?.kind === 'sticker') selectStickerAction()
         return
       }
 
@@ -149,26 +168,28 @@ export const Stickers = () => {
     return () => {
       window.removeEventListener('pointerdown', handlePointerDownCapture, true)
     }
-  }, [camera, gl, interactionEnabled, scene, selectedStickerId, stickerDrag.active])
+  }, [camera, gl, interactionEnabled, scene, stickerDrag.active])
 
   useEffect(() => {
     if (!interactionEnabled || !stickerDrag.active) return
 
     disableRtsControls()
 
-    dragCursorRef.current = {
+    // Unless the pointer has moved since the press
+    dragCursorRef.current ??= {
       screenX: stickerDrag.screenX,
       screenY: stickerDrag.screenY,
     }
 
     if (stickerDrag.kind === 'move' && stickerDrag.stickerId) {
-      const draggedSticker = stickers.find(sticker => sticker.id === stickerDrag.stickerId)
+      // Not a dependency of this effect: what others change on the board meanwhile must not start the drag again
+      const draggedSticker = useBoard.getState().elements.get(stickerDrag.stickerId)
 
-      if (draggedSticker) {
+      if (draggedSticker?.kind === 'sticker') {
         dragPreviewPositionRef.current = new THREE.Vector3(...draggedSticker.position)
         initializeDragPlane(
           camera,
-          dragPreviewPositionRef.current,
+          sourceToScene(draggedSticker.position),
           dragPlaneRef,
           dragPlaneNormalRef,
           dragPlaneAnchorRef
@@ -179,7 +200,27 @@ export const Stickers = () => {
       dragPlaneRef.current = null
     }
 
+    return () => {
+      dragCursorRef.current = null
+      dragPreviewPositionRef.current = null
+      dragPlaneRef.current = null
+    }
+  }, [
+    camera,
+    interactionEnabled,
+    stickerDrag.active,
+    stickerDrag.kind,
+    stickerDrag.screenX,
+    stickerDrag.screenY,
+    stickerDrag.stickerId,
+  ])
+
+  // There all the time: a quick click is over before an effect of its press could listen for the release
+  useEffect(() => {
+    if (!interactionEnabled) return
+
     const handlePointerMove = (event: PointerEvent) => {
+      if (!getState().drawing.stickerDrag.active) return
       dragCursorRef.current = {
         screenX: event.clientX,
         screenY: event.clientY,
@@ -188,6 +229,7 @@ export const Stickers = () => {
 
     const handlePointerUp = () => {
       const currentDrag = getState().drawing.stickerDrag
+      if (!currentDrag.active) return
       const currentCursor = dragCursorRef.current
       const hasCommittedDrag =
         currentCursor &&
@@ -203,29 +245,24 @@ export const Stickers = () => {
         return
       }
 
-      const currentHit = currentCursor
-        ? getSurfaceHitFromScreen({
-            camera,
-            domElement: gl.domElement,
-            scene,
-            screenX: currentCursor.screenX,
-            screenY: currentCursor.screenY,
-            raycaster: dragRaycasterRef.current,
-            pointer: dragPointerRef.current,
-          })
-        : null
+      const currentHit = getSurfaceHitFromScreen({
+        camera,
+        domElement: gl.domElement,
+        scene,
+        screenX: currentCursor.screenX,
+        screenY: currentCursor.screenY,
+        raycaster: dragRaycasterRef.current,
+        pointer: dragPointerRef.current,
+      })
 
       if (currentHit) {
+        const position = sceneToSource(currentHit)
         if (currentDrag.kind === 'create' && currentDrag.sticker) {
-          addStickerAction({
-            id: createStickerId(),
-            position: currentHit.position,
-            ...currentDrag.sticker,
-          })
+          addStickerAction(currentDrag.sticker, position)
         }
 
         if (currentDrag.kind === 'move' && currentDrag.stickerId) {
-          moveStickerAction(currentDrag.stickerId, currentHit.position)
+          moveStickerAction(currentDrag.stickerId, position)
         }
       }
 
@@ -233,7 +270,7 @@ export const Stickers = () => {
     }
 
     const handlePointerCancel = () => {
-      cancelStickerDragAction()
+      if (getState().drawing.stickerDrag.active) cancelStickerDragAction()
     }
 
     window.addEventListener('pointermove', handlePointerMove)
@@ -241,25 +278,11 @@ export const Stickers = () => {
     window.addEventListener('pointercancel', handlePointerCancel)
 
     return () => {
-      dragCursorRef.current = null
-      dragPreviewPositionRef.current = null
-      dragPlaneRef.current = null
       window.removeEventListener('pointermove', handlePointerMove)
       window.removeEventListener('pointerup', handlePointerUp)
       window.removeEventListener('pointercancel', handlePointerCancel)
     }
-  }, [
-    camera,
-    gl,
-    interactionEnabled,
-    scene,
-    stickerDrag.active,
-    stickerDrag.kind,
-    stickerDrag.screenX,
-    stickerDrag.screenY,
-    stickerDrag.stickerId,
-    stickers,
-  ])
+  }, [camera, gl, interactionEnabled, scene])
 
   useFrame(() => {
     if (!interactionEnabled || !stickerDrag.active || !dragCursorRef.current) return
@@ -298,10 +321,9 @@ export const Stickers = () => {
 
       if (!initialHit) return
 
-      dragPreviewPositionRef.current = new THREE.Vector3(...initialHit.position)
       initializeDragPlane(
         camera,
-        dragPreviewPositionRef.current,
+        initialHit,
         dragPlaneRef,
         dragPlaneNormalRef,
         dragPlaneAnchorRef
@@ -317,11 +339,8 @@ export const Stickers = () => {
 
     if (!intersection) return
 
-    if (!dragPreviewPositionRef.current) {
-      dragPreviewPositionRef.current = intersection.clone()
-    } else {
-      dragPreviewPositionRef.current.copy(intersection)
-    }
+    dragPreviewPositionRef.current ??= new THREE.Vector3()
+    dragPreviewPositionRef.current.copy(intersection).add(getState().scene.bounds.min)
   })
 
   const previewTexture = stickerDrag.sticker
@@ -329,18 +348,17 @@ export const Stickers = () => {
     : undefined
 
   return (
-    <group name={STICKER_GROUP_NAME}>
-      {stickers.map(sticker => (
+    <group ref={groupRef} name={STICKER_GROUP_NAME} matrixAutoUpdate={false}>
+      {stickers.map(({ id, sticker, position, moment }) => (
         <SceneSticker
-          key={sticker.id}
-          stickerId={sticker.id}
+          key={id}
+          stickerId={id}
           texture={stickerTextures[getStickerTextureKey(sticker)]}
-          position={sticker.position}
-          selected={selectedStickerId === sticker.id}
+          position={position}
+          moment={moment}
+          selected={selectedId === id}
           dragged={
-            stickerDrag.active &&
-            stickerDrag.kind === 'move' &&
-            stickerDrag.stickerId === sticker.id
+            stickerDrag.active && stickerDrag.kind === 'move' && stickerDrag.stickerId === id
           }
           ringTexture={ringTexture}
           dragPreviewPositionRef={dragPreviewPositionRef}
@@ -350,7 +368,7 @@ export const Stickers = () => {
       {interactionEnabled && stickerDrag.active && stickerDrag.kind === 'create' ? (
         <SceneSticker
           texture={previewTexture}
-          position={[0, 0, 0]}
+          position={NO_POSITION}
           preview
           ringTexture={ringTexture}
           dragPreviewPositionRef={dragPreviewPositionRef}
@@ -363,6 +381,7 @@ export const Stickers = () => {
 const SceneSticker = ({
   stickerId,
   position,
+  moment,
   texture,
   selected = false,
   preview = false,
@@ -420,7 +439,9 @@ const SceneSticker = ({
       return
     }
 
-    const dragPosition = dragPreviewPositionRef?.current
+    const dragPosition = dragPreviewPositionRef.current
+    // One in the hand shows even when its moment passes
+    const shown = (dragged ? 1 : momentOpacity(moment)) * (stickerId ? markOpacity(stickerId) : 1)
 
     if ((dragged || preview) && dragPosition) {
       targetPositionRef.current.copy(dragPosition)
@@ -429,8 +450,9 @@ const SceneSticker = ({
     } else if (preview) {
       groupRef.current.visible = false
     } else {
-      groupRef.current.visible = true
+      groupRef.current.visible = shown > 0
     }
+    if (!groupRef.current.visible) return
 
     camera.getWorldPosition(cameraPositionRef.current)
     groupRef.current.getWorldPosition(stickerPositionRef.current)
@@ -477,14 +499,14 @@ const SceneSticker = ({
       return
     }
 
-    markerMaterialRef.current.opacity = 1
-    ringMaterialRef.current.opacity = ringSelectionProgressRef.current
+    markerMaterialRef.current.opacity = shown
+    ringMaterialRef.current.opacity = ringSelectionProgressRef.current * shown
     hitMaterialRef.current.opacity = 0.001
   })
 
   return (
     <group ref={groupRef} userData={{ stickerId }}>
-      <sprite ref={hitSpriteRef} name="sticker-hit-area" userData={{ stickerId }}>
+      <sprite renderOrder={STICKER_RENDER_ORDER} ref={hitSpriteRef} name="sticker-hit-area" userData={{ stickerId }}>
         <spriteMaterial
           ref={hitMaterialRef}
           map={texture ?? null}
@@ -496,7 +518,7 @@ const SceneSticker = ({
         />
       </sprite>
 
-      <sprite ref={ringSpriteRef} name="sticker-ring" userData={{ stickerId }}>
+      <sprite renderOrder={STICKER_RENDER_ORDER} ref={ringSpriteRef} name="sticker-ring" userData={{ stickerId }}>
         <spriteMaterial
           ref={ringMaterialRef}
           map={ringTexture}
@@ -508,7 +530,7 @@ const SceneSticker = ({
         />
       </sprite>
 
-      <sprite ref={markerSpriteRef} name={STICKER_MARKER_NAME} userData={{ stickerId }}>
+      <sprite renderOrder={STICKER_RENDER_ORDER} ref={markerSpriteRef} name={STICKER_MARKER_NAME} userData={{ stickerId }}>
         <spriteMaterial
           ref={markerMaterialRef}
           map={texture ?? null}
@@ -574,7 +596,7 @@ function createStickerTextureMap(image: HTMLImageElement): Record<string, THREE.
   textures[
     getStickerTextureKey({ kind: 'symbol', symbol: StickerSymbol.A })
   ] = createSymbolStickerTexture({
-    backgroundColor: '#7b61ff',
+    backgroundColor: STICKER_SYMBOL_COLORS[StickerSymbol.A],
     drawSymbol: context => {
       drawSymbolText(context, 'A')
     },
@@ -583,7 +605,7 @@ function createStickerTextureMap(image: HTMLImageElement): Record<string, THREE.
   textures[
     getStickerTextureKey({ kind: 'symbol', symbol: StickerSymbol.B })
   ] = createSymbolStickerTexture({
-    backgroundColor: '#3b82f6',
+    backgroundColor: STICKER_SYMBOL_COLORS[StickerSymbol.B],
     drawSymbol: context => {
       drawSymbolText(context, 'B')
     },
@@ -592,7 +614,7 @@ function createStickerTextureMap(image: HTMLImageElement): Record<string, THREE.
   textures[
     getStickerTextureKey({ kind: 'symbol', symbol: StickerSymbol.C })
   ] = createSymbolStickerTexture({
-    backgroundColor: '#f59e0b',
+    backgroundColor: STICKER_SYMBOL_COLORS[StickerSymbol.C],
     drawSymbol: context => {
       drawSymbolText(context, 'C')
     },
@@ -601,7 +623,7 @@ function createStickerTextureMap(image: HTMLImageElement): Record<string, THREE.
   textures[
     getStickerTextureKey({ kind: 'symbol', symbol: StickerSymbol.GREEN_TICK })
   ] = createSymbolStickerTexture({
-    backgroundColor: '#2aa65a',
+    backgroundColor: STICKER_SYMBOL_COLORS[StickerSymbol.GREEN_TICK],
     drawSymbol: context => {
       context.strokeStyle = '#ffffff'
       context.lineCap = 'round'
@@ -618,7 +640,7 @@ function createStickerTextureMap(image: HTMLImageElement): Record<string, THREE.
   textures[
     getStickerTextureKey({ kind: 'symbol', symbol: StickerSymbol.RED_X })
   ] = createSymbolStickerTexture({
-    backgroundColor: '#d84a45',
+    backgroundColor: STICKER_SYMBOL_COLORS[StickerSymbol.RED_X],
     drawSymbol: context => {
       context.strokeStyle = '#ffffff'
       context.lineCap = 'round'
@@ -707,7 +729,7 @@ function createStickerRingTexture(): THREE.Texture {
   return texture
 }
 
-function getStickerTextureKey(sticker: StickerDefinition | StickerAnnotation): string {
+function getStickerTextureKey(sticker: StickerContent): string {
   if (sticker.kind === 'class') {
     return `${sticker.team}-${sticker.classId}`
   }
@@ -731,7 +753,7 @@ function getSurfaceHitFromScreen({
   screenY: number
   raycaster?: THREE.Raycaster
   pointer?: THREE.Vector2
-}): SurfaceHit | null {
+}): THREE.Vector3 | null {
   const rect = domElement.getBoundingClientRect()
   if (screenX < rect.left || screenX > rect.right || screenY < rect.top || screenY > rect.bottom) {
     return null
@@ -750,7 +772,9 @@ function getSurfaceHitFromScreen({
   nextRaycaster.setFromCamera(nextPointer, camera)
 
   const intersections = nextRaycaster.intersectObject(world, true)
-  const intersection = intersections.find(item => isDrawnUnder(item.object, world))
+  const intersection = intersections.find(
+    ({ object, point }) => isDrawnUnder(object, world) && !isCutAway(point)
+  )
 
   if (!intersection) return null
 
@@ -763,9 +787,7 @@ function getSurfaceHitFromScreen({
     point.addScaledVector(worldNormal, STICKER_WORLD_OFFSET)
   }
 
-  return {
-    position: [point.x, point.y, point.z],
-  }
+  return point
 }
 
 function initializeDragPlane(
@@ -841,22 +863,19 @@ function getStickerIdFromScreen({
   const raycaster = new THREE.Raycaster()
   raycaster.setFromCamera(pointer, camera)
 
-  const intersections = raycaster.intersectObject(stickerGroup, true)
-  const stickerIntersection = intersections.find(intersection =>
-    resolveStickerId(intersection.object)
-  )
-
-  return stickerIntersection ? resolveStickerId(stickerIntersection.object)! : null
+  // What a pin hides or someone else has put there lets the press through to what is behind it
+  const { elements } = useBoard.getState()
+  for (const { object } of raycaster.intersectObject(stickerGroup, true)) {
+    const element = elements.get(resolveStickerId(object) ?? '')
+    if (element && canChange(element) && isDrawnUnder(object, stickerGroup)) return element.id
+  }
+  return null
 }
 
 function resolveStickerId(object: THREE.Object3D): string | undefined {
   if (typeof object.userData.stickerId === 'string') return object.userData.stickerId
   if (typeof object.parent?.userData.stickerId === 'string') return object.parent.userData.stickerId
   return undefined
-}
-
-function createStickerId(): string {
-  return `sticker-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
 }
 
 function hasExceededStickerDragThreshold(
@@ -899,16 +918,4 @@ function getWorldSpaceSizeForScreenPixels(
 function disableRtsControls() {
   const { controls } = useInstance.getState().threeScene as any
   if (controls?.name === 'rts') controls.enabled = false
-}
-
-function isSceneCanvasPointerEvent(event: PointerEvent, sceneCanvas: HTMLCanvasElement): boolean {
-  const target = event.target
-
-  if (target === sceneCanvas) return true
-  return target instanceof HTMLCanvasElement
-}
-
-function isStickerPanelPointerEvent(event: PointerEvent): boolean {
-  const target = event.target
-  return target instanceof Element && !!target.closest('[data-sticker-panel="true"]')
 }

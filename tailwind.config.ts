@@ -1,3 +1,5 @@
+import plugin from 'tailwindcss/plugin'
+
 /** @type {import('tailwindcss').Config} */
 export default {
   content: ['./index.html', './src/**/*.{js,ts,jsx,tsx}'],
@@ -31,5 +33,13 @@ export default {
       animation: {},
     },
   },
-  plugins: [],
+  plugins: [
+    plugin(({ addVariant }) => {
+      // Sizes for a finger: phones, and tablets and phones on their side, which are wider. In px, because a rem shrinks
+      // to 12 px there.
+      addVariant('touch', '@media (max-width: 767.98px), (pointer: coarse)')
+      // Low windows with the wide layout, as a phone on its side has (SHORT_VIEWPORT)
+      addVariant('short', '@media (min-width: 768px) and (max-height: 499.98px)')
+    }),
+  ],
 }

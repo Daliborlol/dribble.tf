@@ -370,7 +370,7 @@ const GeneralTab = () => {
       />
 
       <ToggleOption
-        label="Auto clear when dismissed"
+        label="Clear the screen brush when dismissed"
         checked={drawing.autoClear}
         onChange={checked => updateSettingsOption('drawing.autoClear', checked)}
       />
@@ -484,6 +484,7 @@ export const SettingsPanel = () => {
     toggleUIPanelAction('MatchKillfeed', false)
     toggleUIPanelAction('Bookmarks', false)
     toggleUIPanelAction('Setups', false)
+    toggleUIPanelAction('Session', false)
     toggleUIPanelAction('Settings')
   }
 

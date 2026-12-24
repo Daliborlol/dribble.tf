@@ -10,6 +10,21 @@ Utilizes [three.js](https://threejs.org) for browser based 3D rendering.
 
 Models are primarily served as glTF assets.
 
+### Draw on the map
+
+Press `F` to draw on the 3D map: arrows and pen strokes follow the ground people walk on, through doors and under roofs. There are jump arcs, sightlines that show where they are blocked, circles, areas, texts, stickers, pings and a laser pointer. Click a player with the arrow to trace the path they took. `J` opens the roof of the building under the pointer. `?` lists all keys.
+
+### Live sessions
+
+Invite others with a link. Everyone sees the same demo at the same moment, follows someone's view or flies their own camera, and draws on the same map. This needs the small server in [`server/`](server/README.md), which `npm run dev` starts by itself:
+
+```
+npx yarn@1.22.22 install --frozen-lockfile --ignore-scripts
+npm run dev
+```
+
+[`server/README.md`](server/README.md) explains how to host it, with or without Docker.
+
 ### Credits
 
 - [@dylansq](https://github.com/dylansq) - solving map models, textures, skyboxes and grinding map exports

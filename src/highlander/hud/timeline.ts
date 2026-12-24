@@ -49,7 +49,7 @@ export function jumpToTimelineMarker(direction: 1 | -1): void {
   const from = direction < 0 && playing && recent && passed >= 0 && passed <= speed ? last.tick : tick
   const marker = timelineMarkerFrom(activeTimelineMarkers(), from, direction)
   if (!marker) return
+  if (!goToTickAction(marker.tick)) return
   lastJump.set(demo, { tick: marker.tick, at: performance.now() })
-  goToTickAction(marker.tick)
   addEventHistoryAction('timelineMarker', marker.text)
 }

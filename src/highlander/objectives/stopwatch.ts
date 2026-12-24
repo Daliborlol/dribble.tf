@@ -4,8 +4,9 @@
 // is decided and swaps between the teams at the side switch. So games are derived from the roundWin events:
 // a win decides a game when a rules entry in effect within [tick, tick + 3] has RULES.STOPWATCH_WINNER. The game
 // is credited to the team NAME (mp_tournament_*teamname at the event tick), because the names follow the
-// players across the swap. If a demo has stopwatch wins but STOPWATCH_WINNER never shows, every second
-// stopwatch win (counted since the last tournament restart) decides a game instead, and `rule` says so.
+// players across the swap; two teams with the same name are told apart by the side switches. If a demo has
+// stopwatch wins but STOPWATCH_WINNER never shows, every second stopwatch win (counted since the last tournament
+// restart) decides a game instead, and `rule` says so.
 //
 // Everything here is a pure function of the extras and the tick; the per-demo index is built once per extras
 // object (WeakMap).
@@ -93,6 +94,8 @@ export interface StopwatchIndex {
   wins: StopwatchWin[]
   decided: StopwatchWin[]
   roundStarts: number[]
+  /** round starts at which the teams switched sides */
+  sideSwitches: number[]
   /** which games-won rule produced `decided` */
   rule: 'stopwatchWinner' | 'everySecondWin' | 'none'
 }
@@ -113,6 +116,9 @@ export function stopwatchIndex(x: HighlanderExtras): StopwatchIndex {
   }
 
   const roundStarts = eventsOf(x, 'roundStart').map(e => e.tick)
+  // A side switch moves everybody between RED and BLU on the tick the round starts
+  const swaps = eventsOf(x, 'teamChange').filter(e => e.team + e.oldTeam === RED + BLU)
+  const sideSwitches = roundStarts.filter(tick => swaps.filter(e => e.tick === tick).length > 2)
   const wins: StopwatchWin[] = eventsOf(x, 'roundWin').map(e => {
     const before = rulesAt(x, Math.max(0, e.tick - 1))
     const stopwatch = !!before && (before.flags & RULES.STOPWATCH) !== 0
@@ -156,7 +162,7 @@ export function stopwatchIndex(x: HighlanderExtras): StopwatchIndex {
     if (w.decided) decidedCount++
   }
 
-  const index: StopwatchIndex = { isStopwatch, wins, decided: wins.filter(w => w.decided), roundStarts, rule }
+  const index: StopwatchIndex = { isStopwatch, wins, decided: wins.filter(w => w.decided), roundStarts, sideSwitches, rule }
   indexCache.set(x, index)
   return index
 }
@@ -172,14 +178,20 @@ function lastAtOrBefore(list: number[], value: number): number {
   return lo - 1
 }
 
-/** Games won per team name by the tick (decided games with tick <= the tick). */
-export function gamesWonAt(x: HighlanderExtras, tick: number): Map<string, number> {
-  const out = new Map<string, number>()
-  for (const w of stopwatchIndex(x).decided) {
-    if (w.tick > tick) break
-    out.set(w.winnerName, (out.get(w.winnerName) ?? 0) + 1)
-  }
-  return out
+/**
+ * Games won by the tick by the team that plays on `team`'s side there. Its name tells, or the side switches since each
+ * win when both teams have the same name.
+ */
+export function gamesWonAt(x: HighlanderExtras, team: number, tick: number): number {
+  const { decided, sideSwitches } = stopwatchIndex(x)
+  const name = teamNameAt(x, team, tick)
+  const sameNames = name === teamNameAt(x, RED + BLU - team, tick)
+  return decided.filter(w => {
+    if (w.tick > tick) return false
+    if (!sameNames) return w.winnerName === name
+    const switches = sideSwitches.filter(t => t > w.tick && t <= tick).length
+    return (switches % 2 === 0 ? w.team : RED + BLU - w.team) === team
+  }).length
 }
 
 /**

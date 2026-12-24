@@ -8,13 +8,18 @@ import { jumpStart } from '@highlander/scene/playerJumps'
 
 /** From this many held ticks on he stands still. */
 const MAX_HOLD = 4
+/**
+ * More units per tick of a span are a jump too short for jumpStart (a class change, a respawn next door): on eight HL
+ * demos a flying player covers up to 35 a tick across a hold, 2,300 a second.
+ */
+const MAX_BRIDGED_STEP = 36
 
 const wrap = (degrees: number) => Math.abs((((degrees % 360) + 540) % 360) - 180)
 
-/** How far player p moved from tick t - 1 to t. */
-function moveOf(demo: AsyncParser, p: number, t: number): number {
+/** How far player p moved from tick `since` to t. */
+function moveOf(demo: AsyncParser, p: number, t: number, since = t - 1): number {
   const { positionCache } = demo.playerCache
-  const a = positionCache.getPosition(p, t - 1)
+  const a = positionCache.getPosition(p, since)
   const b = positionCache.getPosition(p, t)
   return Math.hypot(b.x - a.x, b.y - a.y, b.z - a.z)
 }
@@ -64,8 +69,11 @@ export function motionSpan(demo: AsyncParser, p: number, tick: number): [from: n
     const previous = holdAt(demo, p, hold.first - 1)
     from = previous.at < 0 ? previous.last : previous.at
   }
+  // Outside the demo the caches have no data
+  if (from < 0 || to >= demo.ticks) return [tick, tick + 1]
   if (to - from === 1) return [from, to]
   // A respawn or teleport is not bridged
+  if (moveOf(demo, p, to, from) > MAX_BRIDGED_STEP * (to - from)) return [tick, tick + 1]
   for (let t = from; t < to; t++) if (jumpStart(demo, p, t) >= 0) return [tick, tick + 1]
   return [from, to]
 }

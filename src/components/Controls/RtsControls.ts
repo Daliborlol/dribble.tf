@@ -40,8 +40,8 @@ type Grab = Hold & { depth: number }
 
 /** A run of wheel events, or a pinch. */
 type ZoomGesture = Hold & {
-  /** The way on from the closest distance: how far, and in which direction */
-  passage: { direction: THREE.Vector3; left: number } | null
+  /** The way on from the closest distance: to which surface, how far, and in which direction */
+  passage: { point: THREE.Vector3; direction: THREE.Vector3; left: number } | null
   /** What the closest distance has kept the gesture from zooming in: since when, and how much */
   stopped: { since: number; zoom: number } | null
 }
@@ -78,6 +78,7 @@ const MAX_PASSAGE = 1000
  */
 const STOPPED_MS = 400
 const STOPPED_ZOOM = 0.4
+const DOWN = new THREE.Vector3(0, 0, -1)
 /** As close to straight above as a pose can be and still have a heading. */
 const STRAIGHT_ABOVE = 1e-6
 /** The mouse buttons' bits in PointerEvent.buttons, by PointerEvent.button. */
@@ -267,9 +268,8 @@ export class RtsControls extends THREE.EventDispatcher<{ change: object }> {
     if (this.isSettled()) {
       copyState(current, goal)
       if (this.anchorAt === 'rest' && !this.isInteracting()) {
-        this.anchor(goal)
+        this.anchorAt = this.anchor(goal) ? null : 'turn'
         copyState(current, goal)
-        this.anchorAt = null
       }
     }
 
@@ -369,27 +369,35 @@ export class RtsControls extends THREE.EventDispatcher<{ change: object }> {
 
   /**
    * Moves the orbit point to the ground at the centre of the view, keeping the camera where it
-   * is. Skipped when that ground is out of reach or outside the limits, which would move it.
+   * is. Skipped when that ground is out of reach or outside the limits, which would move it. False
+   * when it is nearer than the closest distance, which leaves the orbit point behind it.
    */
-  private anchor(state: OrbitState) {
+  private anchor(state: OrbitState): boolean {
     const position = this.positionOf(state)
     const direction = state.target.clone().sub(position).normalize()
     const hit = this.raycastWorld(position, direction)
-    if (!hit) return
+    if (!hit) return true
 
     const distance = hit.distanceTo(position)
-    if (distance < this.minDistance || distance > this.maxDistance) return
-    if (this.limits && !this.limits.containsPoint(new THREE.Vector2(hit.x, hit.y))) return
+    if (distance < this.minDistance) return distance > this.minDistance * 0.99
+    if (distance > this.maxDistance) return true
+    if (this.limits && !this.limits.containsPoint(new THREE.Vector2(hit.x, hit.y))) return true
 
     state.target.copy(hit)
     state.radius = distance
+    return true
   }
 
   /** Before a turn: anchors both where the camera is and where it is heading. */
   private anchorToTurn() {
     if (!this.anchorAt) return
+    const { goal } = this
     this.anchor(this.current)
-    this.anchor(this.goal)
+    if (!this.anchor(goal) && this.isClosest()) {
+      // Low in a room the orbit point can be under the floor, and the turn would take the camera there
+      const floor = this.raycastWorld(this.positionOf(goal), DOWN)
+      if (floor) goal.target.z = Math.max(goal.target.z, floor.z)
+    }
     this.anchorAt = null
     this.apply()
   }
@@ -583,12 +591,20 @@ export class RtsControls extends THREE.EventDispatcher<{ change: object }> {
         distance - passed > ROOM_HEIGHT &&
         (!surface || this.canZoomThrough(surface, point))
       ) {
-        gesture.point = point
-        gesture.passage = {
-          direction: ray.direction,
-          left: Math.max(distance - this.minDistance, passed + ROOM_HEIGHT / 4),
+        const { direction } = ray
+        let left = distance - this.minDistance
+        const floor = this.raycastWorld(ray.at(distance - 1, new THREE.Vector3()), DOWN)
+        if (floor && point.z - floor.z < 2) {
+          // On a floor the camera stops as high as it stands over the orbit point, which goes along
+          const height = this.minDistance * Math.cos(this.goal.phi)
+          left = Math.min(left, distance - height / -direction.z)
         }
-        return
+        if (surface) left = Math.max(left, passed + ROOM_HEIGHT / 4)
+        if (left > 1) {
+          gesture.passage = { point, direction, left }
+          return
+        }
+        surface = point
       }
       passed = distance
     }
@@ -613,6 +629,7 @@ export class RtsControls extends THREE.EventDispatcher<{ change: object }> {
 
     const { passage } = gesture
     if (!passage) return
+    gesture.point = passage.point
     const step = Math.min(passage.left, zoom * 2 * this.minDistance)
     this.goal.target.addScaledVector(passage.direction, step)
     passage.left -= step

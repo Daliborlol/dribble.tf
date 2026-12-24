@@ -95,7 +95,7 @@ const ScoreboardBox = React.memo(({ board, header }: { board: ScoreboardView; he
   return (
     <div
       data-hl-layout="scoreboard"
-      className="pointer-events-auto flex select-none flex-col gap-2 overflow-auto rounded-xl bg-pp-panel/95 p-3 text-white shadow-2xl"
+      className="pointer-events-auto flex select-none flex-col gap-2 overflow-auto rounded-xl bg-pp-panel/95 p-3 text-white shadow-2xl max-md:p-2"
       style={{ width: SCOREBOARD_WIDTH, maxWidth: 'calc(100vw - 16px)', maxHeight: 'calc(100% - 16px)' }}
       onClick={closeScoreboard}
     >

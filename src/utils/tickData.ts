@@ -18,6 +18,9 @@ export const selectPlaybackTick = (state: StoreState) => state.playback.tick
 export const useRenderTick = () => useStore(selectRenderTick)
 export const usePlaybackTick = () => useStore(selectPlaybackTick)
 
+/** DemoViewer's playback: a longer frame (a hidden tab, a stall while loading) moves it on by this much at most. */
+export const MAX_FRAME_MS = 250
+
 /** A value derived from the store, compared by `isEqual`: the selector runs on every store update, the caller renders when the value changes. */
 export const useStoreValue = <T,>(selector: (state: StoreState) => T, isEqual?: (a: T, b: T) => boolean): T =>
   useStoreWithEqualityFn(useStore, selector, isEqual)

@@ -68,6 +68,7 @@ const PlaybackAction = (props: PlaybackActionProps) => {
   // A ref, not state: Radix asks to close in the same event that unpins it.
   const pinned = useRef(false)
   const triggerRef = useRef<HTMLDivElement>(null)
+  const contentRef = useRef<HTMLDivElement>(null)
 
   const close = () => {
     pinned.current = false
@@ -88,11 +89,14 @@ const PlaybackAction = (props: PlaybackActionProps) => {
         onClick: () => (pinned.current ? close() : setOpen(prevOpen => !prevOpen)),
       },
       content: {
+        ref: contentRef,
         onFocusCapture: (event: React.FocusEvent) => {
           if (event.target instanceof HTMLInputElement) pinned.current = true
         },
         onEscapeKeyDown: () => {
           pinned.current = false
+          // The focused field goes with the popup, and the playback keys listen on the canvas
+          if (contentRef.current?.contains(document.activeElement)) focusMainCanvas()
         },
         onPointerDownOutside: (event: Event) => {
           // The trigger's own click closes it

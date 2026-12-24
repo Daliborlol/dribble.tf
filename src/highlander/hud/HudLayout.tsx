@@ -10,8 +10,10 @@ import { AsyncParser } from '@components/Analyse/Data/AsyncParser'
 import { HlKillfeed, Killfeed } from '@components/UI/Killfeed'
 import { HlPlayerColumns, PlayerStatuses } from '@components/UI/PlayerStatuses'
 import { useIsMobile } from '@utils/hooks'
+import { cn } from '@utils/styling'
 import { playersAt, renderTickOf, usePlaybackTick } from '@utils/tickData'
 import { useHlSetting } from '@highlander/extras/hooks'
+import { isInSession, useLive } from '@live/store'
 
 import '@highlander/objectives/probes'
 
@@ -42,12 +44,13 @@ export const HudLayout = (props: HudLayoutProps) => {
   // as/tflook view.playerColumns off hides the player columns (or the old list) with Highlander on
   const playerColumns = useHlSetting<boolean>('view.playerColumns') !== false
   const isMobile = useIsMobile()
+  const isLive = useLive(isInSession)
 
   if (!enabled) {
     return (
       <>
-        {/* on phones the toolbar row fills the top edge */}
-        <div className="ui-layer m-4 items-start justify-end max-md:mt-16">
+        {/* on phones the toolbar row fills the top edge, in a session its people and notes do on the right */}
+        <div className={cn('ui-layer m-4 items-start justify-end max-md:mt-16', isLive && 'md:mt-[96px]')}>
           <div className="flex flex-col items-end gap-2">
             {demo && <TickKillfeed parser={demo} />}
           </div>

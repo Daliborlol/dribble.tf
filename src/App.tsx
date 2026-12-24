@@ -4,12 +4,13 @@ import { ViewerPage } from '@pages/ViewerPage'
 import { LoadNotice } from '@components/Misc/LoadNotice'
 import {
   bootstrapSharedSetupFromHashAction,
-  goToTickAction,
   loadEmptySceneMapAction,
   loadSetupsAction,
   loadSettingsAction,
+  startAtTickAction,
 } from '@zus/actions'
 import { getState } from '@zus/store'
+import { openSessionLink } from '@live/link'
 import { loadUrlDemoAction, resolveUrlDemoAction } from '@utils/embed'
 import { openPastedMatchLink } from '@utils/matchLink'
 
@@ -19,6 +20,11 @@ const blockContextMenu = (event: MouseEvent) => {
   const target = event.target as HTMLElement | null
   if (target?.closest?.('input, textarea, [contenteditable="true"]')) return
   event.preventDefault()
+}
+
+// Opening a session or setup link in a tab that already shows the viewer only changes the hash
+const openHashLink = async () => {
+  if (!(await openSessionLink())) await bootstrapSharedSetupFromHashAction()
 }
 
 class App extends React.Component {
@@ -36,30 +42,34 @@ class App extends React.Component {
 
     await loadSettingsAction()
     await loadSetupsAction()
-    const sharedSetup = await bootstrapSharedSetupFromHashAction()
+
+    // A link into a live session: the session says what is on screen, whatever else the address names
+    const session = await openSessionLink()
+    const sharedSetup = session ? null : await bootstrapSharedSetupFromHashAction()
 
     // A demo may be requested by URL (?demo= / ?demoUrl=) — see @utils/embed. Resolving it
     // first means the empty scene boots straight into that demo's map, instead of
     // downloading the default map's model and discarding it seconds later.
-    const urlDemo = await resolveUrlDemoAction()
+    const urlDemo = session ? null : await resolveUrlDemoAction()
 
-    await loadEmptySceneMapAction(urlDemo?.map ?? sharedSetup?.map ?? getState().scene.map)
+    await loadEmptySceneMapAction(
+      session?.map ?? urlDemo?.map ?? sharedSetup?.map ?? getState().scene.map
+    )
 
     this.setState({ isReady: true })
-    // Opening a setup link in a tab that already shows the viewer only changes the hash
-    window.addEventListener('hashchange', bootstrapSharedSetupFromHashAction)
+    window.addEventListener('hashchange', openHashLink)
 
     // Only once the viewer is mounted — the download progress overlay lives there.
     if (urlDemo) {
       const loaded = await loadUrlDemoAction(urlDemo)
-      if (loaded?.tick) goToTickAction(loaded.tick)
+      if (loaded?.tick) startAtTickAction(loaded.tick)
     }
   }
 
   componentWillUnmount() {
     window.removeEventListener('contextmenu', blockContextMenu)
     window.removeEventListener('paste', openPastedMatchLink)
-    window.removeEventListener('hashchange', bootstrapSharedSetupFromHashAction)
+    window.removeEventListener('hashchange', openHashLink)
   }
 
   //

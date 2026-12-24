@@ -2,10 +2,23 @@ import {
   SavedSetup,
   SavedSetupCamera,
   SETUP_STORAGE_VERSION,
+  SetupDrawing,
   StickerAnnotation,
+  StickerDefinition,
   StickerSymbol,
   StickerTeam,
 } from '@constants/types'
+import { getStickerColor, STICKER_CLASS_IDS } from '@constants/stickers'
+import {
+  BOARD_LIMITS,
+  isRecord,
+  parseElement,
+  SOLO_AUTHOR,
+  type BoardElement,
+  type ElementBase,
+  type Point,
+} from '@live/shared/board'
+import { decodeDrawings, encodeDrawings, type DrawingWire } from './drawingCodec'
 import { compressToEncodedURIComponent, decompressFromEncodedURIComponent } from 'lz-string'
 
 const SETUP_HASH_PARAM = 's'
@@ -32,6 +45,7 @@ type SharedSetupPayload = {
   c: CameraWire
   s: StickerWire[]
   o?: [number, number, number]
+  d?: DrawingWire[]
 }
 
 type SupportedStickerSymbol = typeof StickerSymbol[keyof typeof StickerSymbol]
@@ -54,13 +68,14 @@ const SYMBOL_TO_CODE: Record<string, string> = {
   [StickerSymbol.RED_X]: 'x',
 }
 
-const CODE_TO_SYMBOL: Record<string, string> = {
-  a: StickerSymbol.A,
-  b: StickerSymbol.B,
-  c: StickerSymbol.C,
-  g: StickerSymbol.GREEN_TICK,
-  x: StickerSymbol.RED_X,
-}
+// A Map: in a plain object 'constructor' and the like would be found too
+const CODE_TO_SYMBOL = new Map<unknown, SupportedStickerSymbol>([
+  ['a', StickerSymbol.A],
+  ['b', StickerSymbol.B],
+  ['c', StickerSymbol.C],
+  ['g', StickerSymbol.GREEN_TICK],
+  ['x', StickerSymbol.RED_X],
+])
 
 export function createSetupId(): string {
   if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
@@ -86,32 +101,70 @@ export function cloneSetupCamera(camera: SavedSetupCamera): SavedSetupCamera {
   }
 }
 
-export function cloneSetupStickers(stickers: StickerAnnotation[]): StickerAnnotation[] {
-  return stickers.map(sticker => ({
-    ...sticker,
-    position: [...sticker.position] as [number, number, number],
-  }))
-}
+type Vector = { x: number; y: number; z: number }
 
-/** The camera and stickers of a setup for a scene whose origin is `sceneOrigin`. */
-export function getSetupInScene(
-  setup: SavedSetup,
-  sceneOrigin: { x: number; y: number; z: number }
-): Pick<SavedSetup, 'camera' | 'stickers'> {
+/** The camera of a setup in a scene whose origin is `sceneOrigin`. */
+export function getSetupCamera(setup: SavedSetup, sceneOrigin: Vector): SavedSetupCamera {
   const camera = cloneSetupCamera(setup.camera)
-  const stickers = cloneSetupStickers(setup.stickers)
-  if (!setup.origin) return { camera, stickers }
+  if (!setup.origin) return camera
 
   const [x, y, z] = setup.origin
   const offset = [x - sceneOrigin.x, y - sceneOrigin.y, z - sceneOrigin.z]
-  const move = (point: [number, number, number]) =>
-    point.map((value, axis) => value + offset[axis]) as [number, number, number]
+  const move = (point: Point) => point.map((value, axis) => value + offset[axis]) as Point
 
   camera.position = move(camera.position)
   if (camera.mode === 'rts') camera.target = move(camera.target)
-  stickers.forEach(sticker => (sticker.position = move(sticker.position)))
-  return { camera, stickers }
+  return camera
 }
+
+/**
+ * What a setup puts on the board. `createBase` gives each its id, author and map. The stickers of a setup without an
+ * origin are relative to that of the empty map, which is on screen then: `sceneOrigin`.
+ */
+export function getSetupElements(
+  setup: SavedSetup,
+  sceneOrigin: Vector,
+  createBase: () => Pick<ElementBase, 'id' | 'by' | 'map'>
+): BoardElement[] {
+  const [x, y, z] = setup.origin ?? [sceneOrigin.x, sceneOrigin.y, sceneOrigin.z]
+  const stickers = setup.stickers.map(({ position, ...sticker }): BoardElement => {
+    return {
+      ...createBase(),
+      kind: 'sticker',
+      color: getStickerColor(sticker),
+      position: [position[0] + x, position[1] + y, position[2] + z],
+      sticker: toStickerDefinition(sticker),
+    }
+  })
+  const drawings = (setup.drawings ?? []).map(drawing => ({ ...drawing, ...createBase() }))
+  return [...stickers, ...drawings]
+}
+
+/** The other way round: elements of the board as a setup keeps them, without their moments and who drew them. */
+export function getSetupFromBoard(
+  elements: BoardElement[],
+  sceneOrigin: Vector
+): Pick<SavedSetup, 'stickers' | 'drawings'> {
+  const { x, y, z } = sceneOrigin
+  const stickers: StickerAnnotation[] = []
+  const drawings: SetupDrawing[] = []
+  for (const element of elements) {
+    if (element.kind === 'sticker') {
+      const [px, py, pz] = element.position
+      const sticker = normalizeSticker(element.sticker)
+      if (sticker) stickers.push({ ...sticker, id: element.id, position: [px - x, py - y, pz - z] })
+    } else {
+      const { moment: _, ...drawing } = element
+      drawings.push({ ...drawing, by: SOLO_AUTHOR })
+    }
+  }
+  return { stickers, drawings: drawings.length > 0 ? drawings : undefined }
+}
+
+const toStickerDefinition = (sticker: StickerDefinition): StickerDefinition =>
+  sticker.kind === 'class'
+    ? { kind: 'class', classId: sticker.classId, team: sticker.team }
+    : { kind: 'symbol', symbol: sticker.symbol }
 
 //
 // ─── CHANGES TO A LIST OF SETUPS ────────────────────────────────────────────────
@@ -136,14 +189,18 @@ export function parseSetupHash(hash: string): string | null {
   return token && token.length > 0 ? token : null
 }
 
-export function buildSetupShareUrl(setup: SavedSetup): string {
-  const token = serializeSetupToShareToken(setup)
+/** The link to a setup. Its drawings are left out when the link would be too long to be opened again. */
+export function buildSetupShareUrl(setup: SavedSetup): { url: string; hasAllDrawings: boolean } {
+  const hasDrawings = !!setup.drawings?.length
+  const fullToken = hasDrawings ? serializeSetupToShareToken(setup) : null
+  const token = fullToken ?? serializeSetupToShareToken({ ...setup, drawings: undefined })!
   const url = new URL(window.location.origin + window.location.pathname)
   url.hash = `${SETUP_HASH_PARAM}=${token}`
-  return url.toString()
+  return { url: url.toString(), hasAllDrawings: !hasDrawings || fullToken !== null }
 }
 
-export function serializeSetupToShareToken(setup: SavedSetup): string {
+/** Null when the drawings make it larger than a link may be. */
+export function serializeSetupToShareToken(setup: SavedSetup): string | null {
   const payload: SharedSetupPayload = {
     v: SETUP_STORAGE_VERSION,
     n: setup.name,
@@ -151,9 +208,13 @@ export function serializeSetupToShareToken(setup: SavedSetup): string {
     c: encodeCamera(setup.camera),
     s: setup.stickers.map(encodeSticker),
     ...(setup.origin ? { o: roundTuple(setup.origin, 1, 3) as [number, number, number] } : {}),
+    ...(setup.drawings?.length ? { d: encodeDrawings(setup.drawings) } : {}),
   }
 
-  return compressToEncodedURIComponent(JSON.stringify(payload))
+  const json = JSON.stringify(payload)
+  if (payload.d && json.length > MAX_SHARED_JSON) return null
+  const token = compressToEncodedURIComponent(json)
+  return payload.d && token.length > MAX_SHARED_TOKEN ? null : token
 }
 
 export function deserializeSetupFromShareToken(token: string): SavedSetup | null {
@@ -181,6 +242,7 @@ export function deserializeSetupFromShareToken(token: string): SavedSetup | null
       .map(decodeSticker)
       .filter((sticker): sticker is StickerAnnotation => sticker !== null)
 
+    const drawings = parseDrawings(decodeDrawings(payload.d))
     const timestamp = Date.now()
 
     return {
@@ -191,6 +253,7 @@ export function deserializeSetupFromShareToken(token: string): SavedSetup | null
       ...(isNumberTuple(payload.o, 3) ? { origin: payload.o as [number, number, number] } : {}),
       camera,
       stickers,
+      ...(drawings.length > 0 ? { drawings } : {}),
       createdAt: timestamp,
       updatedAt: timestamp,
     }
@@ -235,6 +298,8 @@ function normalizeStoredSetup(rawValue: unknown): SavedSetup | null {
     .map(normalizeStoredSticker)
     .filter((sticker): sticker is StickerAnnotation => sticker !== null)
 
+  const drawings = parseDrawings(candidate.drawings)
+
   return {
     id: candidate.id,
     version: SETUP_STORAGE_VERSION,
@@ -245,6 +310,7 @@ function normalizeStoredSetup(rawValue: unknown): SavedSetup | null {
       : {}),
     camera,
     stickers,
+    ...(drawings.length > 0 ? { drawings } : {}),
     createdAt: candidate.createdAt,
     updatedAt: candidate.updatedAt,
   }
@@ -281,46 +347,44 @@ function normalizeStoredCamera(rawValue: unknown): SavedSetupCamera | null {
 }
 
 function normalizeStoredSticker(rawValue: unknown): StickerAnnotation | null {
-  if (!rawValue || typeof rawValue !== 'object') {
-    return null
+  if (!isRecord(rawValue) || !isNumberTuple(rawValue.position, 3)) return null
+  const sticker = normalizeSticker(rawValue)
+  if (!sticker) return null
+
+  return {
+    ...sticker,
+    id: isNonEmptyString(rawValue.id) ? rawValue.id : createSetupId(),
+    position: [...rawValue.position] as [number, number, number],
   }
+}
 
-  const candidate = rawValue as Partial<StickerAnnotation>
-  if (!isNumberTuple(candidate.position, 3)) {
-    return null
+function normalizeSticker({
+  kind,
+  classId,
+  team,
+  symbol,
+}: {
+  kind?: unknown
+  classId?: unknown
+  team?: unknown
+  symbol?: unknown
+}): StickerDefinition | null {
+  if (kind === 'class') {
+    return isStickerClass(classId) && (team === 'red' || team === 'blue')
+      ? { kind, classId, team }
+      : null
   }
-
-  if (candidate.kind === 'class') {
-    if (
-      typeof candidate.classId !== 'number' ||
-      (candidate.team !== 'red' && candidate.team !== 'blue')
-    ) {
-      return null
-    }
-
-    return {
-      id: isNonEmptyString(candidate.id) ? candidate.id : createSetupId(),
-      kind: 'class',
-      classId: candidate.classId,
-      team: candidate.team,
-      position: [...candidate.position] as [number, number, number],
-    }
-  }
-
-  if (candidate.kind === 'symbol') {
-    if (!isNonEmptyString(candidate.symbol) || !isSupportedStickerSymbol(candidate.symbol)) {
-      return null
-    }
-
-    return {
-      id: isNonEmptyString(candidate.id) ? candidate.id : createSetupId(),
-      kind: 'symbol',
-      symbol: candidate.symbol,
-      position: [...candidate.position] as [number, number, number],
-    }
-  }
-
+  if (kind === 'symbol') return isStickerSymbol(symbol) ? { kind, symbol } : null
   return null
+}
+
+/** Drawings from a link or the storage, one by one through the check of everything that gets on the board. */
+function parseDrawings(rawValue: unknown): SetupDrawing[] {
+  if (!Array.isArray(rawValue)) return []
+  return rawValue
+    .slice(0, BOARD_LIMITS.elements)
+    .map(parseElement)
+    .filter((element): element is SetupDrawing => element !== null && element.kind !== 'sticker')
 }
 
 function encodeCamera(camera: SavedSetupCamera): CameraWire {
@@ -384,39 +448,16 @@ function encodeSticker(sticker: StickerAnnotation): StickerWire {
 }
 
 function decodeSticker(rawValue: unknown): StickerAnnotation | null {
-  if (!Array.isArray(rawValue)) {
-    return null
-  }
+  if (!Array.isArray(rawValue)) return null
 
-  if (
-    rawValue[0] === 'c' &&
-    typeof rawValue[1] === 'number' &&
-    (rawValue[2] === 'r' || rawValue[2] === 'b') &&
-    isNumberTuple(rawValue[3], 3)
-  ) {
-    return {
-      id: createSetupId(),
-      kind: 'class',
-      classId: rawValue[1],
-      team: CODE_TO_TEAM[rawValue[2] as 'r' | 'b'],
-      position: [...rawValue[3]] as [number, number, number],
-    }
+  if (rawValue[0] === 'c' && (rawValue[2] === 'r' || rawValue[2] === 'b')) {
+    const [, classId, team, position] = rawValue
+    return normalizeStoredSticker({ kind: 'class', classId, team: CODE_TO_TEAM[team as 'r' | 'b'], position })
   }
-
-  if (
-    rawValue[0] === 's' &&
-    isNonEmptyString(rawValue[1]) &&
-    isNumberTuple(rawValue[2], 3) &&
-    CODE_TO_SYMBOL[rawValue[1]]
-  ) {
-    return {
-      id: createSetupId(),
-      kind: 'symbol',
-      symbol: CODE_TO_SYMBOL[rawValue[1]] as SupportedStickerSymbol,
-      position: [...rawValue[2]] as [number, number, number],
-    }
+  if (rawValue[0] === 's') {
+    const [, code, position] = rawValue
+    return normalizeStoredSticker({ kind: 'symbol', symbol: CODE_TO_SYMBOL.get(code), position })
   }
-
   return null
 }
 
@@ -430,13 +471,18 @@ function roundNumber(value: number, decimals: number): number {
 }
 
 function isNumberTuple(value: unknown, size: number): value is number[] {
-  return Array.isArray(value) && value.length === size && value.every(item => typeof item === 'number')
+  // Not Infinity, which is what JSON.parse makes of 1e999
+  return Array.isArray(value) && value.length === size && value.every(Number.isFinite)
 }
 
 function isNonEmptyString(value: unknown): value is string {
   return typeof value === 'string' && value.trim().length > 0
 }
 
-function isSupportedStickerSymbol(value: string): boolean {
+function isStickerSymbol(value: unknown): value is SupportedStickerSymbol {
   return Object.values(StickerSymbol).includes(value as SupportedStickerSymbol)
+}
+
+function isStickerClass(value: unknown): value is number {
+  return STICKER_CLASS_IDS.includes(value as number)
 }

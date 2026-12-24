@@ -3,7 +3,11 @@ import { useEffect, useMemo, useState } from 'react'
 import { TogglePanel, TogglePanelButton } from '@components/UI/Shared/TogglePanel'
 import { SetupsIcon, FaTrashIcon } from '@components/Misc/Icons'
 
-import { useStore } from '@zus/store'
+import { canChange, ownAuthor } from '@board/edit'
+import { boardMapOf } from '@board/scene'
+import { useBoard } from '@board/store'
+import { pickGuard } from '@live/hooks'
+import { useInstance, useStore } from '@zus/store'
 import {
   applySetupByIdAction,
   copySetupShareUrlAction,
@@ -20,6 +24,22 @@ import { cn } from '@utils/styling'
 
 const ALL_SETUP_MAPS = '__all_setup_maps__'
 
+const countOf = (count: number, what: string) => `${count} ${what}${count === 1 ? '' : 's'}`
+
+/** What everyone in a session loses when a setup is loaded; null when nothing, and without a session. */
+const lossOf = (map: string): string | null => {
+  // Whoever may not pick is told so instead
+  if (!pickGuard.reason || pickGuard.reason() !== null) return null
+  const own = ownAuthor()
+  const hasDemo = !!useInstance.getState().parsedDemo
+  const hasOthers = [...useBoard.getState().elements.values()].some(
+    element => element.map === boardMapOf(map) && element.by !== own && canChange(element)
+  )
+  if (hasDemo && hasOthers) return "Closes the demo for everyone and replaces everyone's drawings on this map."
+  if (hasDemo) return 'Closes the demo for everyone.'
+  return hasOthers ? "Replaces everyone's drawings on this map." : null
+}
+
 export const SetupsPanel = () => {
   const isOpen = useStore(state => state.ui.activePanels.includes('Setups'))
   const draftName = useStore(state => state.setups.draftName)
@@ -27,6 +47,11 @@ export const SetupsPanel = () => {
   const [editingSetupId, setEditingSetupId] = useState<string>()
   const [editingName, setEditingName] = useState('')
   const [selectedMap, setSelectedMap] = useState(ALL_SETUP_MAPS)
+  // The setup whose link was copied without its drawings
+  const [shortLinkId, setShortLinkId] = useState<string>()
+
+  // Loading it takes something from the others in the session, which is asked first
+  const [asking, setAsking] = useState<{ id: string; loss: string }>()
 
   const setupMapOptions = useMemo(() => {
     const setupCountsByMap = new Map<string, number>()
@@ -50,6 +75,7 @@ export const SetupsPanel = () => {
 
   // Setups may have been saved in another tab since this one read them
   useEffect(() => {
+    setAsking(undefined)
     if (!isOpen) return
     loadSetupsAction()
     document.addEventListener('visibilitychange', loadSetupsAction)
@@ -76,6 +102,7 @@ export const SetupsPanel = () => {
     toggleUIPanelAction('About', false)
     toggleUIPanelAction('MatchKillfeed', false)
     toggleUIPanelAction('Bookmarks', false)
+    toggleUIPanelAction('Session', false)
     toggleUIPanelAction('Setups')
   }
 
@@ -90,9 +117,16 @@ export const SetupsPanel = () => {
   }
 
   const loadSetup = async (setupId: string) => {
+    setAsking(undefined)
     const didApply = await applySetupByIdAction(setupId)
     if (!didApply) return
     focusMainCanvas()
+  }
+
+  const onClickLoad = (setup: { id: string; map: string }) => {
+    const loss = lossOf(setup.map)
+    if (loss) setAsking({ id: setup.id, loss })
+    else loadSetup(setup.id)
   }
 
   const updateSetup = async (setupId: string) => {
@@ -104,7 +138,8 @@ export const SetupsPanel = () => {
   }
 
   const copySetupLink = async (setupId: string) => {
-    await copySetupShareUrlAction(setupId)
+    const link = await copySetupShareUrlAction(setupId)
+    setShortLinkId(link && !link.hasAllDrawings ? setupId : undefined)
   }
 
   const commitRename = async () => {
@@ -219,14 +254,40 @@ export const SetupsPanel = () => {
                       <div className="mb-3">
                         <div className="font-medium">{setup.name}</div>
                         <div className="mt-1 text-xs text-white/45">
-                          {setup.map} · {setup.stickers.length} sticker
-                          {setup.stickers.length === 1 ? '' : 's'}
+                          {setup.map} · {countOf(setup.stickers.length, 'sticker')}
+                          {setup.drawings && ` · ${countOf(setup.drawings.length, 'drawing')}`}
                         </div>
+                        {shortLinkId === setup.id && (
+                          <div className="mt-1 text-xs text-amber-200" role="status">
+                            Link copied without the drawings: with them it would be too long.
+                          </div>
+                        )}
+                      </div>
+                    )}
+
+                    {asking?.id === setup.id && (
+                      <div className="mb-2 text-xs text-amber-200" role="status">
+                        {asking.loss}
                       </div>
                     )}
 
                     <div className="flex flex-wrap gap-2 text-xs">
-                      {isEditing ? (
+                      {asking?.id === setup.id ? (
+                        <>
+                          <button
+                            className="rounded-md bg-red-500/60 px-2.5 py-1.5 font-medium transition-colors hover:bg-red-500/70"
+                            onClick={() => loadSetup(setup.id)}
+                          >
+                            Load anyway
+                          </button>
+                          <button
+                            className="rounded-md bg-white/10 px-2.5 py-1.5 transition-colors hover:bg-white/15"
+                            onClick={() => setAsking(undefined)}
+                          >
+                            Cancel
+                          </button>
+                        </>
+                      ) : isEditing ? (
                         <>
                           <button
                             className="rounded-md bg-white px-2.5 py-1.5 font-medium text-black transition-colors hover:bg-white/90"
@@ -248,7 +309,7 @@ export const SetupsPanel = () => {
                         <>
                           <button
                             className="rounded-md bg-white px-2.5 py-1.5 font-medium text-black transition-colors hover:bg-white/90"
-                            onClick={() => loadSetup(setup.id)}
+                            onClick={() => onClickLoad(setup)}
                           >
                             Load
                           </button>

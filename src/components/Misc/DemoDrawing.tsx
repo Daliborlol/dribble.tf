@@ -2,26 +2,23 @@ import { useRef, useLayoutEffect, CSSProperties, useEffect, useState } from 'rea
 import CanvasDraw from 'react-canvas-draw'
 import { motion } from 'framer-motion'
 
-import { FaTrashIcon, FaUndoIcon } from './Icons'
-
-import { useStore, useInstance } from '@zus/store'
-import {
-  setDrawingBrushColorAction,
-  setDrawingBrushRadiusAction,
-  setDrawingToolAction,
-} from '@zus/actions'
-import { DrawingTool } from '@constants/types'
+import { selectActiveTool, useBoard } from '@board/store'
+import { useIsBarCompact } from '@board/ui/layout'
+import { getState, useStore, useInstance } from '@zus/store'
+import { setDrawingBrushColorAction, setDrawingBrushRadiusAction } from '@zus/actions'
 import { BRUSH_COLOR_OPTIONS, BRUSH_RADIUS_OPTIONS } from '@constants/drawing'
 import { cn } from '@utils/styling'
 
-export const TOOLBAR_WIDTH = '450px'
-export const TOOLBAR_HEIGHT = '100px'
-
+/**
+ * The flat brush on the glass: the tool 'screen'. It draws on the screen, not on the map, nobody else sees it, and it
+ * has its own undo and clear. The drawing bar has the buttons for those; colour and size are here.
+ */
 export const DemoDrawing = () => {
   const drawingCanvasRef = useRef<CanvasDraw | null>(null)
   const setDrawingCanvas = useInstance(state => state.setDrawingCanvas)
-  const enabled = useStore(state => state.drawing.enabled)
-  const drawingTool = useStore(state => state.drawing.tool)
+  const enabled = useBoard(state => selectActiveTool(state) === 'screen')
+  const isBarCompact = useIsBarCompact()
+  const isCut = useBoard(state => state.cut !== null)
   const brushColor = useStore(state => state.drawing.brushColor)
   const brushRadius = useStore(state => state.drawing.brushRadius)
 
@@ -32,10 +29,11 @@ export const DemoDrawing = () => {
   }, [enabled])
 
   useEffect(() => {
-    if (drawingTool !== DrawingTool.BRUSH) {
-      setDrawingToolAction(DrawingTool.BRUSH)
+    if (!enabled) return
+    return () => {
+      if (getState().settings.drawing.autoClear) drawingCanvasRef.current?.clear()
     }
-  }, [drawingTool])
+  }, [enabled])
 
   const drawingCanvasStyle: CSSProperties = {
     position: 'absolute',
@@ -51,9 +49,6 @@ export const DemoDrawing = () => {
       setDrawingCanvas(drawingCanvasRef.current)
     }
   }, [drawingCanvasRef, setDrawingCanvas, mountCanvas])
-
-  const actionButtonClass = () =>
-    'inline-flex h-10 w-10 items-center justify-center rounded-xl bg-white/10 transition-all hover:scale-110 hover:bg-white/20'
 
   return (
     <>
@@ -80,29 +75,34 @@ export const DemoDrawing = () => {
       >
         <motion.div
           className={cn(
-            'hud-part flex w-[min(420px,calc(100vw-2rem))] flex-col gap-4 rounded-2xl bg-[rgba(50,50,50,0.95)] px-6 pb-4 pt-5 text-white',
-            // closed it still reaches over the round buttons, invisible
+            'hud-part flex items-center gap-3 rounded-2xl bg-black/80 px-3 py-2 text-white',
+            // Above the drawing bar, which is above the playback bar or, on phones, in its place, and above the note
+            // about an open roof
+            isBarCompact ? (isCut ? 'mb-[10.5rem]' : 'mb-[7.25rem]') : isCut ? 'mb-[18.5rem]' : 'mb-[16.25rem]',
             enabled ? 'pointer-events-auto' : 'pointer-events-none'
           )}
+          role="toolbar"
+          aria-label="Screen brush"
           aria-hidden={!enabled}
           animate={
             enabled
-              ? { opacity: 1, y: '-2rem', visibility: 'visible' }
-              : { opacity: 0, y: 100, transitionEnd: { visibility: 'hidden' } }
+              ? { opacity: 1, y: 0, visibility: 'visible' }
+              : { opacity: 0, y: 20, transitionEnd: { visibility: 'hidden' } }
           }
           transition={{ duration: 0.2 }}
           initial={false}
         >
-          <div className="text-xs font-bold uppercase tracking-[0.2em] text-white/60">Brush</div>
-
-          <div className="flex items-center justify-center">
-            {BRUSH_COLOR_OPTIONS.map(({ color }) => (
-              <div
-                key={`drawing-brush-color-option-${color}`}
+          <div className="flex items-center gap-1.5">
+            {BRUSH_COLOR_OPTIONS.map(({ color, label }) => (
+              <button
+                key={color}
+                type="button"
+                aria-label={label}
+                title={label}
+                aria-pressed={brushColor === color}
                 className={cn(
-                  'mx-2 h-10 w-10 cursor-pointer rounded-full hover:scale-125',
-                  '[border:3px_solid_transparent] [transition:0.3s_ease_all]',
-                  brushColor === color && 'scale-125 [border:3px_solid_white]'
+                  'h-6 w-6 rounded-full border-2 border-white/25 transition-transform hover:scale-110 max-md:h-8 max-md:w-8',
+                  brushColor === color && 'scale-110 border-white'
                 )}
                 style={{ backgroundColor: color }}
                 onClick={() => setDrawingBrushColorAction(color)}
@@ -110,38 +110,23 @@ export const DemoDrawing = () => {
             ))}
           </div>
 
-          <div className="flex items-center justify-between">
-            <button
-              className={actionButtonClass()}
-              onClick={() => drawingCanvasRef.current?.undo()}
-              aria-label="Undo brush stroke"
-            >
-              <FaUndoIcon />
-            </button>
-
-            <div className="flex items-center justify-center">
-              {BRUSH_RADIUS_OPTIONS.map(({ label, size }) => (
-                <div
-                  key={`drawing-brush-radius-option-${size}`}
-                  className={cn(
-                    'cursor-pointer select-none px-2 py-1 text-lg hover:underline',
-                    brushRadius === size && 'font-bold underline',
-                    `option ${brushRadius === size ? 'active' : ''}`
-                  )}
-                  onClick={() => setDrawingBrushRadiusAction(size)}
-                >
-                  {label}
-                </div>
-              ))}
-            </div>
-
-            <button
-              className={actionButtonClass()}
-              onClick={() => drawingCanvasRef.current?.clear()}
-              aria-label="Clear brush strokes"
-            >
-              <FaTrashIcon className="h-5 w-5" />
-            </button>
+          <div className="flex items-center">
+            {BRUSH_RADIUS_OPTIONS.map(({ label, size }) => (
+              <button
+                key={size}
+                type="button"
+                aria-label={label}
+                title={label}
+                aria-pressed={brushRadius === size}
+                className={cn(
+                  'inline-flex h-8 w-8 items-center justify-center rounded-xl transition-colors hover:bg-white/20 max-md:h-10',
+                  brushRadius === size && 'bg-white text-black hover:bg-white'
+                )}
+                onClick={() => setDrawingBrushRadiusAction(size)}
+              >
+                <span className="rounded-full bg-current" style={{ width: size * 2, height: size * 2 }} />
+              </button>
+            ))}
           </div>
         </motion.div>
       </div>

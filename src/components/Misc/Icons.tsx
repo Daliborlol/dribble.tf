@@ -393,3 +393,184 @@ export const CameraIcon = (props: SVGProps<SVGSVGElement>) => {
     </svg>
   )
 }
+
+// Drawing on the map and live sessions
+
+/** Takes the size of the text around it. */
+const LineIcon = ({ children, ...props }: SVGProps<SVGSVGElement>) => {
+  return (
+    <svg
+      stroke="currentColor"
+      fill="none"
+      strokeWidth="2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      viewBox="0 0 24 24"
+      height="1em"
+      width="1em"
+      xmlns="http://www.w3.org/2000/svg"
+      aria-hidden="true"
+      {...props}
+    >
+      {children}
+    </svg>
+  )
+}
+
+export const PencilIcon = (props: SVGProps<SVGSVGElement>) => (
+  <LineIcon {...props}>
+    <path d="M4 20l1.2-4.6L16.6 4a2 2 0 0 1 2.8 0l.6.6a2 2 0 0 1 0 2.8L8.6 18.8 4 20Z" />
+    <path d="M14.5 6.1l3.4 3.4" />
+  </LineIcon>
+)
+
+export const ArrowToolIcon = (props: SVGProps<SVGSVGElement>) => (
+  <LineIcon {...props}>
+    <path d="M5 19 19 5" />
+    <path d="M10 5h9v9" />
+  </LineIcon>
+)
+
+export const ArcToolIcon = (props: SVGProps<SVGSVGElement>) => (
+  <LineIcon {...props}>
+    <path d="M3 18C4 8 16 4 20 15" />
+    <path d="M15.5 13.5 20.3 16 22 10.8" />
+  </LineIcon>
+)
+
+export const PenToolIcon = (props: SVGProps<SVGSVGElement>) => (
+  <LineIcon {...props}>
+    <path d="M3 15c3-9 7-9 7-3s4 7 6 1 5-3 5-3" />
+  </LineIcon>
+)
+
+export const SightlineToolIcon = (props: SVGProps<SVGSVGElement>) => (
+  <LineIcon {...props}>
+    <circle cx="5" cy="17" r="2.5" />
+    <circle cx="19" cy="7" r="2.5" />
+    <path d="M7.5 15.3 9 14.2M11.2 12.6l1.6-1.2M15 9.8l1.5-1.1" />
+  </LineIcon>
+)
+
+export const CircleToolIcon = (props: SVGProps<SVGSVGElement>) => (
+  <LineIcon {...props}>
+    <circle cx="12" cy="12" r="8" />
+  </LineIcon>
+)
+
+export const AreaToolIcon = (props: SVGProps<SVGSVGElement>) => (
+  <LineIcon {...props}>
+    <path d="M4 10 11 4l9 4-2 10-11 2Z" fill="currentColor" fillOpacity="0.3" />
+  </LineIcon>
+)
+
+export const TextToolIcon = (props: SVGProps<SVGSVGElement>) => (
+  <LineIcon {...props}>
+    <path d="M5 7V5h14v2M12 5v14M9.5 19h5" />
+  </LineIcon>
+)
+
+export const EraserToolIcon = (props: SVGProps<SVGSVGElement>) => (
+  <LineIcon {...props}>
+    <path d="M8.5 19 4 14.5a1.5 1.5 0 0 1 0-2.1L12.4 4a1.5 1.5 0 0 1 2.1 0L20 9.5a1.5 1.5 0 0 1 0 2.1L12.6 19H8.5Z" />
+    <path d="M8.3 8.1 15.9 15.7M12.6 19H20" />
+  </LineIcon>
+)
+
+export const LaserToolIcon = (props: SVGProps<SVGSVGElement>) => (
+  <LineIcon {...props}>
+    <circle cx="8" cy="16" r="2" fill="currentColor" />
+    <path d="M12.5 11.5 20 4M8 9.5V8M3.6 11.6l-1-1M1.5 16H3M12.4 20.4l1 1M8 22.5V22M14 16h.5" />
+  </LineIcon>
+)
+
+export const ScreenBrushIcon = (props: SVGProps<SVGSVGElement>) => (
+  <LineIcon {...props}>
+    <rect x="3" y="4" width="18" height="13" rx="2" />
+    <path d="M9 21h6M7.5 12.5c1.5-4 3.5-4 4-1.5s2.5 2.5 5-2" />
+  </LineIcon>
+)
+
+/** Follow the floor: a line on a step. */
+export const FloorIcon = (props: SVGProps<SVGSVGElement>) => (
+  <LineIcon {...props}>
+    <path d="M3 19h6v-5h6V9h6" />
+  </LineIcon>
+)
+
+/** Stick to what is seen: a box with its three faces. */
+export const SurfaceIcon = (props: SVGProps<SVGSVGElement>) => (
+  <LineIcon {...props}>
+    <path d="M12 3 20 7.5v9L12 21l-8-4.5v-9L12 3Z" />
+    <path d="M4 7.5 12 12l8-4.5M12 12v9" />
+  </LineIcon>
+)
+
+export const ClockIcon = (props: SVGProps<SVGSVGElement>) => (
+  <LineIcon {...props}>
+    <circle cx="12" cy="12" r="8.5" />
+    <path d="M12 7v5l3.5 2" />
+  </LineIcon>
+)
+
+/** Look into a building: a house whose roof is lifted. */
+export const RoofIcon = (props: SVGProps<SVGSVGElement>) => (
+  <LineIcon {...props}>
+    <path d="M4 8 12 3l8 5" />
+    <path d="M5.5 12.5V20h13v-7.5" />
+    <path d="M9 16h6" />
+  </LineIcon>
+)
+
+export const CloseIcon = (props: SVGProps<SVGSVGElement>) => (
+  <LineIcon {...props}>
+    <path d="M6 6l12 12M18 6 6 18" />
+  </LineIcon>
+)
+
+export const CheckIcon = (props: SVGProps<SVGSVGElement>) => (
+  <LineIcon {...props}>
+    <path d="M5 12.5 9.5 17 19 7.5" />
+  </LineIcon>
+)
+
+export const MoreIcon = (props: SVGProps<SVGSVGElement>) => (
+  <LineIcon fill="currentColor" strokeWidth="0" {...props}>
+    <circle cx="5" cy="12" r="2" />
+    <circle cx="12" cy="12" r="2" />
+    <circle cx="19" cy="12" r="2" />
+  </LineIcon>
+)
+
+export const FileIcon = (props: SVGProps<SVGSVGElement>) => (
+  <LineIcon {...props}>
+    <path d="M6 3h8l4 4v14H6V3Z" />
+    <path d="M12 10v7M9 14l3 3 3-3" />
+  </LineIcon>
+)
+
+export const LowerIcon = (props: SVGProps<SVGSVGElement>) => (
+  <LineIcon {...props}>
+    <path d="M12 4v11M7.5 10.5 12 15l4.5-4.5M4 20h16" />
+  </LineIcon>
+)
+
+export const RaiseIcon = (props: SVGProps<SVGSVGElement>) => (
+  <LineIcon {...props}>
+    <path d="M12 16V5M7.5 9.5 12 5l4.5 4.5M4 20h16" />
+  </LineIcon>
+)
+
+export const PeopleIcon = (props: SVGProps<SVGSVGElement>) => (
+  <LineIcon {...props}>
+    <circle cx="9" cy="8" r="3.5" />
+    <path d="M2.5 20c0-4 2.8-6.5 6.5-6.5s6.5 2.5 6.5 6.5" />
+    <path d="M16 4.8a3.5 3.5 0 0 1 0 6.4M18 14.2c2.2.9 3.5 3 3.5 5.8" />
+  </LineIcon>
+)
+
+export const CrownIcon = (props: SVGProps<SVGSVGElement>) => (
+  <LineIcon fill="currentColor" {...props}>
+    <path d="M4 17 3 7l5 4 4-6 4 6 5-4-1 10H4Z" />
+  </LineIcon>
+)

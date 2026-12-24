@@ -192,6 +192,11 @@ const _hit = new THREE.Vector3()
  */
 function batchRaycast(pair: BatchPair, side: BatchSide, m: number) {
   const mesh = side.meshes[m]
+  // Most rows have nothing in this mesh, and the drawing tools cast up to 200 rays a frame
+  const filled: number[] = []
+  for (let i = 0; i < pair.rows.length; i++) {
+    if (side.ranges[m][i * 4 + 1] || side.ranges[m][i * 4 + 3]) filled.push(i)
+  }
   return (raycaster: THREE.Raycaster, intersects: THREE.Intersection[]) => {
     const material = mesh.material as THREE.Material
     if (material === undefined) return
@@ -202,7 +207,7 @@ function batchRaycast(pair: BatchPair, side: BatchSide, m: number) {
     const cull = material.side === THREE.FrontSide
     _inverse.copy(mesh.matrixWorld).invert()
     _ray.copy(raycaster.ray).applyMatrix4(_inverse)
-    for (let i = 0; i < pair.rows.length; i++) {
+    for (const i of filled) {
       const level = pair.level[i]
       if (level < 0) continue
       const slot = i * 2 + level

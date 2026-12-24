@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { motion } from 'framer-motion'
 
+import { useBoard } from '@board/store'
 import { useStore } from '@zus/store'
 import { setHudHiddenAction } from '@zus/actions'
 import { focusMainCanvasIfIdle, isTouchScreen } from '@utils/misc'
@@ -16,7 +17,7 @@ const HINT_MS = 5000
  */
 export const HudHidden = () => {
   const hidden = useStore(state => state.ui.hudHidden)
-  const drawing = useStore(state => state.drawing.enabled)
+  const drawing = useBoard(state => state.isOpen)
   const tapped = useStore(state => state.playback.forceShowPanel)
   const [hinting, setHinting] = useState(false)
 

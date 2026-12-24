@@ -23,6 +23,7 @@ export const BookmarksPanel = () => {
     toggleUIPanelAction('About', false)
     toggleUIPanelAction('MatchKillfeed', false)
     toggleUIPanelAction('Setups', false)
+    toggleUIPanelAction('Session', false)
     toggleUIPanelAction('Bookmarks')
   }
 

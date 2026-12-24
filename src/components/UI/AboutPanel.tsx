@@ -7,12 +7,13 @@ import { FaTrashIcon, TiInfoLargeIcon } from '@components/Misc/Icons'
 
 import { getState, useInstance, useStore } from '@zus/store'
 import {
+  isDemoPickBlocked,
   toggleShortcutsAction,
   toggleUIPanelAction,
   onUploadDemoAction,
   openRecentDemoAction,
-  goToTickAction,
   loadEmptySceneMapAction,
+  startAtTickAction,
 } from '@zus/actions'
 import { getDemoBookmarksKey } from '@utils/bookmarks'
 import { getAsset, isTouchScreen } from '@utils/misc'
@@ -168,6 +169,7 @@ export const AboutPanel = () => {
     toggleUIPanelAction('MatchKillfeed', false)
     toggleUIPanelAction('Bookmarks', false)
     toggleUIPanelAction('Setups', false)
+    toggleUIPanelAction('Session', false)
     toggleUIPanelAction('About')
   }
 
@@ -176,17 +178,18 @@ export const AboutPanel = () => {
   }
 
   const onClickSampleDemo = async () => {
-    if (sampleLoading.current) return
+    if (sampleLoading.current || isDemoPickBlocked()) return
     sampleLoading.current = true
 
     // Skip to the juice
     const url = getAsset('/samples/i52_snakewater_gc.dem')
     const loaded = await loadUrlDemoAction({ url, name: 'i52_snakewater_gc.dem', tick: 1000, isSample: true })
     sampleLoading.current = false
-    if (loaded) goToTickAction(loaded.tick)
+    if (loaded) startAtTickAction(loaded.tick)
   }
 
   const onClickMapName = async (mapName: string) => {
+    if (isDemoPickBlocked()) return
     clearNotice()
     await loadEmptySceneMapAction(mapName)
     if (getState().scene.map === mapName && !useInstance.getState().parsedDemo) replaceDemoPageUrl()

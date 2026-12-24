@@ -12,7 +12,7 @@
 // Everything returned from the bridge is plain JSON so it can cross page.evaluate().
 //
 
-import { dispatch, getState as getStoreState, useInstance, useStore } from '@zus/store'
+import { getState as getStoreState, useInstance, useStore } from '@zus/store'
 import {
   changeControlsModeAction,
   changePlaySpeedAction,
@@ -20,6 +20,7 @@ import {
   jumpToPlayerPOVCamera,
   jumpToRtsCamera,
   jumpToSpectatorCamera,
+  setPlayingAction,
   updateSettingsOptionAction,
 } from '@zus/actions'
 import { CLASS_MAP } from '@constants/mappings'
@@ -315,14 +316,14 @@ const bridge = {
   frames: nextFrames,
 
   async goToTick(tick: number, options: { frames?: number } = {}) {
-    await goToTickAction(Math.round(tick))
+    goToTickAction(Math.round(tick))
     await nextFrames(options.frames ?? 2)
     return getBridgeState()
   },
 
   /** Play/pause without the "Played/Paused" toast that togglePlaybackAction adds. */
   setPlaying(playing: boolean) {
-    dispatch({ type: 'TOGGLE_PLAYBACK', payload: !!playing })
+    setPlayingAction(!!playing)
     return getBridgeState().playback
   },
 
@@ -384,6 +385,10 @@ const bridge = {
 
   /** Highlander extras: status, probes, interesting ticks (contract section 3.10). */
   hl,
+
+  /** The drawings on the map and the live session: stores and functions, loaded on the first call. */
+  board: () => import('@board/debug'),
+  live: () => import('@live/debug'),
 }
 
 export type DribbleDebugBridge = typeof bridge

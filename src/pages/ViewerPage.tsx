@@ -6,7 +6,6 @@ import { IoArrowForwardSharpIcon } from '@components/Misc/Icons'
 import { GlobalKeyHandler } from '@components/Misc/GlobalKeyHandler'
 import { DemoDropzone } from '@components/Misc/DemoDropzone'
 import { LoadNotice } from '@components/Misc/LoadNotice'
-import { DemoDrawing } from '@components/Misc/DemoDrawing'
 import { ErrorBoundary, FailurePanel } from '@components/Misc/ErrorBoundary'
 import { DemoViewer } from '@components/DemoViewer'
 import {
@@ -131,11 +130,6 @@ const Viewer = () => {
           <RtsCameraTipPanel />
         </div>
       )}
-
-      {/* Drawing overlay */}
-      <div className="ui-layer hud-keep">
-        <DemoDrawing />
-      </div>
 
       {/* Dropzone overlay */}
       <div className="ui-layer hud-keep">

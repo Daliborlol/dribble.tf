@@ -42,14 +42,16 @@ import { HudLayout } from '@highlander/hud/HudLayout'
 
 import { motion } from 'framer-motion'
 import { AiFillFastForwardIcon } from '@components/Misc/Icons'
+import { DemoDrawing } from '@components/Misc/DemoDrawing'
 import { ErrorBoundary, FailurePanel, FaultNotice } from '@components/Misc/ErrorBoundary'
 
 // Actions & utils
 import { useStore, getState, useInstance } from '@zus/store'
+import { transport } from '@zus/transport'
 import {
   changeControlsModeAction,
+  advancePlaybackAction,
   forceShowPanelAction,
-  goToTickAction,
   jumpToRtsCamera,
   playbackJumpAction,
   setSceneRtsCenterAction,
@@ -58,11 +60,18 @@ import { isPerfLoggingEnabled, isTouchScreen, readJsHeapMemoryMb } from '@utils/
 import { useIsMobile } from '@utils/hooks'
 import '@utils/fileLoader'
 import { cn } from '@utils/styling'
-import { ControlsMode, DrawingTool, SavedSetupCamera } from '@constants/types'
+import { ControlsMode, SavedSetupCamera } from '@constants/types'
 import { canZoomThrough } from '@utils/playerSpots'
 import { getWorldIntersectionFromScreen } from '@utils/raycast'
 import { getOrbitLimits } from '@utils/scene'
 import { MAX_FRAME_MS } from '@utils/tickData'
+import { followHook, type FollowedView } from '@live/hooks'
+import { hasLiveServer, LiveRoot, SessionButton } from '@live/LiveRoot'
+import { BoardCanvas } from '@board/BoardCanvas'
+import { BoardHud } from '@board/BoardHud'
+import { sourceToScene } from '@board/scene'
+import { getActiveTool, selectActiveTool, useBoard } from '@board/store'
+import { useIsBarCompact } from '@board/ui/layout'
 
 //
 // ─── THREE SETTINGS & ELEMENTS ──────────────────────────────────────────────────
@@ -149,6 +158,17 @@ const getFocusedViewTransform = (focusedObject?: THREE.Object3D) => {
   return { position, quaternion, direction }
 }
 
+// Someone else's view must fit into this screen: a narrower one looks wider up and down, so that nothing at the sides is
+// missing. Past this many degrees the picture would bend too much.
+const MAX_FOLLOW_FOV = 110
+const fovToContain = ({ fov, aspect }: FollowedView, ownAspect: number) => {
+  if (aspect <= ownAspect) return fov
+  const half = Math.atan((Math.tan(THREE.MathUtils.degToRad(fov / 2)) * aspect) / ownAspect)
+  return Math.min(Math.max(fov, MAX_FOLLOW_FOV), THREE.MathUtils.radToDeg(half * 2))
+}
+
+const takeOverCamera = () => followHook.takeOver?.()
+
 // This component is messy af but whatever yolo
 const Controls = () => {
   const cameraRef = useRef<THREE.PerspectiveCamera>(null)
@@ -162,11 +182,16 @@ const Controls = () => {
   const settings = useStore(state => state.settings)
   const controlsMode = useStore(state => state.scene.controls.mode)
   const bounds = useStore(state => state.scene.bounds)
-  const drawingEnabled = useStore(state => state.drawing.enabled)
+  const isBrushOn = useBoard(state => selectActiveTool(state) === 'screen')
   const stickerDragActive = useStore(state => state.drawing.stickerDrag.active)
   const focusedObject = useInstance(state => state.focusedObject)
   const lastFocusedPOV = useInstance(state => state.lastFocusedPOV)
   const povCameraOverride = useInstance(state => state.povCameraOverride)
+  // A tool that draws on the map has the left button and one finger; the flat brush has the whole screen
+  const hasPointerTool = useBoard(state => {
+    const tool = selectActiveTool(state)
+    return tool !== null && tool !== 'screen'
+  })
 
   // Keep a reference of our scene in the store's instances for easy access
   useEffect(() => {
@@ -237,9 +262,10 @@ const Controls = () => {
       }
 
       // Set before enable(): Firefox ignores an exitPointerLock() while its lock request is still pending
-      spectatorRef.current.allowPointerLock = !drawingEnabled
+      spectatorRef.current.allowPointerLock = !isBrushOn
       spectatorRef.current.listen()
-      if (skipSpectatorAutoEnableRef.current) {
+      // Watching someone else's flight must not take the mouse
+      if (skipSpectatorAutoEnableRef.current || followHook.isActive) {
         spectatorRef.current.disable()
         skipSpectatorAutoEnableRef.current = false
       } else {
@@ -262,12 +288,17 @@ const Controls = () => {
   useEffect(() => {
     if (!spectatorRef.current) return
 
-    spectatorRef.current.allowPointerLock = !drawingEnabled
+    spectatorRef.current.allowPointerLock = !isBrushOn
 
-    if (drawingEnabled && spectatorRef.current.isEnabled()) {
+    if (isBrushOn && spectatorRef.current.isEnabled()) {
       spectatorRef.current.disable()
     }
-  }, [controlsMode, drawingEnabled])
+  }, [controlsMode, isBrushOn])
+
+  useEffect(() => {
+    if (controlsRef.current) controlsRef.current.pointerTool = hasPointerTool
+    spectatorRef.current?.setPointerTool(hasPointerTool)
+  }, [hasPointerTool, controlsMode, cameraRef.current])
 
   const captureSetupCamera = useCallback((): SavedSetupCamera | null => {
     if (!cameraRef.current) return null
@@ -365,9 +396,36 @@ const Controls = () => {
     tryApplyPendingSetupCamera()
   }, [bounds, controlsMode, tryApplyPendingSetupCamera])
 
-  useFrame((_, delta) => {
+  // The view of someone else in a live session. It has to be the mode that is on: following changes the mode first.
+  const showFollowedView = (view: FollowedView) => {
+    const camera = cameraRef.current
+    if (!camera || view.mode !== controlsMode) return
+    if (view.mode === 'rts' && view.orbit && controlsRef.current) {
+      const { target, ...orbit } = view.orbit
+      controlsRef.current.followOrbit({ ...orbit, target: sourceToScene(target) })
+    } else if (view.mode === 'spectator' && spectatorRef.current) {
+      spectatorRef.current.stop()
+      sourceToScene(view.position, camera.position)
+      camera.quaternion.set(...view.quaternion)
+    }
+  }
+
+  useFrame(({ size }, delta) => {
+    const view = followHook.sample?.()
+    if (view) showFollowedView(view)
+
     if (controlsRef.current) controlsRef.current.update(delta)
     if (spectatorRef.current) spectatorRef.current.update(delta)
+
+    const camera = cameraRef.current
+    if (camera) {
+      const fov = view ? fovToContain(view, size.width / size.height) : settings.camera.fov
+      if (Math.abs(camera.fov - fov) > 0.01) {
+        camera.fov = fov
+        camera.updateProjectionMatrix()
+      }
+      if (view) camera.updateMatrixWorld()
+    }
 
     if (
       ENABLE_DEBUG_MAP_OFFSET &&
@@ -403,6 +461,7 @@ const Controls = () => {
           attach="controls"
           args={[cameraRef.current, gl.domElement, scene]}
           canZoomThrough={canZoomThrough}
+          onTakeOver={takeOverCamera}
           {...settings.controls.rts}
         />
       )}
@@ -414,6 +473,7 @@ const Controls = () => {
           name="spectator"
           attach="controls"
           args={[cameraRef.current, gl.domElement]}
+          onTakeOver={takeOverCamera}
           lookSpeed={settings.controls.lookSpeed}
           moveSpeed={settings.controls.moveSpeed}
         />
@@ -497,8 +557,9 @@ const DoubleTapSeek = memo(() => {
     const onPointerDown = (event: PointerEvent) => {
       // A second finger is not primary and clears the start: a pinch is no tap
       const onScene = event.target instanceof Element && !!event.target.closest('#main-canvas')
+      // With a drawing tool on, one finger draws
       start =
-        onScene && event.isPrimary && event.pointerType === 'touch'
+        onScene && event.isPrimary && event.pointerType === 'touch' && !getActiveTool()
           ? { x: event.clientX, y: event.clientY, time: performance.now() }
           : null
     }
@@ -572,12 +633,17 @@ const DoubleTapSeek = memo(() => {
 // FocusedPlayer wrapper - adjusts positioning for mobile
 const FocusedPlayerLayer = memo((props: { demo: AsyncParser; intervalPerTick: number }) => {
   const isMobile = useIsMobile()
+  // The bar of the drawing tools, or of the selected drawing, stands above the playback bar
+  const hasDrawBar = useBoard(state => state.isOpen || state.selectedId !== undefined)
+  const isBarCompact = useIsBarCompact()
+  if (hasDrawBar && isBarCompact) return null // it takes this place
   return (
     <div
       className={cn(
-        'ui-layer items-end justify-center',
+        // no text to select: a stroke on the map may be drawn across it
+        'ui-layer select-none items-end justify-center',
         // on phones above the playback bar and its button row
-        isMobile ? 'bottom-[max(12vh,10.5rem)]' : 'bottom-[20vh]'
+        isMobile ? 'bottom-[max(12vh,10.5rem)]' : hasDrawBar ? 'bottom-[max(20vh,268px)]' : 'bottom-[20vh]'
       )}
     >
       <FocusedPlayer {...props} />
@@ -601,6 +667,7 @@ const PanelToolbar = memo(({ hasDemoLoaded }: { hasDemoLoaded: boolean }) => {
           <SetupsPanel />
           {hasDemoLoaded && <MatchKillfeedPanel />}
           {hasDemoLoaded && <BookmarksPanel />}
+          <SessionButton />
           <CameraButton />
         </div>
       </div>
@@ -633,9 +700,26 @@ const PanelToolbar = memo(({ hasDemoLoaded }: { hasDemoLoaded: boolean }) => {
         </div>
       )}
 
+      {hasLiveServer && (
+        <div
+          className={cn(
+            'ui-layer hl-autohide m-4 items-start justify-start',
+            // The two buttons above it are there with a demo only
+            hasDemoLoaded ? 'mt-64' : 'mt-40'
+          )}
+        >
+          <SessionButton />
+        </div>
+      )}
+
       {/* The camera modes have keys only; without a keyboard POV would have no way back */}
       {coarsePointer && (
-        <div className="ui-layer hl-autohide m-4 mt-64 items-start justify-start">
+        <div
+          className={cn(
+            'ui-layer hl-autohide m-4 items-start justify-start',
+            hasLiveServer ? 'mt-[19rem]' : 'mt-64'
+          )}
+        >
           <CameraButton />
         </div>
       )}
@@ -709,19 +793,21 @@ class DemoViewer extends Component<DemoViewerProps> {
     const { playback } = getState()
 
     const intervalPerTick = playback.intervalPerTick || 0.015
-    const millisPerTick = 1000 * intervalPerTick * (1 / playback.speed)
+    // A live session lets the loop run a little faster or slower to catch up with the others
+    const speed = playback.speed * transport.rate
+    const millisPerTick = 1000 * intervalPerTick * (1 / speed)
     const frameDelta = timestamp - this.lastTimestamp
 
     // The part of a tick waited for so far stays the same part at another speed
-    this.elapsedTime *= this.lastSpeed / playback.speed
-    this.lastSpeed = playback.speed
+    this.elapsedTime *= this.lastSpeed / speed
+    this.lastSpeed = speed
     this.elapsedTime += THREE.MathUtils.clamp(frameDelta, 0, MAX_FRAME_MS)
 
     if (playback.playing) {
       if (this.elapsedTime >= millisPerTick) {
         const ticksToAdvance = Math.floor(this.elapsedTime / millisPerTick)
         this.elapsedTime -= ticksToAdvance * millisPerTick
-        goToTickAction(playback.tick + ticksToAdvance)
+        advancePlaybackAction(playback.tick + ticksToAdvance)
       }
       // Written in place: nothing selects frameProgress (Gotchas: Determinism), and a set() would run every useInstance
       // selector of the page once per frame
@@ -794,11 +880,8 @@ class DemoViewer extends Component<DemoViewerProps> {
       return
     }
 
-    if (getState().drawing.stickerDrag.active) {
-      return
-    }
-
-    if (getState().drawing.enabled && getState().drawing.tool === DrawingTool.STICKERS) {
+    // A press for a sticker or a drawing tool is no tap on the scene
+    if (getState().drawing.stickerDrag.active || getActiveTool()) {
       return
     }
 
@@ -887,6 +970,10 @@ class DemoViewer extends Component<DemoViewerProps> {
               </Suspense>
             </ErrorBoundary>
 
+            {/* Drawings, their tools and the people of a live session */}
+
+            <BoardCanvas />
+
             {/* Skybox */}
 
             <ErrorBoundary name="Skybox" notify resetKey={map}>
@@ -925,6 +1012,11 @@ class DemoViewer extends Component<DemoViewerProps> {
 
         <div className="ui-layer hud-keep pointer-events-none items-center justify-center">
           <Crosshair />
+        </div>
+
+        {/* The flat brush: over the scene, under the HUD, whose buttons it must not cover */}
+        <div className="ui-layer hud-keep">
+          <DemoDrawing />
         </div>
 
         <div className="ui-layers" ref={this.uiLayers}>
@@ -969,6 +1061,9 @@ class DemoViewer extends Component<DemoViewerProps> {
           <ErrorBoundary key={`highlander-${demoId}`} name="Highlander HUD" notify>
             <HighlanderHud />
           </ErrorBoundary>
+
+          <BoardHud />
+          <LiveRoot />
 
           <ErrorBoundary name="Panels" notify resetKey={demoId}>
             <PanelToolbar hasDemoLoaded={!!demo} />

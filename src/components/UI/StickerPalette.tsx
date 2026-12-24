@@ -1,14 +1,14 @@
+import { useEffect } from 'react'
+
 import { ClassIcon } from '@components/UI/ClassIcon'
 import { FaRedoIcon, FaTrashIcon, FaUndoIcon } from '@components/Misc/Icons'
 
+import { canChange, redoBoard, undoBoard } from '@board/edit'
+import { boardMapOf } from '@board/scene'
+import { useBoard } from '@board/store'
+import { closeDrawing, deleteSelected } from '@board/tools/actions'
 import { useStore } from '@zus/store'
-import {
-  clearStickersAction,
-  deleteSelectedStickerAction,
-  redoStickersAction,
-  startStickerDragAction,
-  undoStickersAction,
-} from '@zus/actions'
+import { clearStickersAction, setStickersPanelOpenAction, startStickerDragAction } from '@zus/actions'
 import { STICKER_CLASS_IDS, isSameStickerDefinition } from '@constants/stickers'
 import {
   StickerDefinition,
@@ -56,13 +56,32 @@ const SYMBOL_STICKERS: {
 ]
 
 export const StickerPalette = () => {
-  const stickerHistory = useStore(state => state.drawing.stickerHistory)
-  const selectedStickerId = useStore(state => state.drawing.selectedStickerId)
+  const canUndo = useBoard(state => state.canUndo)
+  const canRedo = useBoard(state => state.canRedo)
+  const map = useStore(state => boardMapOf(state.scene.map))
+  const hasOwnStickers = useBoard(({ elements }) => {
+    for (const element of elements.values()) {
+      if (element.kind === 'sticker' && element.map === map && canChange(element)) return true
+    }
+    return false
+  })
+  const hasSelection = useBoard(
+    ({ elements, selectedId }) => !!selectedId && elements.get(selectedId)?.kind === 'sticker'
+  )
+  const blocked = useBoard(state => state.blocked)
   const stickerDrag = useStore(state => state.drawing.stickerDrag)
+
+  // The palette is in the place of the drawing bar, and stickers are dragged with the button that a tool would have
+  useEffect(() => {
+    closeDrawing()
+    return useBoard.subscribe(state => {
+      if (state.isOpen) setStickersPanelOpenAction(false)
+    })
+  }, [])
 
   const handleStartStickerDrag =
     (sticker: StickerDefinition) => (event: React.PointerEvent<HTMLButtonElement>) => {
-      if (event.button !== 0) return
+      if (event.button !== 0 || blocked) return
 
       event.preventDefault()
 
@@ -139,33 +158,37 @@ export const StickerPalette = () => {
       </div>
 
       <div className="mt-4 flex items-center justify-between gap-3">
-        <div className="text-left text-xs uppercase tracking-[0.1em] text-white/60">
-          Drag & drop onto scene
-        </div>
+        {blocked ? (
+          <div className="text-left text-xs text-amber-200">{blocked}</div>
+        ) : (
+          <div className="text-left text-xs uppercase tracking-[0.1em] text-white/60">
+            Drag & drop onto scene
+          </div>
+        )}
 
         <div className="flex items-center gap-2">
           <button
-            className={actionButtonClass(stickerHistory.past.length > 0)}
-            onClick={() => undoStickersAction()}
-            disabled={stickerHistory.past.length === 0}
-            aria-label="Undo sticker action"
+            className={actionButtonClass(canUndo)}
+            onClick={() => undoBoard()}
+            disabled={!canUndo}
+            aria-label="Undo"
           >
             <FaUndoIcon />
           </button>
 
           <button
-            className={actionButtonClass(stickerHistory.future.length > 0)}
-            onClick={() => redoStickersAction()}
-            disabled={stickerHistory.future.length === 0}
-            aria-label="Redo sticker action"
+            className={actionButtonClass(canRedo)}
+            onClick={() => redoBoard()}
+            disabled={!canRedo}
+            aria-label="Redo"
           >
             <FaRedoIcon />
           </button>
 
           <button
-            className={actionButtonClass(!!selectedStickerId)}
-            onClick={() => deleteSelectedStickerAction()}
-            disabled={!selectedStickerId}
+            className={actionButtonClass(hasSelection)}
+            onClick={() => deleteSelected()}
+            disabled={!hasSelection}
             aria-label="Delete selected sticker"
           >
             <FaTrashIcon className="h-4 w-4" />
@@ -174,12 +197,12 @@ export const StickerPalette = () => {
           <button
             className={cn(
               'rounded-full border border-white/10 px-4 py-2 text-sm font-semibold transition-all',
-              stickerHistory.present.length > 0
+              hasOwnStickers
                 ? 'bg-white/10 hover:bg-white/20'
                 : 'cursor-default bg-white/5 opacity-40'
             )}
             onClick={() => clearStickersAction()}
-            disabled={stickerHistory.present.length === 0}
+            disabled={!hasOwnStickers}
           >
             Clear
           </button>

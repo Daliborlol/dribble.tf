@@ -126,6 +126,7 @@ export const MatchKillfeedPanel = React.memo(() => {
     toggleUIPanelAction('About', false)
     toggleUIPanelAction('Bookmarks', false)
     toggleUIPanelAction('Setups', false)
+    toggleUIPanelAction('Session', false)
     toggleUIPanelAction('MatchKillfeed')
   }
 

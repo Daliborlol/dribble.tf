@@ -49,7 +49,8 @@ const FocusedPlayerCard = ({ demo, intervalPerTick, entityId }: FocusedPlayerPro
   icon = <ClassIcon classId={focused.classId} />
 
   return (
-    <div className="flex w-auto flex-col items-center">
+    // Nothing here to press, and the drawing tools need what is under it
+    <div className="!pointer-events-none flex w-auto flex-col items-center">
       <div className="mb-4 text-3xl">
         {health === 0 && focused.respawnTick != null && (
           <div className="animate-pulse text-xl font-black text-[#fbff09] [text-shadow:0_0_3px_#000000]">

@@ -104,12 +104,27 @@ const reportUrlDemoError = (message: string, demoId?: string) =>
  */
 export const resolveUrlDemoAction = async (): Promise<UrlDemoRequest | null> => {
   const params = new URLSearchParams(window.location.search)
-  const demoId = params.get('demo')
-  const explicitUrl = params.get('demoUrl')
+  return resolveDemoAction({
+    demoId: params.get('demo'),
+    demoUrl: params.get('demoUrl'),
+    map: params.get('map'),
+    tick: Number(params.get('tick')) || 0,
+  })
+}
 
+/** The same for a demo named by a live session instead of the page's address. */
+export const resolveDemoAction = async ({
+  demoId,
+  demoUrl: explicitUrl,
+  map,
+  tick = 0,
+}: {
+  demoId?: string | null
+  demoUrl?: string | null
+  map?: string | null
+  tick?: number
+}): Promise<UrlDemoRequest | null> => {
   if (!demoId && !explicitUrl) return null
-
-  const tick = Number(params.get('tick')) || 0
 
   let request: UrlDemoRequest
 
@@ -144,7 +159,7 @@ export const resolveUrlDemoAction = async (): Promise<UrlDemoRequest | null> => 
   } else {
     // A plain file has no record that names its map, so the linking page can (?map=)
     const url = explicitUrl as string
-    request = { url, name: getFileName(url), map: params.get('map')?.trim() || undefined, tick }
+    request = { url, name: getFileName(url), map: map?.trim() || undefined, tick }
   }
 
   if (!isFetchableUrl(request.url)) {
@@ -163,9 +178,9 @@ export const resolveUrlDemoAction = async (): Promise<UrlDemoRequest | null> => 
  * failed, or when the user picked another demo or map meanwhile.
  */
 export const loadUrlDemoAction = async (
-  request: UrlDemoRequest
+  request: UrlDemoRequest,
+  load: AbortSignal = beginDemoLoad()
 ): Promise<{ tick: number } | null> => {
-  const load = beginDemoLoad()
   let fileBuffer: ArrayBuffer
   clearNotice()
 
@@ -193,7 +208,9 @@ export const loadUrlDemoAction = async (
   const demo = await openDemoFileAction(
     fileBuffer,
     load,
-    request.isSample ? undefined : { name: request.name, ...link, file: kept?.file }
+    request.isSample
+      ? { name: request.name, isSample: true, isTemporary: true }
+      : { name: request.name, ...link, file: kept?.file }
   )
   if (!demo) return null
   if (request.isSample) replaceDemoPageUrl()

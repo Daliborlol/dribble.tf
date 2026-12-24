@@ -321,8 +321,9 @@ function encodeCamera(camera: SavedSetupCamera): CameraWire {
   if (camera.mode === 'rts') {
     return [
       'r',
-      roundTuple(camera.position, 1, 3) as [number, number, number],
-      roundTuple(camera.target, 1, 3) as [number, number, number],
+      // Seen from almost straight above, the few units between these two hold the heading
+      roundTuple(camera.position, 2, 3) as [number, number, number],
+      roundTuple(camera.target, 2, 3) as [number, number, number],
     ]
   }
 

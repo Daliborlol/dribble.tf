@@ -128,14 +128,21 @@ const store = async (demo: RecentDemo, file?: File) => {
   // The key is only the header and the size, which any file can copy. What a demos.tf id opens from now on must be the
   // file that came from there, not one that another link or a drop left under the same key.
   const isNewId = !!demo.demoId && kept.find(({ key }) => key === demo.key)?.demoId !== demo.demoId
-  if (isNewId || !(await files().keys()).includes(demo.key)) {
+  let isOlderFile = false
+  if (!(await files().keys()).includes(demo.key)) {
     if (!file || !(await storeFile(demo.key, file, others))) return
+  } else if (isNewId) {
+    // The size is the same, so no other demo has to go. Refused, the older file stays, under the link it came from.
+    isOlderFile = !file || !(await files().setItem(demo.key, file).then(() => true, console.warn))
   }
 
   const list = await updateStored<RecentDemo[]>(LIST_KEY, saved => {
     const known = saved?.find(({ key }) => key === demo.key)
     const rest = (saved ?? []).filter(({ key }) => key !== demo.key)
-    return [{ ...known, ...(isNewId ? { demoUrl: undefined } : {}), ...demo }, ...rest].slice(0, MAX_RECENT_DEMOS)
+    const entry = isOlderFile
+      ? { ...demo, ...known, demoId: known?.demoId, openedAt: demo.openedAt }
+      : { ...known, ...(isNewId ? { demoUrl: undefined } : {}), ...demo }
+    return [entry, ...rest].slice(0, MAX_RECENT_DEMOS)
   })
 
   // Those past the limit, and what a tab closed in the middle of this left behind

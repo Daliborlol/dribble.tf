@@ -65,21 +65,23 @@ const getStreakTextColor = (streakCount: number): string => {
 
 // ─── FILTER CHIPS ───────────────────────────────────────────────────────────────
 
-type Chip = 'kills' | 'ubers' | 'caps' | 'buildings' | 'drops' | 'spy'
+type Chip = 'kills' | 'ubers' | 'vacc' | 'caps' | 'buildings' | 'drops' | 'spy'
 const CHIPS: { key: Chip; label: string; extrasOnly: boolean }[] = [
   { key: 'kills', label: 'Kills', extrasOnly: false },
   { key: 'ubers', label: 'Ubers', extrasOnly: false },
+  // single Vaccinator charges, several a fight; shown only for a demo that has some
+  { key: 'vacc', label: 'Vaccinator', extrasOnly: true },
   { key: 'caps', label: 'Caps', extrasOnly: true },
   { key: 'buildings', label: 'Buildings', extrasOnly: true },
   { key: 'drops', label: 'Drops', extrasOnly: true },
   { key: 'spy', label: 'Spy', extrasOnly: true },
 ]
-const DEFAULT_CHIPS: Record<Chip, boolean> = { kills: true, ubers: true, caps: true, buildings: true, drops: true, spy: false }
+const DEFAULT_CHIPS: Record<Chip, boolean> = { kills: true, ubers: true, vacc: false, caps: true, buildings: true, drops: true, spy: false }
 
 /** null for round results, which no chip hides */
 const chipOf = (event: PanelEvent): Chip | null => {
   if (event.type === 'kill') return 'kills'
-  if (event.type === 'uber') return 'ubers'
+  if (event.type === 'uber') return event.minor ? 'vacc' : 'ubers'
   return event.category === 'rounds' ? null : event.category
 }
 
@@ -110,6 +112,11 @@ export const MatchKillfeedPanel = React.memo(() => {
   useEffect(() => setFilterText(''), [parser])
 
   const tickRate = parser?.intervalPerTick ? 1 / parser.intervalPerTick : 66.67
+
+  const hasVaccCharges = useMemo(
+    () => isOpen && !!parser && panelEvents(parser, x, tickRate).some(event => chipOf(event) === 'vacc'),
+    [isOpen, parser, x, tickRate]
+  )
 
   const toggleUIPanel = () => {
     toggleUIPanelAction('Settings', false)
@@ -167,7 +174,7 @@ export const MatchKillfeedPanel = React.memo(() => {
 
           {hlEnabled && (
           <div className="mb-2 flex flex-wrap gap-1">
-            {CHIPS.filter(c => !c.extrasOnly || x).map(c => (
+            {CHIPS.filter(c => (c.key === 'vacc' ? hasVaccCharges : !c.extrasOnly || x)).map(c => (
               <button
                 key={c.key}
                 className={cn(
@@ -361,6 +368,8 @@ const MatchEventRow = React.memo(({ event, isNow, tickRate, onSeek, onFilter }: 
 
   if (event.type === 'uber') {
     const teamColor = teamTextColorMap[teamIdToName(event.medicTeam)] || ''
+    const charges = event.charges ?? 1
+    const name = event.medigun && event.medigun !== 'Medi Gun' ? event.medigun : 'uber'
     return (
       <div
         className={cn('mb-0.5 flex items-center rounded-lg px-2 py-1 text-xs', isNow && NOW_CLASS)}
@@ -370,11 +379,12 @@ const MatchEventRow = React.memo(({ event, isNow, tickRate, onSeek, onFilter }: 
         <FilterButton onClick={() => onFilter(event.medicName)} />
         <ClickableName
           name={event.medicName}
-          className={cn('font-bold', teamColor)}
+          className={cn(event.minor ? 'opacity-70' : 'font-bold', teamColor)}
           onClick={() => onSeek(event.tick, event.medicEntityId)}
         />
-        <span className="ml-2 italic text-yellow-300">
-          popped {event.medigun && event.medigun !== 'Medi Gun' ? event.medigun : 'uber'}
+        <span className={cn('ml-2', event.minor ? 'text-white/50' : 'italic text-yellow-300')}>
+          {event.minor ? 'used' : 'popped'} {name}
+          {charges > 1 && ` ×${charges}`}
         </span>
       </div>
     )

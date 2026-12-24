@@ -5,7 +5,6 @@
 import type { AsyncParser } from '@components/Analyse/Data/AsyncParser'
 import { getDurationFromTicks } from '@utils/parser'
 import { findTicks } from '@highlander/extras/findTicks'
-import { medigunAt } from '@highlander/extras/getters'
 import { BUILDING_TYPE } from '@highlander/extras/enums'
 import type { HighlanderExtras } from '@highlander/extras/types'
 
@@ -13,6 +12,7 @@ import { deathIndex } from './deaths'
 import { prettyPointName } from './format'
 import { scoreIndex, teamOfAt } from './scoreboardModel'
 import { eventsOf, teamNameAt } from './stopwatch'
+import { isMinorPop, uberPops } from './uberPops'
 
 /** Playback tick = cache tick + 2 (DemoViewer INTERP_DELAY_TICKS). */
 export const PLAYBACK_OFFSET = 2
@@ -68,15 +68,15 @@ export function timelineMarkers(demo: AsyncParser, x: HighlanderExtras): Timelin
   }
 
   // medic
-  const addUber = (tick: number, medic: number, target: number) => {
-    const type = medigunAt(x, medic, tick)?.type ?? 'medigun'
-    const on = target >= 0 && target !== NONE_U8 ? ` on ${nameOf(demo, target)}` : ''
-    add(tick, 'medic', 'uber', teamOfAt(demo, medic, tick), `${MEDIGUN_NAMES[type] ?? 'Uber'}: ${nameOf(demo, medic)}${on}`)
-  }
   const deployed = eventsOf(x, 'uberDeployed')
-  for (const e of deployed) addUber(e.tick, e.medic, e.target)
   // demos without player_chargedeployed: the pops the scoreboard counts, whose patient is unknown
-  if (deployed.length === 0) scoreIndex(demo, x).ubers.forEach((ticks, p) => ticks.forEach(tick => addUber(tick, p, NONE_U8)))
+  const pops = deployed.length ? deployed : scoreIndex(demo, x).ubers.flatMap((ticks, medic) => ticks.map(tick => ({ tick, medic, target: NONE_U8 })))
+  for (const e of uberPops(x, pops)) {
+    if (isMinorPop(e)) continue
+    const times = e.charges > 1 ? ` ×${e.charges}` : ''
+    const on = e.target >= 0 && e.target !== NONE_U8 ? ` on ${nameOf(demo, e.target)}` : ''
+    add(e.tick, 'medic', 'uber', teamOfAt(demo, e.medic, e.tick), `${MEDIGUN_NAMES[e.type ?? 'medigun'] ?? 'Uber'}${times}: ${nameOf(demo, e.medic)}${on}`)
+  }
   for (const e of eventsOf(x, 'medicDeath')) {
     if (!e.charged) continue
     add(e.tick, 'medic', 'drop', teamOfAt(demo, e.medic, e.tick), `Medic drop: ${nameOf(demo, e.medic)} (killed by ${nameOf(demo, e.attacker)})`)

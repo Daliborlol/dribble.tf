@@ -10,8 +10,12 @@ import { compressToEncodedURIComponent, decompressFromEncodedURIComponent } from
 
 const SETUP_HASH_PARAM = 's'
 
-// A link is opened without a click, and a few KB of it can expand to hundreds of thousands of stickers
+// A link is opened without a click, and a few KB of it can expand to hundreds of thousands of stickers or to a name of
+// millions of characters. A setup of 1000 stickers is a token of 16 KB and 35 KB of JSON.
 const MAX_SHARED_STICKERS = 1000
+const MAX_SHARED_TOKEN = 64 * 1024
+const MAX_SHARED_JSON = 256 * 1024
+const MAX_SHARED_NAME = 100
 
 type CameraWire =
   | ['r', [number, number, number], [number, number, number]]
@@ -154,8 +158,9 @@ export function serializeSetupToShareToken(setup: SavedSetup): string {
 
 export function deserializeSetupFromShareToken(token: string): SavedSetup | null {
   try {
+    if (token.length > MAX_SHARED_TOKEN) return null
     const json = decompressFromEncodedURIComponent(token)
-    if (!json) return null
+    if (!json || json.length > MAX_SHARED_JSON) return null
 
     const payload = JSON.parse(json) as SharedSetupPayload
 
@@ -166,6 +171,7 @@ export function deserializeSetupFromShareToken(token: string): SavedSetup | null
     if (!isNonEmptyString(payload.n) || !isNonEmptyString(payload.m) || !Array.isArray(payload.s)) {
       return null
     }
+    if (payload.m.length > MAX_SHARED_NAME) return null
 
     const camera = decodeCamera(payload.c)
     if (!camera) return null
@@ -180,7 +186,7 @@ export function deserializeSetupFromShareToken(token: string): SavedSetup | null
     return {
       id: createSetupId(),
       version: SETUP_STORAGE_VERSION,
-      name: payload.n,
+      name: payload.n.trim().slice(0, MAX_SHARED_NAME),
       map: payload.m,
       ...(isNumberTuple(payload.o, 3) ? { origin: payload.o as [number, number, number] } : {}),
       camera,

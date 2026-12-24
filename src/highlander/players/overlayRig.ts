@@ -192,7 +192,7 @@ const STUN = { z: 92, radius: 10, zUnderPlate: 64, radiusUnderPlate: 12 }
  * ActorDimensions.z * 0.85 (Actors.tsx, LEGACY_EYE_HEIGHT is ActorDimensions.z) and would cover it, so under a
  * plate the skull hangs from the plate's lower edge, right of the head. The sprite centre offsets it in screen
  * space, which clears the plate from every camera angle. (Where every plate shows a lasting MARKED tag with a skull
- * instead, computeOverlays draws no skull at all.)
+ * instead, OverlayState.markedOnPlate, only the players without a plate on screen get this one.)
  */
 const SKULL = { size: 18, z: 100, plateZ: LEGACY_EYE_HEIGHT * 0.85, centerUnderPlate: [-0.75, 1.05] as const }
 
@@ -338,7 +338,7 @@ export class OverlayRig {
     this.drips('gas', o.gas, tickF)
 
     // Marked for death: the skull above the head, or hanging from the nameplate's lower edge
-    const marked = this.part('marked', o.marked, () => new THREE.Sprite(getSkullMaterials().head))
+    const marked = this.part('marked', o.marked && !(o.markedOnPlate && plateShown), () => new THREE.Sprite(getSkullMaterials().head))
     if (marked) {
       const sprite = marked as THREE.Sprite
       sprite.scale.set(SKULL.size, SKULL.size, 1)

@@ -116,7 +116,7 @@ What works with Highlander on and off. The Highlander parts build on it.
 - `players.conditions` = true: master toggle of the four effect groups below, not of cloak and disguise.
 - `players.fxUber` = true: uber tints, the Quick-Fix ring and the Vaccinator and Bonk shells.
 - `players.fxCrit` = true: crit, crit-bonus and minicrit tints and auras, orbiters around crit-boosted players, the soldier buff ring.
-- `players.fxDebuffs` = true: flames on burning players, bleeding drips, jarate, milk and gas tints and drips, marked for death, stun stars. The marked-for-death skull is left out only while every player keeps a plate with a lasting MARKED tag (nameplates and `players.nameplateExtras` on, `view.plates` 'all', `view.plateTags` 'always'); it floats at z 100, or hangs from the plate's lower edge while that player's plate is on screen.
+- `players.fxDebuffs` = true: flames on burning players, bleeding drips, jarate, milk and gas tints and drips, marked for death, stun stars. The marked-for-death skull floats at z 100, or hangs from the plate's lower edge while that player's plate is on screen; it is left out there while plates carry a lasting MARKED tag (nameplates and `players.nameplateExtras` on, `view.plates` 'all', `view.plateTags` 'always'), so players past the plate cap keep it.
 - `players.fxOverheal` = false: overheal plus signs and the teleport glow. It starts off because at 9v9 nearly everyone near a medic is overhealed.
 - `players.cloak` = true: cloaked spies fade, and their plates dim to 0.6 while they are more than half invisible.
 - `players.cloakFloor` = 0.15, slider 0.05 to 0.5: the lowest opacity of a cloaked spy in spectator views. TF2 spectators see 0.05.

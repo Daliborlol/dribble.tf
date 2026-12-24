@@ -174,6 +174,19 @@ export const openRecentDemoAction = async (key: string) => {
   if (recent.left) goToTickAction(recent.left.demoTick - demo.startDemoTick)
 }
 
+/** Remembers the map board on screen with its stickers and camera. The returned function brings it back. */
+const rememberBoard = () => {
+  const { scene, playback, bookmarks, drawing } = getState()
+  const camera = useInstance.getState().setupCameraBridge?.capture()
+  return () => {
+    dispatch({
+      type: 'RESTORE_BOARD',
+      payload: { scene, playback, bookmarks, stickerHistory: drawing.stickerHistory },
+    })
+    if (camera) useInstance.getState().setupCameraBridge?.apply(camera)
+  }
+}
+
 /**
  * Opens a demo file from any source: a drop, the file picker, the sample button or a link. `load` is the signal
  * beginDemoLoad gave this load. Resolves to undefined when the file cannot be loaded, and the load notice then says
@@ -192,16 +205,20 @@ export const openDemoFileAction = async (
   }
 
   // Load the demo's map during the parse instead of after it, as a ?demo= link does. A demo that is already open
-  // stays on screen until the new one has parsed. This map change belongs to the demo load and must not cancel it.
+  // stays on screen until the new one has parsed, and a map board comes back when the file cannot be parsed.
   const map = readDemoMap(fileBuffer)
+  let restoreBoard: (() => void) | undefined
   if (map && map !== getState().scene.map && !useInstance.getState().parsedDemo) {
-    await loadEmptySceneMapAction(map, { keepDemoLoad: true, quiet: true })
+    restoreBoard = rememberBoard()
+    await loadEmptySceneMapAction(map, { keepDemoLoad: true, quiet: true, load })
   }
 
   try {
     return await parseDemoAction(fileBuffer, load, source)
   } catch (error) {
-    if (!load.aborted) console.error(error) // parseDemoAction has set the notice
+    if (load.aborted) return undefined
+    console.error(error) // parseDemoAction has set the notice
+    if (getState().scene.map === map) restoreBoard?.()
     return undefined
   }
 }
@@ -375,19 +392,20 @@ export const loadSceneFromDemoAction = async (parsedDemo: AsyncParser, load?: Ab
 
 /**
  * Shows a map without a demo. `keepDemoLoad`: a map that is not the user's last pick lets a demo load go on. `quiet`:
- * no notice when the map's data does not load, because the demo load asks for it again.
+ * no notice when the map's data does not load, because the demo load asks for it again. `load`: the demo load that
+ * brings the map with it, which must win over no map the user has picked since.
  */
 export const loadEmptySceneMapAction = async (
   mapName: string,
-  { keepDemoLoad = false, quiet = false } = {}
+  { keepDemoLoad = false, quiet = false, load }: { keepDemoLoad?: boolean; quiet?: boolean; load?: AbortSignal } = {}
 ) => {
   try {
-    const request = ++mapRequest
+    const request = load ? mapRequest : ++mapRequest
     if (!keepDemoLoad) lastPick = ++picks
     // Try to get world bounds from conversion.json (derived from BSP),
     // then merge with any hardcoded camera/control offsets
     const worldBounds = await fetchMapWorldBounds(mapName)
-    if (request !== mapRequest) return // a demo or map picked since
+    if (request !== mapRequest || load?.aborted) return // a demo or map picked since
     const overrides = getMapBoundaries(mapName)
     // A map without converted geometry has nothing to place: the default map's bounds only give the camera a start, and
     // World reports the map as missing (MapNotice)

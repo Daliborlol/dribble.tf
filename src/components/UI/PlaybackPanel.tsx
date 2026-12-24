@@ -575,7 +575,10 @@ const useTimelineLayers = (rounds: TimelineRound[], show: boolean): TimelineLaye
   )
 }
 
-/** Time and tick under the mouse, over the timeline. Its own component: it renders on every move over the bar. */
+/**
+ * Time and tick under the mouse, below the row of round buttons and the clock: over the bar are the markers and the
+ * playback buttons. Its own component: it renders on every move over the bar.
+ */
 const TimelineHover = ({
   containerRef,
   maxTicks,
@@ -606,7 +609,7 @@ const TimelineHover = ({
   if (!hover) return null
   return (
     <div
-      className="pointer-events-none absolute bottom-[calc(50%+26px)] z-30 -translate-x-1/2 whitespace-nowrap rounded bg-black/85 px-1.5 text-xs tabular-nums"
+      className="pointer-events-none absolute top-[calc(100%+2rem)] z-30 -translate-x-1/2 whitespace-nowrap rounded bg-black/85 px-1.5 text-xs tabular-nums"
       style={{ left: hover.x }}
       aria-hidden
     >

@@ -137,9 +137,10 @@ export const openRecentDemoAction = async (key: string) => {
   // The one on screen is not loaded again, unless its extras failed, which their notice asks for, or the load that this
   // click stopped had already ended their parse
   const { parsedDemo, extrasStatus } = useInstance.getState()
-  const extrasLost =
-    extrasStatus === 'error' || (extrasStatus === 'loading' && !isHighlanderExtrasRunning())
-  if (parsedDemo && getDemoBookmarksKey(parsedDemo) === key && !extrasLost) {
+  const isOnScreen = !!parsedDemo && getDemoBookmarksKey(parsedDemo) === key
+  const hasExtras =
+    extrasStatus === 'ready' || extrasStatus === 'disabled' || isHighlanderExtrasRunning()
+  if (isOnScreen && hasExtras) {
     toggleUIPanelAction('About', false)
     const heldTick = getHeldTick(parsedDemo)
     if (heldTick) goToTickAction(heldTick)
@@ -166,6 +167,9 @@ export const openRecentDemoAction = async (key: string) => {
     )
     return
   }
+
+  // The load that this click stopped has reported the lost extras by now, and they come back with this one
+  if (isOnScreen) useInstance.getState().setExtrasStatus('idle', 0)
 
   const { recent, file, buffer } = kept
   const demo = await openDemoFileAction(buffer, load, { name: recent.name, file })

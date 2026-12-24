@@ -26,7 +26,6 @@ export const HighlanderHud = React.memo(() => {
   return (
     <>
       <ExtrasNotice />
-      <MapNotice />
       {enabled && (
         <>
           <div className="ui-layer pointer-events-none items-start justify-center"><ObjectiveHud /></div>
@@ -43,9 +42,11 @@ export const HighlanderHud = React.memo(() => {
               </div>
             </div>
           )}
-          <div className="ui-layer hud-keep pointer-events-none items-center justify-center"><Scoreboard /></div>
         </>
       )}
+      {/* After the objective HUD, whose left edge it covers below about 1100 px */}
+      <MapNotice />
+      {enabled && <div className="ui-layer hud-keep pointer-events-none items-center justify-center"><Scoreboard /></div>}
     </>
   )
 })

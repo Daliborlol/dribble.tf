@@ -1,6 +1,7 @@
 // Map geometry notices (contract section 4.5 item 6). Top left, beside the toolbar buttons, where it
-// clears the player panels, the killfeed and the objective HUD; on phones, where the toolbar is a row along the
-// top, centred below all of these. A timer only fades the notice out; D12 covers demo visuals, not notices.
+// clears the player panels, the killfeed and, from about 1100 px wide, the objective HUD; on phones, where the toolbar
+// is a row along the top, centred below all of these. A timer only fades the notice out; D12 covers demo visuals, not
+// notices.
 //
 //   mapStatus missing   "Map geometry for <map> is not available; players and objectives still play."
 //   mapStatus error     "Map geometry for <map> failed to load; players and objectives still play."
@@ -17,6 +18,8 @@ import { HUD_LAYOUT } from '@highlander/objectives/layout'
 
 const MESSAGE_MS = 8000
 const FADE = 'opacity 400ms ease'
+/** Up to the objective HUD: its half width, the notice's own 4 rem and a gap. At least 200 px, to stay readable. */
+const MAX_WIDTH = `min(28rem, max(200px, calc(50vw - ${HUD_LAYOUT.objectiveWidth / 2}px - 4.5rem)))`
 
 // A number per loaded demo (0 without one), so the store selector returns a primitive (contract rule
 // 1.6.4) that still changes when another demo loads: the notice shows again even when its text repeats.
@@ -67,10 +70,11 @@ export const MapNotice = React.memo(() => {
       <div
         className={cn(
           'flex select-none items-start gap-2 rounded bg-pp-panel/80 px-2 py-1',
-          isMobile ? 'mx-2 text-[11px] leading-[14px]' : 'ml-16 mt-4 max-w-[28rem] text-xs'
+          isMobile ? 'mx-2 text-[11px] leading-[14px]' : 'ml-16 mt-4 text-xs'
         )}
         style={{
           marginTop: isMobile ? HUD_LAYOUT.mobileNoticeTop : undefined,
+          maxWidth: isMobile ? undefined : MAX_WIDTH,
           opacity: visible ? 1 : 0,
           transition: FADE,
           pointerEvents: visible ? 'auto' : 'none',

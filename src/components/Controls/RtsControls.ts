@@ -41,6 +41,8 @@ type Grab = Hold & { depth: number }
 
 /** A run of wheel events, or a pinch. */
 type ZoomGesture = Hold & {
+  /** Zooming out has moved the spot from under the pointer: about the middle of the view, or at the limits. */
+  lost: boolean
   /** The way on from the closest distance: to which surface, how far, and in which direction */
   passage: { point: THREE.Vector3; direction: THREE.Vector3; left: number } | null
   /** What the closest distance has kept the gesture from zooming in: since when, and how much */
@@ -578,7 +580,7 @@ export class RtsControls extends THREE.EventDispatcher<{ change: object }> {
 
   private startZoom(x: number, y: number): ZoomGesture {
     const point = this.pickGround(x, y, this.goal)
-    const gesture: ZoomGesture = { x, y, point, passage: null, stopped: null }
+    const gesture: ZoomGesture = { x, y, point, lost: false, passage: null, stopped: null }
     if (this.isClosest()) this.findPassage(gesture)
     return gesture
   }
@@ -625,7 +627,16 @@ export class RtsControls extends THREE.EventDispatcher<{ change: object }> {
     const zoom = -Math.log(factor)
     if (zoom <= 0 || !this.isClosest()) {
       gesture.passage = gesture.stopped = null
-      this.zoomAt(zoom > 0 ? gesture.point : this.groundUnder(gesture), factor)
+      if (zoom > 0 && gesture.lost) {
+        gesture.point = this.pickGround(gesture.x, gesture.y, this.goal)
+        gesture.lost = false
+      }
+      const point = zoom > 0 ? gesture.point : this.groundUnder(gesture)
+      this.zoomAt(point, factor)
+      const { target } = this.goal
+      const { x, y } = target
+      this.clampState(this.goal)
+      if (zoom < 0 && (!point || target.x !== x || target.y !== y)) gesture.lost = true
       return
     }
 

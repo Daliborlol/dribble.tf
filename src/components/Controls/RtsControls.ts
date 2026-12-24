@@ -11,8 +11,9 @@ import { isDrawnUnder } from '@utils/raycast'
  *   the centre of the screen (without moving the camera), so rotating swings around what you are
  *   looking at instead of a point in the air.
  * - Dragging to pan keeps the ground you grabbed under the cursor, and zooming goes toward the
- *   cursor, the way map apps and RTS games do. Zooming on at the closest distance goes through a
- *   roof into the room below it.
+ *   cursor, the way map apps and RTS games do. Zooming out always raises the camera, so with the
+ *   cursor at the horizon or on a wall it backs away from the middle of the view instead. Zooming
+ *   on at the closest distance goes through a roof into the room below it.
  * - Mouse: left drag rotates, right or middle drag pans (Ctrl or Cmd swaps the two, and so does
  *   Shift while no move key is down), the wheel zooms, double-click centres on that spot.
  * - Keys (while the canvas has focus): WASD pan, Q/E turn, Shift goes faster, R resets the view.
@@ -732,9 +733,11 @@ export class RtsControls extends THREE.EventDispatcher<{ change: object }> {
     const { drag } = this
     if (!drag || drag.pointerId !== event.pointerId) return
     const { clientX: x, clientY: y, buttons } = event
+    // Released where the canvas did not hear of it, such as in a system dialog
+    if (!buttons) return this.onPointerUp(event)
 
     // While a button is down, another one only sends a pointermove: the drag goes on with the one pressed last
-    if (buttons && buttons !== drag.buttons) {
+    if (buttons !== drag.buttons) {
       const added = BUTTON_BITS.findIndex(bit => buttons & bit & ~drag.buttons)
       const held = BUTTON_BITS.findIndex(bit => buttons & bit)
       drag.buttons = buttons

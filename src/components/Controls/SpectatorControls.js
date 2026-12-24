@@ -37,6 +37,15 @@ const MOUSEMAPPING = {
 }
 const ESCLOCKDELAY = 1500 // millis
 
+let releasedByApp = false
+
+/** Gives the mouse back for something that needs the cursor. Unlike after Esc, a click may take it again at once. */
+export function releasePointerLock() {
+  if (!document.pointerLockElement) return
+  releasedByApp = true
+  document.exitPointerLock()
+}
+
 export class SpectatorControls {
   constructor(camera, domElement) {
     this.camera = camera
@@ -85,6 +94,9 @@ export class SpectatorControls {
     }
   }
   _processPointerLockChangeEvent() {
+    const byApp = releasedByApp
+    releasedByApp = false
+
     // The lock was granted after disable(), e.g. the brush opened while the request was pending in Firefox
     if (document.pointerLockElement === this.domElement && !this.isEnabled()) {
       document.exitPointerLock()
@@ -97,7 +109,7 @@ export class SpectatorControls {
     // https://discourse.threejs.org/t/how-to-avoid-pointerlockcontrols-error/33017/2
     if (!document.pointerLockElement && this.isEnabled()) {
       this.disable()
-      this.lastEscFromPointerLock = performance.now()
+      if (!byApp) this.lastEscFromPointerLock = performance.now()
     }
   }
   _processPointerLockRefused() {

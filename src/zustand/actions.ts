@@ -5,6 +5,8 @@ import * as THREE from 'three'
 import { AsyncParser } from '@components/Analyse/Data/AsyncParser'
 import type { MapBoundaries } from '@components/Analyse/Data/PositionCache'
 import { getMapBoundaries, getMapBoundariesKey } from '@components/Analyse/MapBoundaries'
+// @ts-ignore
+import { releasePointerLock } from '@components/Controls/SpectatorControls'
 import { PLAYBACK_SPEED_OPTIONS } from '@components/UI/PlaybackPanel'
 
 import { getSceneActors, parseMapBoundaries, translatePointBetweenBoundaryMins } from '@utils/scene'
@@ -1157,7 +1159,7 @@ export const toggleShortcutsAction = async () => {
     }
 
     // The spectator camera holds the cursor that scrolls the list
-    if (document.pointerLockElement) document.exitPointerLock()
+    releasePointerLock()
     // The brush's canvas lies over every panel
     if (getState().drawing.enabled) toggleUIDrawingAction(false)
 
@@ -1191,7 +1193,7 @@ export const toggleUIDrawingAction = async (active?: boolean) => {
 
     if (isActive) {
       // The brush needs the cursor the spectator camera holds
-      if (document.pointerLockElement) document.exitPointerLock()
+      releasePointerLock()
 
       dispatch({ type: 'SET_DRAWING_ACTIVE' })
     } else {
@@ -1211,9 +1213,7 @@ export const toggleUIDrawingAction = async (active?: boolean) => {
 
 export const setDrawingToolAction = async (tool: DrawingTool) => {
   try {
-    if (tool === DrawingTool.STICKERS && document.pointerLockElement) {
-      document.exitPointerLock()
-    }
+    if (tool === DrawingTool.STICKERS) releasePointerLock()
 
     dispatch({ type: 'SET_DRAWING_TOOL', payload: tool })
   } catch (error) {
@@ -1239,9 +1239,7 @@ export const setDrawingBrushRadiusAction = async (radius: number) => {
 
 export const setStickersPanelOpenAction = async (open: boolean) => {
   try {
-    if (open && document.pointerLockElement) {
-      document.exitPointerLock()
-    }
+    if (open) releasePointerLock()
 
     dispatch({ type: 'SET_STICKERS_PANEL_OPEN', payload: open })
   } catch (error) {

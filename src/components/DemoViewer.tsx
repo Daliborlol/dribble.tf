@@ -814,6 +814,10 @@ class DemoViewer extends Component<DemoViewerProps> {
   render() {
     const { settings } = this.state
     const { demo, map } = this.props
+    // Not the demo itself: React and the DOM keep the props of an earlier render, some for as long as the page is open.
+    // The parts that are given the demo, or that the Highlander switch can mount while one is shown, have it in their
+    // key (see HighlanderScene).
+    const demoId = demo?.id ?? 0
     // Cap Retina/high-density DPR so fill-rate does not erase later draw-call wins.
     const canvasDpr =
       typeof window === 'undefined' ? 1 : Math.min(window.devicePixelRatio || 1, 1.25)
@@ -822,7 +826,7 @@ class DemoViewer extends Component<DemoViewerProps> {
       <div className="h-full w-full">
         <ErrorBoundary
           name="3D view"
-          resetKey={demo}
+          resetKey={demoId}
           // The POV camera and the focused player belong to the scene that is gone
           onRetry={() => {
             jumpToRtsCamera()
@@ -839,7 +843,11 @@ class DemoViewer extends Component<DemoViewerProps> {
             // Every touch on the scene is the camera's; in POV mode no controls are there to keep the browser from
             // panning and zooming the page
             style={{ touchAction: 'none' }}
-            onCreated={({ scene, gl }) => {
+            onCreated={({ scene, gl, internal }) => {
+              // r3f has just replaced this `internal` by a copy, but the useThree listeners of the first components keep
+              // it for good, and with it the list of frame callbacks both share, those of the first demo's actors too
+              internal.subscribers = []
+
               // The root never moves. Composing its matrix every frame would mark it dirty, and three's scene update
               // then forces every descendant, the frozen world included.
               scene.matrixAutoUpdate = false
@@ -856,7 +864,7 @@ class DemoViewer extends Component<DemoViewerProps> {
           >
             {/* Base scene elements */}
 
-            <ErrorBoundary name="Lights" notify resetKey={demo}>
+            <ErrorBoundary name="Lights" notify resetKey={demoId}>
               <MemoLights map={map} />
             </ErrorBoundary>
             <Controls />
@@ -889,7 +897,7 @@ class DemoViewer extends Component<DemoViewerProps> {
 
             <Suspense fallback={null}>
               <Selection>
-                <ErrorBoundary name="Players" notify resetKey={demo}>
+                <ErrorBoundary name="Players" notify resetKey={demoId}>
                   <Actors />
                 </ErrorBoundary>
 
@@ -901,7 +909,7 @@ class DemoViewer extends Component<DemoViewerProps> {
 
             {/* Projectiles */}
 
-            <ErrorBoundary name="Projectiles" notify resetKey={demo}>
+            <ErrorBoundary name="Projectiles" notify resetKey={demoId}>
               <Projectiles intervalPerTick={demo?.intervalPerTick ?? 0.015} />
             </ErrorBoundary>
 
@@ -924,7 +932,7 @@ class DemoViewer extends Component<DemoViewerProps> {
 
           <ControlsAutoHide target={this.uiLayers} />
 
-          <ErrorBoundary name="Playback bar" notify resetKey={demo}>
+          <ErrorBoundary name="Playback bar" notify resetKey={demoId}>
             <div className="ui-layer hl-autohide mb-4 items-end justify-center text-center">
               <MemoPlaybackPanel />
             </div>
@@ -939,7 +947,7 @@ class DemoViewer extends Component<DemoViewerProps> {
           )}
 
           {demo && (
-            <ErrorBoundary name="Chat" notify resetKey={demo}>
+            <ErrorBoundary key={`chat-${demoId}`} name="Chat" notify>
               {/* phones have the player strip there */}
               <div className="ui-layer m-4 items-end justify-start max-md:hidden">
                 <ChatHud parser={demo} />
@@ -948,21 +956,21 @@ class DemoViewer extends Component<DemoViewerProps> {
           )}
 
           {/* Killfeed and player statuses */}
-          <ErrorBoundary name="Killfeed and player lists" notify resetKey={demo}>
+          <ErrorBoundary key={`lists-${demoId}`} name="Killfeed and player lists" notify>
             <HudLayout demo={demo} intervalPerTick={demo?.intervalPerTick ?? 0.015} />
           </ErrorBoundary>
 
           {demo && (
-            <ErrorBoundary name="Followed player" notify resetKey={demo}>
+            <ErrorBoundary key={`followed-${demoId}`} name="Followed player" notify>
               <FocusedPlayerLayer demo={demo} intervalPerTick={demo?.intervalPerTick ?? 0.015} />
             </ErrorBoundary>
           )}
 
-          <ErrorBoundary name="Highlander HUD" notify resetKey={demo}>
+          <ErrorBoundary key={`highlander-${demoId}`} name="Highlander HUD" notify>
             <HighlanderHud />
           </ErrorBoundary>
 
-          <ErrorBoundary name="Panels" notify resetKey={demo}>
+          <ErrorBoundary name="Panels" notify resetKey={demoId}>
             <PanelToolbar hasDemoLoaded={!!demo} />
           </ErrorBoundary>
 

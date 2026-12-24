@@ -360,10 +360,11 @@ export const Actors = () => {
   })
 
   // Keyed by entity id: when a player disconnects or changes team, the other actors keep their
-  // component instance (and the focused POV stays on the same player).
+  // component instance (and the focused POV stays on the same player). By demo too: the effect cleanups and nameplates of
+  // an actor belong to his first render, and would keep the demo of that render as long as he is mounted.
   return (
     <group name="actors">
-      {demo && actors.map(entityId => <Actor key={`actor-${entityId}`} demo={demo} entityId={entityId} />)}
+      {demo && actors.map(entityId => <Actor key={`actor-${demo.id}-${entityId}`} demo={demo} entityId={entityId} />)}
     </group>
   )
 }

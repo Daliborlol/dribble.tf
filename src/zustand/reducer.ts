@@ -55,6 +55,19 @@ const reducers = (state: StoreState, action: StoreAction) => {
         bookmarks: [],
       }
 
+    // The controls stay as they are: the camera of the board is applied after this, as a setup's is
+    case 'RESTORE_BOARD':
+      return {
+        ...state,
+        scene: { ...action.payload.scene, controls: state.scene.controls },
+        playback: action.payload.playback,
+        bookmarks: action.payload.bookmarks,
+        drawing: {
+          ...resetDrawingStickers(state.drawing),
+          stickerHistory: action.payload.stickerHistory,
+        },
+      }
+
     case 'CHANGE_CONTROLS_MODE':
       /**
        * There is a severe problem with @react-three/postprocessing Selection and Select

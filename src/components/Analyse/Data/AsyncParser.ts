@@ -164,7 +164,11 @@ export interface CachedDemo {
   parserFallbackFailure?: ParserFallbackFailure // set (on the main thread) when parser2 replaced a failed fallback
 }
 
+let parsers = 0
+
 export class AsyncParser {
+  /** A number per load, for React keys: the parts that show one demo mount anew with the next, or they keep the old one. */
+  readonly id = ++parsers
   buffer: ArrayBuffer
   fileSize: number // kept because `buffer` is detached once the worker has it
   header!: Header

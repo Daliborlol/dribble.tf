@@ -1,6 +1,7 @@
 import axios from 'axios'
 
 import { beginDemoLoad, downloadFileAction, openDemoFileAction } from '@zus/actions'
+import { replaceDemoPageUrl } from '@utils/matchLink'
 import { clearNotice, reportError, showStatus } from '@utils/notice'
 import { getLeftTick, readRecentDemo } from '@utils/recentDemos'
 
@@ -195,6 +196,7 @@ export const loadUrlDemoAction = async (
     request.isSample ? undefined : { name: request.name, ...link, file: kept?.file }
   )
   if (!demo) return null
+  if (request.isSample) replaceDemoPageUrl()
 
   const tick = request.tick || (isPageRestored() && (await getLeftTick(demo))) || 0
   return load.aborted ? null : { tick }

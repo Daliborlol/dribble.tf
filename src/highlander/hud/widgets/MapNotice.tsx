@@ -86,6 +86,11 @@ export const MapNotice = React.memo(() => {
         role="status"
       >
         <span>{message}</span>
+        {state === 'error' && (
+          <button type="button" className="shrink-0 underline" onClick={useInstance.getState().retryMap}>
+            Try again
+          </button>
+        )}
         <button
           type="button"
           className="leading-none opacity-60 hover:opacity-100"

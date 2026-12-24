@@ -35,12 +35,14 @@ const LAYERS: [string, React.ComponentType][] = [
 
 export const HighlanderScene = React.memo(() => {
   const enabled = useHlSetting<boolean>('enabled')
-  const demo = useInstance(state => state.parsedDemo)
+  // In the key: the effect cleanups of a layer belong to its first render. One that was mounted with a demo on screen, by
+  // the Highlander switch or a retry, would keep that demo and its extras for as long as the page is open.
+  const demoId = useInstance(state => state.parsedDemo?.id ?? 0)
   if (!enabled) return null
   return (
     <group name="highlander">
       {LAYERS.map(([name, Layer]) => (
-        <ErrorBoundary key={name} name={name} notify resetKey={demo}>
+        <ErrorBoundary key={`${name}-${demoId}`} name={name} notify>
           <Layer />
         </ErrorBoundary>
       ))}

@@ -5,7 +5,7 @@ import * as Tooltip from '@radix-ui/react-tooltip'
 import { TogglePanel, TogglePanelButton } from '@components/UI/Shared/TogglePanel'
 import { FaTrashIcon, TiInfoLargeIcon } from '@components/Misc/Icons'
 
-import { useInstance, useStore } from '@zus/store'
+import { getState, useInstance, useStore } from '@zus/store'
 import {
   toggleShortcutsAction,
   toggleUIPanelAction,
@@ -17,7 +17,7 @@ import {
 import { getDemoBookmarksKey } from '@utils/bookmarks'
 import { getAsset, isTouchScreen } from '@utils/misc'
 import { loadUrlDemoAction } from '@utils/embed'
-import { openMatchLink } from '@utils/matchLink'
+import { openMatchLink, replaceDemoPageUrl } from '@utils/matchLink'
 import { clearNotice } from '@utils/notice'
 import { RecentDemo, deleteRecentDemo, listRecentDemos } from '@utils/recentDemos'
 import { getDurationFromTicks } from '@utils/parser'
@@ -89,7 +89,7 @@ const formatTime = (ticks: number) => getDurationFromTicks(ticks).formatted
 /** The demos this browser keeps (@utils/recentDemos), opened again where playback was left. */
 const RecentDemos = ({ isOpen }: { isOpen: boolean }) => {
   const isEnabled = useStore(state => state.settings.ui.recentDemos)
-  const parsedDemo = useInstance(state => state.parsedDemo)
+  const openKey = useInstance(({ parsedDemo }) => parsedDemo && getDemoBookmarksKey(parsedDemo))
   const [demos, setDemos] = useState<RecentDemo[]>([])
 
   const readDemos = async () => setDemos(await listRecentDemos())
@@ -99,8 +99,6 @@ const RecentDemos = ({ isOpen }: { isOpen: boolean }) => {
   }, [isOpen, isEnabled])
 
   if (demos.length === 0) return null
-
-  const openKey = parsedDemo && getDemoBookmarksKey(parsedDemo)
 
   // No width of its own: a long file name is cut and does not widen the panel
   return (
@@ -190,7 +188,8 @@ export const AboutPanel = () => {
 
   const onClickMapName = async (mapName: string) => {
     clearNotice()
-    loadEmptySceneMapAction(mapName)
+    await loadEmptySceneMapAction(mapName)
+    if (getState().scene.map === mapName && !useInstance.getState().parsedDemo) replaceDemoPageUrl()
   }
 
   useEffect(() => {

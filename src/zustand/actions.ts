@@ -4,6 +4,7 @@ import * as THREE from 'three'
 
 import { AsyncParser } from '@components/Analyse/Data/AsyncParser'
 import type { MapBoundaries } from '@components/Analyse/Data/PositionCache'
+import type { ProjectileReader } from '@components/Analyse/Data/ProjectileCache'
 import { getMapBoundaries, getMapBoundariesKey } from '@components/Analyse/MapBoundaries'
 // @ts-ignore
 import { releasePointerLock } from '@components/Controls/SpectatorControls'
@@ -24,7 +25,7 @@ import {
   readRecentDemo,
   saveRecentDemo,
 } from '@utils/recentDemos'
-import { getDemoPageUrl } from '@utils/matchLink'
+import { replaceDemoPageUrl } from '@utils/matchLink'
 import { clearNotice, reportError } from '@utils/notice'
 import {
   buildSetupShareUrl,
@@ -53,7 +54,11 @@ import {
   UIPanelType,
 } from '@constants/types'
 import { StickerDragKind } from './drawing'
-import { cancelHighlanderExtras, startHighlanderExtras } from '@highlander/extras/loadExtras'
+import {
+  cancelHighlanderExtras,
+  isHighlanderExtrasRunning,
+  startHighlanderExtras,
+} from '@highlander/extras/loadExtras'
 
 import { dispatch, getState, initialState, StoreState, useInstance } from './store'
 import { readStored, updateStored } from './persist'
@@ -122,7 +127,8 @@ export const onUploadDemoAction = async (files: File[]) => {
     return
   }
 
-  await openDemoFileAction(fileBuffer, load, { name: demoFile.name, file: demoFile })
+  const demo = await openDemoFileAction(fileBuffer, load, { name: demoFile.name, file: demoFile })
+  if (demo) replaceDemoPageUrl()
 }
 
 /** Opens a demo kept in this browser (@utils/recentDemos) where playback was left. */
@@ -130,9 +136,13 @@ export const openRecentDemoAction = async (key: string) => {
   const load = beginDemoLoad()
   clearNotice()
 
-  // The one on screen is not loaded again, unless its extras failed: their notice asks for that
+  // The one on screen is not loaded again, unless its extras failed, which their notice asks for, or the load that this
+  // click stopped had already ended their parse
   const { parsedDemo, extrasStatus } = useInstance.getState()
-  if (parsedDemo && getDemoBookmarksKey(parsedDemo) === key && extrasStatus !== 'error') {
+  const isOnScreen = !!parsedDemo && getDemoBookmarksKey(parsedDemo) === key
+  const hasExtras =
+    extrasStatus === 'ready' || extrasStatus === 'disabled' || isHighlanderExtrasRunning()
+  if (isOnScreen && hasExtras) {
     toggleUIPanelAction('About', false)
     const heldTick = getHeldTick(parsedDemo)
     if (heldTick) goToTickAction(heldTick)
@@ -160,13 +170,28 @@ export const openRecentDemoAction = async (key: string) => {
     return
   }
 
+  // The load that this click stopped has reported the lost extras by now, and they come back with this one
+  if (isOnScreen) useInstance.getState().setExtrasStatus('idle', 0)
+
   const { recent, file, buffer } = kept
   const demo = await openDemoFileAction(buffer, load, { name: recent.name, file })
   if (!demo) return
 
-  // The address bar still has the link of the demo before it, which a reload would open and a copy would share
-  window.history.replaceState(window.history.state, '', getDemoPageUrl(recent))
+  replaceDemoPageUrl(recent)
   if (recent.left) goToTickAction(recent.left.demoTick - demo.startDemoTick)
+}
+
+/** Remembers the map board on screen with its stickers and camera. The returned function brings it back. */
+const rememberBoard = () => {
+  const { scene, playback, bookmarks, drawing } = getState()
+  const camera = useInstance.getState().setupCameraBridge?.capture()
+  return () => {
+    dispatch({
+      type: 'RESTORE_BOARD',
+      payload: { scene, playback, bookmarks, stickerHistory: drawing.stickerHistory },
+    })
+    if (camera) useInstance.getState().setupCameraBridge?.apply(camera)
+  }
 }
 
 /**
@@ -187,16 +212,22 @@ export const openDemoFileAction = async (
   }
 
   // Load the demo's map during the parse instead of after it, as a ?demo= link does. A demo that is already open
-  // stays on screen until the new one has parsed. This map change belongs to the demo load and must not cancel it.
+  // stays on screen until the new one has parsed, and a map board comes back when the file cannot be parsed.
   const map = readDemoMap(fileBuffer)
+  const request = mapRequest
+  let restoreBoard: (() => void) | undefined
   if (map && map !== getState().scene.map && !useInstance.getState().parsedDemo) {
-    await loadEmptySceneMapAction(map, { keepDemoLoad: true, quiet: true })
+    restoreBoard = rememberBoard()
+    await loadEmptySceneMapAction(map, { keepDemoLoad: true, quiet: true, load })
   }
 
   try {
     return await parseDemoAction(fileBuffer, load, source)
   } catch (error) {
-    if (!load.aborted) console.error(error) // parseDemoAction has set the notice
+    if (load.aborted) return undefined
+    console.error(error) // parseDemoAction has set the notice
+    // Not over a setup in the page's own URL, which can open the same map meanwhile
+    if (getState().scene.map === map && mapRequest === request) restoreBoard?.()
     return undefined
   }
 }
@@ -257,9 +288,14 @@ export const parseDemoAction = async (
     // The loaded demo stays on screen, but its extras parse was cancelled and its file buffer went with the
     // worker: give it a terminal status, so the notice says why and nothing waits for 'ready'.
     const instance = useInstance.getState()
-    if (cancelledExtras && previousDemo && instance.parsedDemo === previousDemo && instance.extrasStatus === 'loading') {
-      instance.setExtras(undefined)
-      instance.setExtrasStatus('error', 100, `cancelled by the ${load.aborted ? '' : 'failed '}load of another file; reload the demo`)
+    if (previousDemo && instance.parsedDemo === previousDemo) {
+      if (cancelledExtras && instance.extrasStatus === 'loading') {
+        instance.setExtras(undefined)
+        instance.setExtrasStatus('error', 100, `cancelled by the ${load.aborted ? '' : 'failed '}load of another file; reload the demo`)
+      } else if (instance.extrasStatus === 'idle') {
+        // openRecentDemoAction was loading this demo again for its extras
+        instance.setExtrasStatus('error', 100, 'the reload of the demo did not finish; try again')
+      }
     }
     if (load.aborted) return undefined
     dispatch({ type: 'PARSE_DEMO_ERROR', payload: error })
@@ -287,6 +323,32 @@ const medianAlivePlayerPosition = (demo: AsyncParser, fraction: number) => {
     y: median(alive.map(player => player.position.y)),
     z: median(alive.map(player => player.position.z)),
   }
+}
+
+/** World asks for a map only when it changes, so one that failed is asked for again when the user opens it again. */
+const retryFailedMap = (mapName: string) => {
+  const { mapStatus, retryMap } = useInstance.getState()
+  if (mapStatus.state === 'error' && getState().scene.map === mapName) retryMap()
+}
+
+const NO_PROJECTILES: ProjectileReader = {
+  projectileIds: [],
+  getProjectile: () => null,
+  getProjectiles: () => [],
+  getTypeCode: () => 0,
+}
+// React has committed the new scene long before, and no frame callback reads the old demo any more
+const RELEASE_REPLACED_DEMO_MS = 2000
+
+/**
+ * Frees the projectile cache of a demo that has left the screen, 200 to 600 MB when Highlander has not released it
+ * (extras off, skipped, failed or not ready yet). The rest is small enough to wait for a garbage collection.
+ */
+const releaseReplacedDemo = (replaced: AsyncParser | undefined) => {
+  if (!replaced) return
+  setTimeout(() => {
+    if (useInstance.getState().parsedDemo !== replaced) replaced.releaseProjectileCache(NO_PROJECTILES)
+  }, RELEASE_REPLACED_DEMO_MS)
 }
 
 export const loadSceneFromDemoAction = async (parsedDemo: AsyncParser, load?: AbortSignal) => {
@@ -318,6 +380,7 @@ export const loadSceneFromDemoAction = async (parsedDemo: AsyncParser, load?: Ab
     leaveRecentDemo()
 
     // Remember to update the non-redux instances!
+    releaseReplacedDemo(useInstance.getState().parsedDemo)
     useInstance.getState().setParsedDemo(parsedDemo)
     cancelHighlanderExtras()
     useInstance.getState().setExtras(undefined)
@@ -327,6 +390,7 @@ export const loadSceneFromDemoAction = async (parsedDemo: AsyncParser, load?: Ab
     useInstance.getState().setLastFocusedPOV(undefined)
     useInstance.getState().setMapCenterPickerActive(false)
     useInstance.getState().setScoreboardOpen(false)
+    retryFailedMap(parsedDemo.header.map)
 
     dispatch({
       type: 'LOAD_SCENE_FROM_PARSER',
@@ -363,19 +427,20 @@ export const loadSceneFromDemoAction = async (parsedDemo: AsyncParser, load?: Ab
 
 /**
  * Shows a map without a demo. `keepDemoLoad`: a map that is not the user's last pick lets a demo load go on. `quiet`:
- * no notice when the map's data does not load, because the demo load asks for it again.
+ * no notice when the map's data does not load, because the demo load asks for it again. `load`: the demo load that
+ * brings the map with it, which must win over no map the user has picked since.
  */
 export const loadEmptySceneMapAction = async (
   mapName: string,
-  { keepDemoLoad = false, quiet = false } = {}
+  { keepDemoLoad = false, quiet = false, load }: { keepDemoLoad?: boolean; quiet?: boolean; load?: AbortSignal } = {}
 ) => {
   try {
-    const request = ++mapRequest
+    const request = load ? mapRequest : ++mapRequest
     if (!keepDemoLoad) lastPick = ++picks
     // Try to get world bounds from conversion.json (derived from BSP),
     // then merge with any hardcoded camera/control offsets
     const worldBounds = await fetchMapWorldBounds(mapName)
-    if (request !== mapRequest) return // a demo or map picked since
+    if (request !== mapRequest || load?.aborted) return // a demo or map picked since
     const overrides = getMapBoundaries(mapName)
     // A map without converted geometry has nothing to place: the default map's bounds only give the camera a start, and
     // World reports the map as missing (MapNotice)
@@ -411,6 +476,7 @@ export const loadEmptySceneMapAction = async (
     leaveRecentDemo()
 
     // Remember to update the non-redux instances!
+    releaseReplacedDemo(useInstance.getState().parsedDemo)
     useInstance.getState().setParsedDemo(undefined)
     cancelHighlanderExtras()
     useInstance.getState().setExtras(undefined)
@@ -420,6 +486,7 @@ export const loadEmptySceneMapAction = async (
     useInstance.getState().setLastFocusedPOV(undefined)
     useInstance.getState().setMapCenterPickerActive(false)
     useInstance.getState().setScoreboardOpen(false)
+    retryFailedMap(mapName)
 
     dispatch({
       type: 'LOAD_SCENE_FROM_PARSER',
@@ -774,7 +841,8 @@ export const loadSettingsAction = async () => {
   }
 }
 
-export const updateSettingsOptionAction = async (option: string, value: any) => {
+/** `option` is a path like 'ui.showChat', or its keys when one of them can hold a dot. */
+export const updateSettingsOptionAction = async (option: string | string[], value: any) => {
   try {
     dispatch({ type: 'UPDATE_SETTINGS_OPTION', payload: { option, value } })
 
@@ -836,7 +904,8 @@ export const setSceneRtsCenterAction = async (point: { x: number; y: number; z: 
         )
       : point
 
-    await updateSettingsOptionAction(`scene.rtsCenters.${mapKey}`, settingsCenter)
+    // A workshop map has a dot in its name
+    await updateSettingsOptionAction(['scene', 'rtsCenters', mapKey], settingsCenter)
   } catch (error) {
     console.error(error)
   }
@@ -1074,6 +1143,8 @@ export const applySetupAction = async (
     dispatch({ type: 'APPLY_SETUP_STICKERS', payload: { stickers, name: setup.name } })
     setupCameraBridge.apply(camera)
     dispatch({ type: 'CLEAR_PENDING_SHARED_SETUP' })
+    // A shared one is what the address bar names
+    if (!options.fromShared) replaceDemoPageUrl()
 
     addEventHistoryAction(options.fromShared ? 'loadSharedSetup' : 'loadSetup', setup.name)
     return true

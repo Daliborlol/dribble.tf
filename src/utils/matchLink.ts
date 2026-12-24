@@ -66,6 +66,13 @@ export const getDemoPageUrl = ({ demoId, demoUrl }: { demoId?: string; demoUrl?:
   return url.href
 }
 
+/**
+ * Once another demo or map is on screen, the address bar must not name the one before it, nor a setup: a reload, or a tab
+ * a phone had closed, would open that, and a copy would share it. A setup link also opens again only when the hash changes.
+ */
+export const replaceDemoPageUrl = (link: { demoId?: string; demoUrl?: string } = {}) =>
+  window.history.replaceState(window.history.state, '', getDemoPageUrl(link))
+
 const go = (link: DemoLink) => {
   if ('viewerUrl' in link) {
     // Going to the URL the page is at does nothing when it has a hash, as a setup link does

@@ -128,7 +128,9 @@ function glowGeometryOf(meshes: THREE.SkinnedMesh[]): THREE.BufferGeometry {
     mergedGlowGeometry.delete(key)
     merged.dispose()
   }
-  source.addEventListener('dispose', free)
+  // Past the geometry's own addEventListener, which unfreezes a drawn model's attributes (perf/sceneUpdate.ts): that is
+  // for a renderer about to upload them
+  THREE.EventDispatcher.prototype.addEventListener.call(source, 'dispose', free)
   return out
 }
 

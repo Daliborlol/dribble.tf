@@ -33,6 +33,7 @@
 
 import React, { useEffect, useRef, useState } from 'react'
 import { useFrame, useThree } from '@react-three/fiber'
+import { useContextRestores } from '@highlander/perf/contextRestore'
 import { freezeGeometryAfterFirstDraw } from '@highlander/perf/sceneUpdate'
 
 import * as THREE from 'three'
@@ -140,7 +141,7 @@ function loadPropsFile(source: StaticPropsSource, url: string, itemKey: string |
 
 class PackItemUnavailable extends Error {}
 
-export const StaticProps = React.memo((props: StaticPropsProps) => {
+const StaticPropsFile = React.memo((props: StaticPropsProps) => {
   const { url, mode, source = 'pak', itemKey, packTextures = false, onLoaded, onPrepared } = props
   const current = currents[source]
   const enabled = useHlSetting<boolean>('map.staticProps') ?? true
@@ -380,6 +381,15 @@ export const StaticProps = React.memo((props: StaticPropsProps) => {
 
   return loaded && loaded.url === url ? <primitive object={loaded.root} /> : null
 })
+
+/**
+ * A pack file is loaded and baked again after a WebGL context restore: the baked colours and texture arrays left the CPU
+ * once they were uploaded (propBatch.ts), and PropLodController holds an extension of the lost context.
+ */
+export const StaticProps = (props: StaticPropsProps) => {
+  const restores = useContextRestores()
+  return <StaticPropsFile key={props.itemKey ? restores : 0} {...props} />
+}
 
 /** A load whose result is no longer wanted (another file or an unmount came first). */
 class Superseded extends Error {

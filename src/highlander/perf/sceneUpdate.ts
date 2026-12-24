@@ -49,18 +49,27 @@ export function hideBoneSubtrees(root: THREE.Object3D): void {
  * `geometries.update` walks every attribute of every drawn geometry each frame through a WeakMap (about 5 lookups per
  * draw), only to notice that nothing changed. Once a static geometry has been drawn its attributes can stop being
  * enumerable: that loop is a `for in`, while everything else reads them by name. Disposing makes them enumerable
- * again, so three's dispose handler still finds the buffers. Only for geometries whose attributes never change.
+ * again, so three's dispose handler still finds the buffers, and so does a renderer that adds this handler, which it does
+ * just before it uploads a geometry it does not know: a restored WebGL context starts over and needs the loop. Only for
+ * geometries whose attributes never change.
  */
 export function freezeGeometryAttributes(geometry: THREE.BufferGeometry): void {
   const attrs = geometry.attributes as Record<string, unknown>
   const names = Object.keys(attrs)
   if (!names.length) return
   for (const name of names) Object.defineProperty(attrs, name, { enumerable: false, value: attrs[name], writable: true, configurable: true })
-  geometry.dispose = function (this: THREE.BufferGeometry) {
-    const a = this.attributes as Record<string, unknown>
-    for (const name of Object.getOwnPropertyNames(a)) Object.defineProperty(a, name, { enumerable: true, value: a[name], writable: true, configurable: true })
-    delete (this as Partial<THREE.BufferGeometry>).dispose
-    this.dispose()
+  const thaw = () => {
+    for (const name of Object.getOwnPropertyNames(attrs)) Object.defineProperty(attrs, name, { enumerable: true, value: attrs[name], writable: true, configurable: true })
+    delete (geometry as Partial<THREE.BufferGeometry>).dispose
+    delete (geometry as Partial<THREE.BufferGeometry>).addEventListener
+  }
+  geometry.dispose = () => {
+    thaw()
+    geometry.dispose()
+  }
+  geometry.addEventListener = (type: 'dispose', listener: never) => {
+    thaw()
+    geometry.addEventListener(type, listener)
   }
 }
 

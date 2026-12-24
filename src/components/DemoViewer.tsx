@@ -62,6 +62,7 @@ import { ControlsMode, DrawingTool, SavedSetupCamera } from '@constants/types'
 import { canZoomThrough } from '@utils/playerSpots'
 import { getWorldIntersectionFromScreen } from '@utils/raycast'
 import { getOrbitLimits } from '@utils/scene'
+import { MAX_FRAME_MS } from '@utils/tickData'
 
 //
 // ─── THREE SETTINGS & ELEMENTS ──────────────────────────────────────────────────
@@ -95,8 +96,6 @@ const RTS_POV_ANGLE = 0.9
 const TAP_MAX_TRAVEL_PX = 10
 const ENABLE_DEBUG_MAP_OFFSET = false
 const MARKER_COLOR = '#37ff5f'
-// A longer frame (a hidden tab, a stall while loading) moves playback on by this much at most
-const MAX_FRAME_MS = 250
 
 // Children of the per-tick render whose props never change between ticks (X1): DemoViewer re-renders on every store
 // update, about once per frame while playing. Each reads its own state through hooks, so skipping the parent's
@@ -665,6 +664,7 @@ class DemoViewer extends Component<DemoViewerProps> {
 
   // Timing variables for animation loop
   elapsedTime = 0
+  lastSpeed = getState().playback.speed
   lastTimestamp = 0
   animationFrame = 0
   tapStart: { x: number; y: number } | null = null
@@ -712,6 +712,9 @@ class DemoViewer extends Component<DemoViewerProps> {
     const millisPerTick = 1000 * intervalPerTick * (1 / playback.speed)
     const frameDelta = timestamp - this.lastTimestamp
 
+    // The part of a tick waited for so far stays the same part at another speed
+    this.elapsedTime *= this.lastSpeed / playback.speed
+    this.lastSpeed = playback.speed
     this.elapsedTime += THREE.MathUtils.clamp(frameDelta, 0, MAX_FRAME_MS)
 
     if (playback.playing) {

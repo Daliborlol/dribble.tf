@@ -3,6 +3,7 @@ import * as THREE from 'three'
 import { useThree } from '@react-three/fiber'
 
 import { getMapSkyboxUrls } from '@utils/game'
+import { useContextRestores } from '@highlander/perf/contextRestore'
 
 export interface SkyboxProps {
   map: string
@@ -13,6 +14,8 @@ export interface SkyboxProps {
 export const Skybox = (props: SkyboxProps) => {
   const { scene, gl } = useThree()
   const { showBackground } = props
+  // The environment is drawn once and lives on the GPU only
+  const restores = useContextRestores()
   const textureRef = useRef<THREE.CubeTexture | null>(null)
   const showBackgroundRef = useRef(showBackground)
   showBackgroundRef.current = showBackground
@@ -154,7 +157,7 @@ export const Skybox = (props: SkyboxProps) => {
       if (skyboxTexture) skyboxTexture.dispose()
       if (pmrem) pmrem.dispose()
     }
-  }, [props.map, scene, gl])
+  }, [props.map, scene, gl, restores])
 
   useEffect(() => {
     scene.background = showBackground ? textureRef.current : null

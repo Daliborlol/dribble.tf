@@ -7,7 +7,10 @@
 //   off;
 // - the attacker's sentry whose shot of that tick ended at the victim;
 // - else the attacker himself, where he stood at the hit.
-// Afterburn and bleeding have no direction (TF2 leaves DMG_BURN out of its damage indicator too).
+// Afterburn and bleeding have no direction.
+//
+// TF2's own damage indicator shows something else: the place a rocket went off, the demoman for a pipe or sticky, and
+// the attacker for bleeding. For a viewer the side the shot came from says more.
 //
 // On three HL demos (8,231 hits) a projectile goes on the very tick of its hit and a sentry's tracer has it too; the
 // tick of slack on both sides catches the few that are one off.

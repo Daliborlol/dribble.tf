@@ -9,7 +9,7 @@ import { CachedProjectile } from '@components/Analyse/Data/ProjectileCache'
 import type { AsyncParser } from '@components/Analyse/Data/AsyncParser'
 import { ErrorBoundary } from '@components/Misc/ErrorBoundary'
 import { useStore, useInstance, getState } from '@zus/store'
-import { renderTickOf, useRenderTick } from '@utils/tickData'
+import { MAX_FRAME_MS, renderTickOf, useRenderTick } from '@utils/tickData'
 
 import { TEAM_MAP } from '@constants/mappings'
 import {
@@ -69,8 +69,10 @@ import '@highlander/memory/projectileMemory'
 //
 
 const TELEPORT_LERP_DISTANCE = 4096
-// The most ticks one frame advances in playback: 3x at 20 fps is 10. The seek buttons step 50.
-const MAX_FORWARD_STEP_TICKS = 12
+// A step of more ticks than these is a seek: what one frame may advance in playback (forwardStepLimit), and always less
+// than the 50 the seek buttons step
+const MIN_FORWARD_STEP_LIMIT = 12
+const MAX_FORWARD_STEP_LIMIT = 49
 const PROJECTILE_POSITION_SMOOTH_SECONDS = 0.05
 const PROJECTILE_ROTATION_SMOOTH_SECONDS = 0.08
 const EXPLOSION_DURATION_MS = 200
@@ -726,6 +728,13 @@ export const Projectiles = ({ intervalPerTick }: { intervalPerTick: number }) =>
   return <TickLegacyProjectiles demo={demo} intervalPerTick={intervalPerTick} explosions={explosions} />
 }
 
+/** The most ticks a step forward may have to count as playback: those of its longest frame at the current speed. */
+const forwardStepLimit = (intervalPerTick: number) => {
+  const { playing, speed } = getState().playback
+  const longestFrame = playing ? Math.ceil((MAX_FRAME_MS * speed) / (1000 * intervalPerTick)) : 0
+  return THREE.MathUtils.clamp(longestFrame, MIN_FORWARD_STEP_LIMIT, MAX_FORWARD_STEP_LIMIT)
+}
+
 const LegacyProjectiles = (props: ProjectilesProps & { explosions: boolean }) => {
   const { projectiles = [], tick, intervalPerTick, explosions: explosionsEnabled } = props
 
@@ -738,7 +747,7 @@ const LegacyProjectiles = (props: ProjectilesProps & { explosions: boolean }) =>
     const currentIds = new Set(projectiles.map(p => p.entityId))
     const tickChanged = tick !== prevTick.current
     const tickDelta = tick - prevTick.current
-    const isForwardStep = tickChanged && tickDelta >= 1 && tickDelta <= MAX_FORWARD_STEP_TICKS
+    const isForwardStep = tickChanged && tickDelta >= 1 && tickDelta <= forwardStepLimit(intervalPerTick)
     const isScrubbedOrJumped = tickChanged && !isForwardStep
     const now = performance.now()
 

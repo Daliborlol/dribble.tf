@@ -2,8 +2,9 @@
 // one template per drawn skin: the source GLB scene (geometry shared by every copy), its materials cloned per skin
 // with that skin's textures bound and its shaders compiled. instantiate(skin) clones the template (own bones
 // when skinned). At zero references the entry disposes its geometry, its materials and its texture bindings,
-// except that the last IDLE_WEAPONS weapon models stay loaded: a player switching weapons drops and takes back
-// the same few models all the time.
+// except that the class models and the last IDLE_WEAPONS weapon models stay loaded while something can draw them: a
+// player switching weapons drops and takes back the same few models all the time, and a seek across a team swap
+// remounts every player.
 //
 // Copies are in Source units and axes: +X forward, +Z up, as scene space (a wrapper group turns the GLB's
 // glTF axes back; the copy's own position, rotation and scale are free for the caller). Non-default
@@ -14,7 +15,8 @@ import { useThree } from '@react-three/fiber'
 import { Group } from 'three'
 import type { AnimationClip, Camera, Material, Matrix4, Mesh, Object3D, Scene, WebGLRenderer } from 'three'
 
-import { subscribeSettings } from '@zus/store'
+import { subscribeSettings, useInstance } from '@zus/store'
+import { getHlSetting } from '@highlander/extras/hooks'
 
 import { getAssetSetting, useAssetSetting } from './hooks'
 import { getAssetItem, loadPackItem, releaseAssetItem, subscribeAssetItems } from './items'
@@ -116,7 +118,11 @@ const IDLE_WEAPONS = 32
 const WEAPON_ROLES = ['viewmodel:weapon', 'weapon:world']
 /** Keys of the cached entries without references, longest idle first. */
 const idle = new Set<string>()
-let watchingSettings = false
+let watchingUse = false
+
+const isWeapon = (key: string) => WEAPON_ROLES.includes(modelItem(key)?.role ?? '')
+/** Only Highlander draws class and weapon models, and only with a demo. */
+const idleModelsUseful = () => modelsOn() && getHlSetting<boolean>('enabled') && !!useInstance.getState().parsedDemo
 
 function collectMaterials(root: Object3D): Material[] {
   const out = new Set<Material>()
@@ -209,20 +215,23 @@ function dropIdle(when: (entry: Entry) => boolean) {
   }
 }
 
-/** Keeps an entry whose last reference went, when it is a loaded weapon; false: the caller drops it. */
+/** Keeps an entry whose last reference went, when it is a loaded weapon or class model; false: the caller drops it. */
 function keepIdle(key: string, entry: Entry): boolean {
-  if (!entry.ready || !packModelListed(key) || !WEAPON_ROLES.includes(modelItem(key)?.role ?? '')) return false
-  if (!watchingSettings) {
-    watchingSettings = true
-    subscribeSettings(() => {
-      if (idle.size && !modelsOn()) dropIdle(() => true)
-    })
+  const weapon = isWeapon(key)
+  if (!weapon && modelItem(key)?.role !== 'player:model') return false
+  if (!entry.ready || !packModelListed(key) || !idleModelsUseful()) return false
+  if (!watchingUse) {
+    watchingUse = true
+    const check = () => {
+      if (idle.size && !idleModelsUseful()) dropIdle(() => true)
+    }
+    subscribeSettings(check)
+    useInstance.subscribe(check)
   }
   idle.add(key)
-  if (idle.size > IDLE_WEAPONS) {
-    const oldest: string = idle.values().next().value!
-    drop(oldest, cache.get(oldest)!)
-  }
+  if (!weapon) return true
+  const weapons = Array.from(idle).filter(isWeapon)
+  if (weapons.length > IDLE_WEAPONS) drop(weapons[0], cache.get(weapons[0])!)
   return true
 }
 

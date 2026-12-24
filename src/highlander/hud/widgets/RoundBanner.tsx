@@ -1,8 +1,8 @@
 // Round banner (contract section 5 F5, setting hud.roundBanner): for 330 ticks after each roundWin, fading over
 // the last 33, "<team name> wins the round" with the reason in words. After a stopwatch first half it says what
 // the next attackers must beat; after a decided stopwatch game, who won it and the games score. HighlanderHud
-// places it at top 84 px, centred; it is 420 px wide (narrower when the player columns need the room) and of
-// fixed height, so the killfeed can start right below it.
+// places it at top 84 px, centred; it is 420 px wide (narrower when the player columns need the room, but never under
+// 300 px, which the text needs) and of fixed height, so the killfeed can start right below it.
 
 import React from 'react'
 
@@ -25,7 +25,10 @@ export const RoundBanner = React.memo(() => {
 
 const BannerBox = React.memo(({ banner, opacity, mobile }: { banner: BannerView; opacity: number; mobile: boolean }) => {
   const color = banner.team === 2 ? TEAM_HUD.red : banner.team === 3 ? TEAM_HUD.blue : '#6b6b6b'
-  // between the two player columns: 72 + 232 + 8 on each side
+  const compact = useHlSetting<boolean>('hud.compactStatuses')
+  const playerColumns = useHlSetting<boolean>('view.playerColumns') !== false
+  const columns = compact && playerColumns && !mobile
+  // between the two player columns: 72 + 232 + 8 on each side; below 924 px it covers the inner ends of their top rows
   const sideRoom = 2 * (HUD_LAYOUT.bluLeft + HUD_LAYOUT.rowWidth + 8)
   return (
     <div
@@ -33,7 +36,7 @@ const BannerBox = React.memo(({ banner, opacity, mobile }: { banner: BannerView;
       className="flex select-none flex-col items-center justify-center overflow-hidden rounded-lg text-center leading-tight text-white shadow-lg"
       style={{
         width: HUD_LAYOUT.bannerWidth,
-        maxWidth: mobile ? 'calc(100vw - 24px)' : `calc(100vw - ${sideRoom}px)`,
+        maxWidth: columns ? `max(300px, calc(100vw - ${sideRoom}px))` : 'calc(100vw - 24px)',
         height: HUD_LAYOUT.bannerHeight,
         opacity,
         // on mobile the reduced objective HUD sits lower (below the toolbar row)

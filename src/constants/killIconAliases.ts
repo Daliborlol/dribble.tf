@@ -54,6 +54,7 @@ export const KILL_ICON_ALIASES: { [key: string]: string } = {
   dumpster_device: "beggar's_bazooka",
   demokatana: 'half-zatoichi',
   battleaxe: "scotsman's_skullcutter",
+  skullbat: 'bat',
   headtaker: "horseless_headless_horsemann's_headtaker",
   nessieclub: "nessie's_nine_iron",
   claidheamohmor: 'claidheamh_mòr',
@@ -84,6 +85,10 @@ export const KILL_ICON_ALIASES: { [key: string]: string } = {
   sticky_resistance: 'scottish_resistance',
   syringegun_medic: 'syringe_gun',
   fireaxe: 'fire_axe',
+  sword: 'eyelander',
+  dragons_fury: 'flamethrower', // no picture of its own
+  dragons_fury_bonus: 'flamethrower',
+  tf_pumpkin_bomb: 'pumpkin',
   ball: 'sandman_ball',
   player_penetration: 'machina_penetrate',
   robot_arm_combo_kill: 'gunslinger_triple_punch',

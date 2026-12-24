@@ -11,7 +11,7 @@
 // their previous object, so memoized rows skip re-rendering.
 
 import type { AsyncParser } from '@components/Analyse/Data/AsyncParser'
-import { userAt } from '@components/Analyse/Data/Stays'
+import { stayAt } from '@components/Analyse/Data/Stays'
 import { HEALTH_MAP } from '@constants/mappings'
 import { getState, useInstance, type StoreState } from '@zus/store'
 import { renderTickOf, useStoreValue } from '@utils/tickData'
@@ -512,7 +512,7 @@ export function computeHudSnapshot(
       const list = index.ubers[p] ?? []
       const n = countAtOrBefore(list, tick)
       const last = n > 0 ? list[n - 1] : -Infinity
-      const his = last >= roundStart && Number.isFinite(last) && userAt(demo, p, last)?.steamId === userAt(demo, p, tick)?.steamId
+      const his = last >= roundStart && Number.isFinite(last) && stayAt(demo, p, last)?.all === stayAt(demo, p, tick)?.all
       r.lastUberAgo = his ? (tick - last) * ipt : null
     }
   }

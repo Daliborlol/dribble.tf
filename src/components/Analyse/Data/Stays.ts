@@ -11,9 +11,22 @@ export interface Stay {
   /** The first tick of the next stay in the slot, Infinity for the last one. */
   to: number
   user: UserInfo
-  /** Every stay of this player in tick order, this one included: more than one after a reconnect. */
+  /**
+   * Every stay of this player in tick order, this one included: more than one after a reconnect. All of them hold the
+   * same array, so two stays are one player's when their `all` is the same.
+   */
   all: Stay[]
 }
+
+// The account in a steam id: "[U:1:123]", "STEAM_0:1:123" in old demos. Some ids have leftover bytes behind it.
+const ACCOUNT = /^(\[U:1:|STEAM_\d:[01]:)[1-9]\d*/
+
+/**
+ * What tells one player from another. Bots all have the id "BOT", and a server without Steam gives everybody the same
+ * one ("STEAM_ID_LAN", "STEAM_ID_PENDING"): those are one player only under the same name in the same slot.
+ */
+const playerKey = ({ steamId, entityId, name }: UserInfo): string =>
+  ACCOUNT.exec(steamId)?.[0] ?? `${steamId}:${entityId}:${name}`
 
 const cache = new WeakMap<AsyncParser, Stay[][]>()
 
@@ -58,8 +71,7 @@ function staysOf(demo: AsyncParser): Stay[][] {
 
   const players = new Map<string, Stay[]>()
   for (const stay of slots.flat().sort((a, b) => a.from - b.from)) {
-    const { steamId, entityId } = stay.user
-    const id = steamId === 'BOT' ? `${steamId}:${entityId}` : steamId // every bot has the same steam id
+    const id = playerKey(stay.user)
     const all = players.get(id) ?? []
     all.push(stay)
     stay.all = all

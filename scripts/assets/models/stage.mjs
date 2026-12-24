@@ -26,7 +26,7 @@ import { vtfReflectivity, parseVtfHeader, VTF_FLAGS } from '../lib/vtf.mjs'
 import { sha256 } from '../lib/vpk.mjs'
 import { MODEL_LIST } from './list.mjs'
 import { mdlBodygroupEvents, mdlPoseParams } from './mdl.mjs'
-import { exportVtf } from './texture-export.mjs'
+import { exportVtf, foreignItemServes } from './texture-export.mjs'
 import { loadSchema } from '../lib/schema.mjs'
 import { thirdPersonModels, worldWeaponEntries, thirdPersonPoses } from './thirdperson.mjs'
 import { buildPlayerModels } from './players.mjs'
@@ -270,9 +270,9 @@ export async function run(ctx) {
       if (wanted.has(tkey)) continue
       wanted.add(tkey)
       const existing = ctx.manifest.items[tkey]
-      if (existing && existing.stage && existing.stage !== ctx.stage) { stats.textures.reused++; continue }
       const vtfPath = `materials/${tkey}.vtf`
       const vtf = readFirst(sources, vtfPath)
+      if (existing?.stage && existing.stage !== ctx.stage && foreignItemServes(existing, vtf, entryMaxSize)) { stats.textures.reused++; continue }
       if (!vtf) { stats.textures.unsupported.push({ key: tkey, reason: 'missing' }); ctx.removeItem(tkey); continue }
       const tInputKey = ctx.inputKey({ texture: tkey, vtf: sha256(vtf), maxSize: entryMaxSize, textureExport: TEXTURE_EXPORT_VERSION })
       const prevT = ctx.previous?.items?.[tkey]

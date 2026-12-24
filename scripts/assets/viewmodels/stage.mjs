@@ -24,7 +24,7 @@ import { sha256 } from '../lib/vpk.mjs'
 import { loadSchema } from '../lib/schema.mjs'
 import { readFirst, quatOf, studioMaterials } from '../models/stage.mjs'
 import { mdlPoseParams } from '../models/mdl.mjs'
-import { exportVtf } from '../models/texture-export.mjs'
+import { exportVtf, foreignItemServes } from '../models/texture-export.mjs'
 import { ARMS, STANDALONE, WEAPON_DEFS } from './list.mjs'
 
 const TEXTURE_EXPORT_VERSION = 1
@@ -395,14 +395,14 @@ export async function run(ctx) {
   return { arms: stats.arms, watches: stats.watches, standalone: stats.standalone, weapons: { ...stats.weapons }, perClass: stats.perClass }
 }
 
-/** Texture items for `keys`, as the models stage writes them (contract 12.3); reuses other stages' items. */
+/** Texture items for `keys`, as the models stage writes them (contract 12.3); reuses other stages' items that are large enough. */
 export async function exportTextures(ctx, keys, materials, wanted, stats, maxSize) {
   for (const tkey of keys) {
     if (wanted.has(tkey)) continue
     wanted.add(tkey)
     const existing = ctx.manifest.items[tkey]
-    if (existing && existing.stage && existing.stage !== ctx.stage) { stats.textures.reused++; continue }
     const vtf = ctx.vpk.read(`materials/${tkey}.vtf`)
+    if (existing?.stage && existing.stage !== ctx.stage && foreignItemServes(existing, vtf, maxSize)) { stats.textures.reused++; continue }
     if (!vtf) { stats.textures.unsupported.push({ key: tkey, reason: 'missing' }); ctx.removeItem(tkey); continue }
     const tInputKey = ctx.inputKey({ texture: tkey, vtf: sha256(vtf), maxSize, textureExport: TEXTURE_EXPORT_VERSION })
     const prevT = ctx.previous?.items?.[tkey]

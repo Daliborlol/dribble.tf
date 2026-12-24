@@ -48,14 +48,31 @@ function ddsHeader(fourcc, width, height, mips, topBytes) {
 /** True when the VTF format can be written as a sidecar. */
 export const vtfFormatSupported = format => format in FOURCC || format in RAW
 
+const edge = size => Math.max(size.width, size.height)
+/** The largest mip within `maxSize`, else the smallest one. */
+const firstMip = (layout, maxSize) => {
+  const i = layout.findIndex(level => edge(level) <= maxSize)
+  return i < 0 ? layout.length - 1 : i
+}
+
+/**
+ * Whether the item another stage made of this VTF serves a stage with the cap `maxSize` as it is: it does unless this
+ * stage would write a larger one, which then replaces it. Neither stage makes the other's smaller, so fresh and
+ * incremental builds end with the same file. An item of the maps stage always stays: its props draw its WebP too, and
+ * that stage writes what the models need (modelTextureKeys in maps/stage.mjs).
+ */
+export function foreignItemServes(item, vtf, maxSize) {
+  if (item.stage === 'maps' || !vtf) return true
+  const layout = vtfMipLayout(parseVtfHeader(vtf))
+  return !layout.length || edge(item) >= edge(layout[firstMip(layout, maxSize)])
+}
+
 export async function exportVtf(buf, { maxSize = 1024 } = {}) {
   const header = parseVtfHeader(buf)
   const layout = vtfMipLayout(header)
   const base = { frames: header.frames, oneBitAlpha: header.oneBitAlpha, srgbFlag: header.srgbFlag }
   if (header.highResOffset === null || !layout.length) return { dds: null, webp: null, info: null }
-  let first = 0
-  while (first < layout.length - 1 && Math.max(layout[first].width, layout[first].height) > maxSize) first++
-  const kept = layout.slice(first)
+  const kept = layout.slice(firstMip(layout, maxSize))
   const top = kept[0]
   const end = buf.length
   for (const level of kept) if (level.offset === null || level.offset + level.bytes > end) throw new Error('VTF mip chain is truncated')

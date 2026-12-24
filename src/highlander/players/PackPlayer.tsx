@@ -268,7 +268,7 @@ interface MountedPlayer {
   drawn: () => boolean
   /** out of view (as/perf culling): the bones keep the pose of the last frame in view */
   culled: () => boolean
-  /** evaluates the input and pose of the current frame without posing the bones (the probe, for culled players) */
+  /** evaluates the input and pose of the current frame without posing the bones (the probe, for players no frame poses) */
   refresh: () => void
 }
 
@@ -285,14 +285,16 @@ let probeRegistered = false
 function registerProbe() {
   if (probeRegistered) return
   probeRegistered = true
-  // Probe: every mounted pack player with its animation input of the last drawn frame
+  // Probe: every mounted pack player with its animation input at the current frame's tick
   registerHlProbe('players.anim', () =>
     Array.from(mountedPlayers)
       .sort((a, b) => a.entityId - b.entityId)
       .map(m => {
-        // a culled player's input and pose are those of the current frame too, as when he is drawn
+        // the frame callback skips a culled player and one not drawn (dead, his own POV): the input and pose of the
+        // current frame here too, not those of the last frame he was drawn in
+        const drawn = m.drawn()
         const culled = m.culled()
-        if (culled) m.refresh()
+        if (culled || !drawn) m.refresh()
         // the flat path leaves the Object3D bones alone: bring them to this pose for the values below
         applyPlayerPose(m.body.bones, m.body.pose)
         for (const merger of m.body.mergers) merger.merge()
@@ -300,7 +302,7 @@ function registerProbe() {
         return {
           entityId: m.entityId,
           classKey: m.classKey,
-          drawn: m.drawn(),
+          drawn,
           culled,
           slot: m.input.slot,
           deployed: m.input.deployed,
@@ -316,7 +318,7 @@ function registerProbe() {
           muzzle: m.body.anchor
             ? { def: m.body.anchor.def, neutral: m.body.anchor.neutral, now: measureThirdPersonAnchor(m.body.anchor.copy, m.body.anchor.def)?.anchor.muzzle?.toArray().map(v => +v.toFixed(1)) ?? null }
             : null,
-          // a hash of the bone-local pose of the last drawn frame (determinism checks)
+          // a hash of the bone-local pose (determinism checks)
           digest: poseDigest(m.body.pose),
           pelvis: pelvis ? [pelvis.position.x, pelvis.position.y, pelvis.position.z].map(v => +v.toFixed(2)) : null,
         }

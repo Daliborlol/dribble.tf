@@ -40,7 +40,7 @@ What works with Highlander on and off. The Highlander parts build on it.
 ### Input, panels and layout
 
 - **Keys**: `src/constants/shortcuts.ts` is the one list of keys and touch gestures. The Keys tab shows all of it (the gestures only on touch screens), the About panel the items marked `basic` or, on a touch screen, the gestures, each camera tip its own group. A new key needs its handler and a row there. The handlers are `CanvasKeyHandler` (canvas focused), `GlobalKeyHandler` (anywhere but a text field) and the cameras.
-  - Playback: `Space`, `←` `→` 50 ticks, `,` `.` one tick, `↑` `↓` speed, `B` bookmark, `[` `]` previous and next timeline marker. For one second of playback after a jump, `[` searches from the marker it went to.
+  - Playback: `Space`, `←` `→` 50 ticks, `,` `.` one tick, `↑` `↓` speed, `B` bookmark, `[` `]` previous and next timeline marker. For one second after a jump while playing, `[` searches from the marker it went to.
   - Cameras: `1` next POV (Shift: previous), `2` spectator, `3` RTS, again for the map overview, `4` chase camera. RTS: `W` `A` `S` `D`, `Q` `E` turn, `Shift` boost, `R` map overview, double click centres.
   - View: `U` hides the HUD, `H` view style, `P` player columns, `T` chat, `N` nameplates, `O` outlines, `X` player glow through walls, `I` disguise view, `V` viewmodel, `M` map material. `Tab` held opens the scoreboard; a click or tap on the objective HUD opens it too, until a click there or on the board, `Esc`, a `Tab` release, or another demo or map.
   - Others: `F` draw, `G` stickers, `C` clear, `Z` undo (Shift: redo a sticker), `Delete` the selected sticker, `?` the Keys tab. `Esc` acts on the first of these: scoreboard, hidden HUD, map centre picker, panel, drawing, sticker palette, load notice.

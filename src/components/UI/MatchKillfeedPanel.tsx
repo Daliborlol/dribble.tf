@@ -21,7 +21,7 @@ import { renderTickOf } from '@utils/tickData'
 
 import type { AsyncParser } from '@components/Analyse/Data/AsyncParser'
 import { isHeadshot } from '@highlander/extras/enums'
-import { useExtras, useHlSetting } from '@highlander/extras/hooks'
+import { useExtras, useExtrasStatus, useHlSetting } from '@highlander/extras/hooks'
 import type { HighlanderExtras } from '@highlander/extras/types'
 import { backstabIcon, headshotIcon, weaponIcon } from '@highlander/hud/killfeedModel'
 import { countAtOrBefore } from '@highlander/objectives/deaths'
@@ -99,17 +99,18 @@ function panelEvents(parser: AsyncParser, x: HighlanderExtras | undefined, tickR
 
 export const MatchKillfeedPanel = React.memo(() => {
   const isOpen = useStore(state => state.ui.activePanels.includes('MatchKillfeed'))
-  const parser = useInstance(state => state.parsedDemo)
-  const extras = useExtras()
+  // Plain values: a closed panel hardly renders, and React keeps what the render before the last one selected
+  const demoId = useInstance(state => state.parsedDemo?.id)
+  const intervalPerTick = useInstance(state => state.parsedDemo?.intervalPerTick)
   const hlEnabled = useHlSetting<boolean>('enabled')
-  const x = hlEnabled ? extras : undefined
+  const hasExtras = useExtrasStatus() === 'ready'
 
   const [filterText, setFilterText] = useState('')
   const [chips, setChips] = useState<Record<Chip, boolean>>(DEFAULT_CHIPS)
   // The panel stays mounted when another demo loads, where the player may not exist
-  useEffect(() => setFilterText(''), [parser])
+  useEffect(() => setFilterText(''), [demoId])
 
-  const tickRate = parser?.intervalPerTick ? 1 / parser.intervalPerTick : 66.67
+  const tickRate = intervalPerTick ? 1 / intervalPerTick : 66.67
 
   const toggleUIPanel = () => {
     toggleUIPanelAction('Settings', false)
@@ -167,7 +168,7 @@ export const MatchKillfeedPanel = React.memo(() => {
 
           {hlEnabled && (
           <div className="mb-2 flex flex-wrap gap-1">
-            {CHIPS.filter(c => !c.extrasOnly || x).map(c => (
+            {CHIPS.filter(c => !c.extrasOnly || hasExtras).map(c => (
               <button
                 key={c.key}
                 className={cn(
@@ -182,10 +183,8 @@ export const MatchKillfeedPanel = React.memo(() => {
           </div>
           )}
 
-          {isOpen && parser && (
+          {isOpen && (
             <EventList
-              parser={parser}
-              x={x}
               tickRate={tickRate}
               filterText={filterText}
               chips={hlEnabled ? chips : null}
@@ -202,8 +201,6 @@ export const MatchKillfeedPanel = React.memo(() => {
 // ─── EVENT LIST ─────────────────────────────────────────────────────────────────
 
 interface EventListProps {
-  parser: AsyncParser
-  x: HighlanderExtras | undefined
   tickRate: number
   filterText: string
   /** null while Highlander is off: no chip filtering, like before */
@@ -212,8 +209,11 @@ interface EventListProps {
   onFilter: (name: string) => void
 }
 
-const EventList = React.memo(({ parser, x, tickRate, filterText, chips, onSeek, onFilter }: EventListProps) => {
-  const events = useMemo(() => panelEvents(parser, x, tickRate), [parser, x, tickRate])
+const EventList = React.memo(({ tickRate, filterText, chips, onSeek, onFilter }: EventListProps) => {
+  const parser = useInstance(state => state.parsedDemo)
+  const extras = useExtras()
+  const x = chips ? extras : undefined
+  const events = useMemo(() => (parser ? panelEvents(parser, x, tickRate) : []), [parser, x, tickRate])
 
   const filteredEvents = useMemo(() => {
     const query = filterText.toLowerCase()

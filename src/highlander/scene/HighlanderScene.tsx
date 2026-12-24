@@ -35,12 +35,12 @@ const LAYERS: [string, React.ComponentType][] = [
 
 export const HighlanderScene = React.memo(() => {
   const enabled = useHlSetting<boolean>('enabled')
-  const demo = useInstance(state => state.parsedDemo)
+  const demoId = useInstance(state => state.parsedDemo?.id)
   if (!enabled) return null
   return (
     <group name="highlander">
       {LAYERS.map(([name, Layer]) => (
-        <ErrorBoundary key={name} name={name} notify resetKey={demo}>
+        <ErrorBoundary key={name} name={name} notify resetKey={demoId}>
           <Layer />
         </ErrorBoundary>
       ))}

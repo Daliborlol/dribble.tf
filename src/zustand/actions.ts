@@ -4,6 +4,7 @@ import * as THREE from 'three'
 
 import { AsyncParser } from '@components/Analyse/Data/AsyncParser'
 import type { MapBoundaries } from '@components/Analyse/Data/PositionCache'
+import type { ProjectileReader } from '@components/Analyse/Data/ProjectileCache'
 import { getMapBoundaries, getMapBoundariesKey } from '@components/Analyse/MapBoundaries'
 import { PLAYBACK_SPEED_OPTIONS } from '@components/UI/PlaybackPanel'
 
@@ -317,6 +318,23 @@ const retryFailedMap = (mapName: string) => {
   if (mapStatus.state === 'error' && getState().scene.map === mapName) retryMap()
 }
 
+const NO_PROJECTILES: ProjectileReader = {
+  projectileIds: [],
+  getProjectile: () => null,
+  getProjectiles: () => [],
+  getTypeCode: () => 0,
+}
+// React has committed the new scene long before, and no frame callback reads the old demo any more
+const RELEASE_REPLACED_DEMO_MS = 2000
+
+/**
+ * Frees the projectile cache of a demo that has left the screen, 200 to 600 MB when Highlander has not released it
+ * (extras off, skipped, failed or not ready yet). The rest is small enough to wait for a garbage collection.
+ */
+const releaseReplacedDemo = (replaced: AsyncParser | undefined) => {
+  if (replaced) setTimeout(() => replaced.releaseProjectileCache(NO_PROJECTILES), RELEASE_REPLACED_DEMO_MS)
+}
+
 export const loadSceneFromDemoAction = async (parsedDemo: AsyncParser, load?: AbortSignal) => {
   try {
     toggleUIPanelAction('About', false)
@@ -346,6 +364,7 @@ export const loadSceneFromDemoAction = async (parsedDemo: AsyncParser, load?: Ab
     leaveRecentDemo()
 
     // Remember to update the non-redux instances!
+    releaseReplacedDemo(useInstance.getState().parsedDemo)
     useInstance.getState().setParsedDemo(parsedDemo)
     cancelHighlanderExtras()
     useInstance.getState().setExtras(undefined)
@@ -441,6 +460,7 @@ export const loadEmptySceneMapAction = async (
     leaveRecentDemo()
 
     // Remember to update the non-redux instances!
+    releaseReplacedDemo(useInstance.getState().parsedDemo)
     useInstance.getState().setParsedDemo(undefined)
     cancelHighlanderExtras()
     useInstance.getState().setExtras(undefined)

@@ -88,7 +88,7 @@ const formatTime = (ticks: number) => getDurationFromTicks(ticks).formatted
 /** The demos this browser keeps (@utils/recentDemos), opened again where playback was left. */
 const RecentDemos = ({ isOpen }: { isOpen: boolean }) => {
   const isEnabled = useStore(state => state.settings.ui.recentDemos)
-  const parsedDemo = useInstance(state => state.parsedDemo)
+  const openKey = useInstance(({ parsedDemo }) => parsedDemo && getDemoBookmarksKey(parsedDemo))
   const [demos, setDemos] = useState<RecentDemo[]>([])
 
   const readDemos = async () => setDemos(await listRecentDemos())
@@ -98,8 +98,6 @@ const RecentDemos = ({ isOpen }: { isOpen: boolean }) => {
   }, [isOpen, isEnabled])
 
   if (demos.length === 0) return null
-
-  const openKey = parsedDemo && getDemoBookmarksKey(parsedDemo)
 
   // No width of its own: a long file name is cut and does not widen the panel
   return (

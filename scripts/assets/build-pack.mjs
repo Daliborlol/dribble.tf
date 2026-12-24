@@ -34,7 +34,9 @@ export const PACK_WORLD_ONLY_MAPS = ['koth_product_final']
 const MARKER = '.dribble-asset-pack'
 const LOCK = '.build.lock'
 const DEFAULT_OUT = path.join(os.homedir(), 'tf2-pack')
-const DEFAULT_BSP_DIR = path.join(os.homedir(), '.local/share/Steam/steamapps/common/Team Fortress 2/tf/maps')
+const STEAM_TF = path.join(os.homedir(), '.local/share/Steam/steamapps/common/Team Fortress 2/tf')
+// TF2 keeps the maps it downloaded from servers in the second one
+const DEFAULT_BSP_DIRS = [path.join(STEAM_TF, 'maps'), path.join(STEAM_TF, 'download', 'maps')]
 
 const USAGE = `usage: build-pack.mjs --tf2 <tf dir | dir with tf/ and hl2/> [--hl2 <dir>] [--out <dir>]
   [--stages maps,models,viewmodels,shading,particles | none] [--only <stage,...>] [--maps <folder,...|all>]
@@ -46,8 +48,8 @@ const USAGE = `usage: build-pack.mjs --tf2 <tf dir | dir with tf/ and hl2/> [--h
   --only      the same as --stages
   --maps      map folders for the maps stage (default all: the bsp-to-glb folders under public/models/maps
               plus ${PACK_WORLD_ONLY_MAPS.join(', ')})
-  --bsp-dir   folder with the map BSPs (default the Steam install); a map whose BSP is not there keeps the entry
-              it has in the pack
+  --bsp-dir   folder with the map BSPs (default the Steam install, tf/maps and tf/download/maps); a map whose BSP
+              is not there keeps the entry it has in the pack, and one from other VPKs stops the build
   --tmp       scratch dir (default <out>/.tmp); never /tmp. The build works in its own folder in there and
               touches nothing else
   --force     rebuild every item, ignoring the previous manifest
@@ -190,9 +192,9 @@ export async function main(argv) {
   const tmpRoot = path.resolve(o.tmp ?? path.join(out, '.tmp'))
   const tmpProblem = outDirProblem(tmpRoot)
   if (tmpProblem && /under \/tmp/.test(tmpProblem)) { console.error(`refusing --tmp: ${tmpProblem}`); return 2 }
-  const bspDir = path.resolve(o['bsp-dir'] ?? DEFAULT_BSP_DIR)
-  if (o['bsp-dir'] !== undefined && !fs.statSync(bspDir, { throwIfNoEntry: false })?.isDirectory()) {
-    console.error(`--bsp-dir ${bspDir} is not a folder`)
+  const bspDirs = o['bsp-dir'] === undefined ? DEFAULT_BSP_DIRS : [path.resolve(o['bsp-dir'])]
+  if (o['bsp-dir'] !== undefined && !fs.statSync(bspDirs[0], { throwIfNoEntry: false })?.isDirectory()) {
+    console.error(`--bsp-dir ${bspDirs[0]} is not a folder`)
     return 2
   }
   if (fs.existsSync(out)) {
@@ -273,7 +275,7 @@ export async function main(argv) {
       }
       for (const [folder, entry] of Object.entries(prevOk.maps ?? {})) {
         if (keepEntry('maps', { folder })) manifest.maps[folder] = structuredClone(entry)
-        else if (!ownerRuns('maps')) notRun.add('maps')
+        else if (!ownerRuns('maps') || !maps.includes(folder)) notRun.add('maps')
       }
       for (const [key, item] of Object.entries(prevOk.items ?? {})) {
         const owner = item.stage ?? null
@@ -315,7 +317,7 @@ export async function main(argv) {
         checkout: CHECKOUT,
         generatorVersion: GENERATOR_VERSION,
         fingerprint: builtFrom.fingerprint,
-        options: { stages, maps, bspDir, force: !incremental, set: structuredClone(o.set), bspToGlb: o['bsp-to-glb'] ?? null },
+        options: { stages, maps, bspDirs, force: !incremental, set: structuredClone(o.set), bspToGlb: o['bsp-to-glb'] ?? null },
         manifest,
         previous: prevOk,
         log: stageLog,
@@ -334,6 +336,11 @@ export async function main(argv) {
         },
         removeItem: key => { delete manifest.items[key] },
         publicMapInfo: folder => publicMapInfo(folder),
+        /** The BSP of a map (its real name) in the first of `bspDirs` that has it, else a path that does not exist. */
+        bspPath: mapName => {
+          const files = bspDirs.map(dir => path.join(dir, `${mapName}.bsp`))
+          return files.find(file => fs.existsSync(file)) ?? files[0]
+        },
         /** True when the pack already holds `rel` (from a previous build), staged files aside. */
         hasPackFile: rel => fs.existsSync(path.join(out, rel)),
       }

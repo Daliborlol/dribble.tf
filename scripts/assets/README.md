@@ -25,7 +25,7 @@ flock <lock> npm run assets:build -- --tf2 <tf2-assets>/tf --hl2 <tf2-assets>/hl
 | `--out <dir>` | pack directory, default `~/tf2-pack`. Refused inside any git work tree, under `/tmp`, and when the directory is not empty but holds no pack (neither the `.dribble-asset-pack` marker nor a pack's `manifest.json`; another program's `manifest.json` does not count). |
 | `--stages maps,models,viewmodels,shading,particles` | stages to run, always in that order; `none` runs none. `--only` is the same option. Default: every stage that exists. |
 | `--maps <folder,...>` / `all` | folders for the maps stage. `all` (default) is the bsp-to-glb folders under `public/models/maps/` (`conversion.json` `pipeline: 'bsp-to-glb'`) plus `koth_product_final` (`PACK_WORLD_ONLY_MAPS`: its public folder keeps the older textured GLB, its pack entry gets a bsp-to-glb world, lightmap, `conversion.json`, `props-stock.glb` and `props-pak.glb`, without `publicProps`). An unknown folder exits 2. |
-| `--bsp-dir <dir>` | map BSPs, default the Steam install's `tf/maps/`; TF2 puts maps it downloaded from servers in `tf/download/maps/`. A path that is no folder exits 2. A map whose BSP is not in there keeps its entry (see below). |
+| `--bsp-dir <dir>` | map BSPs, default the Steam install's `tf/maps/`, then `tf/download/maps/`, where TF2 puts maps it downloaded from servers. A path that is no folder exits 2. A map whose BSP is not in there keeps its entry, and one from other VPKs stops the build (see below). |
 | `--tmp <dir>` | scratch dir, default `<out>/.tmp`, removed after the build. Never under `/tmp`. In a dir you give, the build works in a folder of its own (`dribble-pack-build-<hash of --out>`) and deletes only that, plus the dir itself when it created it. |
 | `--force` | ignore the previous manifest and rebuild every item. |
 | `--prune` | delete pack files the new manifest does not list. |
@@ -60,7 +60,9 @@ Run big builds under the shared lock (`flock <lock> ...`, called directly) and c
   with a warning.
 - A map without its BSP keeps the entry, the files and the textures an earlier build of the same VPKs gave it, with
   `--force` too, and so does the payload cart of `models/list.mjs`, which comes out of a BSP. The log says `missing;
-  kept the previous entry`. Only a map that has nothing in the pack is left out. The props of the maps a build does
+  kept the previous entry`. An entry from other VPKs cannot stay, so there the build ends with exit 1 before it changes
+  the pack: pass a `--bsp-dir` that has the map, or leave it out of `--maps` to drop its entry (and, for that of
+  `tow_tetsudo_b10c`, the cart). Only a map that has nothing in the pack is left out. The props of the maps a build does
   make never replace a texture that the world of such a map, or of one `--maps` leaves out, draws with.
 
 ## Layout and manifest
@@ -92,7 +94,7 @@ A stage is `scripts/assets/<stage>/stage.mjs` exporting `async run(ctx)`. It may
 |---|---|
 | `vpk` | the VPK set: `has(path)`, `read(path)` (CRC checked), `readHead(path, n)`, `stat(path)`, `list(prefix)`, `fingerprint()` |
 | `out`, `tmp`, `checkout` | pack dir, this stage's scratch dir, the repository checkout |
-| `options` | `{ stages, maps, bspDir, force, set, bspToGlb }`; `force` is true when this stage must rebuild everything (`--force`, other VPKs or another generator version) |
+| `options` | `{ stages, maps, bspDirs, force, set, bspToGlb }`; `force` is true when this stage must rebuild everything (`--force`, other VPKs or another generator version) |
 | `manifest`, `previous` | the manifest being built (carry-over included) and the previous valid manifest or null |
 | `stagePath(rel)`, `writeFile(rel, data)` | where to write pack file `rel`; it is moved into place at the end |
 | `setMap(folder, entry)`, `removeMap(folder)` | manifest `maps` entries; `sizes` are taken from the staged file, else filled from the pack file when missing |
@@ -100,6 +102,7 @@ A stage is `scripts/assets/<stage>/stage.mjs` exporting `async run(ctx)`. It may
 | `setOptions(obj)` | this stage's entry of manifest `options` (only what changes output) |
 | `inputKey(parts)`, `hasPackFile(rel)` | incremental builds |
 | `publicMapInfo(folder)` | `mapName`, `props` and the whole public `conversion.json` of a map folder |
+| `bspPath(mapName)` | the BSP in the first of `options.bspDirs` that has it, else a path that does not exist |
 | `log`, `generatorVersion`, `fingerprint` | |
 
 Put timings in the stage's return value or in `reports/<stage>/`, not in the manifest: `check-determinism.mjs`

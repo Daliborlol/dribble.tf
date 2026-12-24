@@ -17,7 +17,8 @@
 // Incremental: a folder whose input key (VPK fingerprint, generator version, BSP sha256, the public
 // conversion.json values used, the hash of CONVERTER_SOURCES and the bsp-to-glb version) equals the one
 // recorded in its previous entry, and whose file is still in the pack, keeps its entry. A folder whose BSP is
-// missing keeps its previous entry too, `--force` included, while the VPKs are the same and its files are there.
+// missing keeps its previous entry too, `--force` included, while the VPKs are the same and its files are there. From
+// other VPKs it cannot stay, so the build stops there instead of dropping it.
 //
 // Textured world (asset contract 10 "M3-world" and 12.5): the same folder also gets maps/<folder>/world.glb,
 // lightmap.webp and conversion.json from one scripts/convert-bsp.mjs run with --material-mount-plan (the VPK set)
@@ -311,15 +312,23 @@ export async function run(ctx) {
 
   const report = { maps: {}, built: [], kept: [], skipped: [] }
   const written = new Set() // texture keys this run wrote
-  const bspPathOf = info => path.join(ctx.options.bspDir, `${info.mapName}.bsp`)
+  const bspPathOf = info => ctx.bspPath(info.mapName)
   // The entries this run keeps as they are: folders --maps leaves out and folders whose BSP is missing. A missing BSP
-  // says nothing against what an earlier build made from it (and --prune would delete those files).
+  // says nothing against what an earlier build made from it (and --prune would delete those files), but an entry from
+  // other VPKs shares texture keys with what this build exports, so a build that cannot make it again stops here.
   const keptEntries = new Map(Object.entries(ctx.manifest.maps).filter(([folder]) => !ctx.options.maps.includes(folder)))
+  const lost = []
   for (const folder of ctx.options.maps) {
     const info = ctx.publicMapInfo(folder)
     if ((info.worldOnly === true && !worldOptions) || fs.existsSync(bspPathOf(info))) continue
-    const built = ctx.manifest.maps[folder] ?? (ctx.previous?.builtFrom.fingerprint === ctx.fingerprint ? ctx.previous.maps?.[folder] : null)
-    if (built && Object.values(built.files ?? {}).every(f => ctx.hasPackFile(f))) keptEntries.set(folder, built)
+    const built = ctx.manifest.maps[folder] ?? ctx.previous?.maps?.[folder]
+    if (!built || !Object.values(built.files ?? {}).every(f => ctx.hasPackFile(f))) continue
+    if (ctx.previous.builtFrom.fingerprint === ctx.fingerprint) keptEntries.set(folder, built)
+    else lost.push(info.mapName)
+  }
+  if (lost.length) {
+    throw new Error(`this pack has maps from other VPKs that cannot be built again, because their BSPs are not in ${ctx.options.bspDirs.join(' or ')}: ${lost.join(', ')}. ` +
+      'Pass a --bsp-dir that has every BSP (TF2 keeps maps downloaded from servers in tf/download/maps), or drop these maps by naming only the others in --maps')
   }
   // They still need their texture items, which a --force run of this stage does not carry over; take them from the
   // previous manifest while their files are in the pack. Before the first map is built, so its props find them.

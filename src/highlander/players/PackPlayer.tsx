@@ -20,6 +20,7 @@ import { getState, useInstance } from '@zus/store'
 import { copyCharacterShading } from '@pack/characterShading'
 import { packTeamSkin, usePackModel } from '@pack/models'
 import type { PackModelHandle } from '@pack/models'
+import { bodygroupParts, showBodygroups } from '@pack/playerBodygroups'
 import { followsWeapon, registerThirdPersonCopy, thirdPersonModels } from '@pack/thirdPerson'
 import { applyPlayerPose, copyBones, createPlayerPose, evaluatePlayerPose, playerRig, playerSlot as playerSlotOf } from '@pack/playerAnim'
 import type { PlayerAnimInput, PlayerModelItem, PlayerPose, PlayerRigData } from '@pack/playerAnim'
@@ -111,6 +112,7 @@ function boundSkinnedMeshes(copy: THREE.Object3D) {
 }
 
 interface Merger {
+  modelKey: string
   merge(): void
   /** the piece's model-space skinning, null when the copy stays on the Object3D path */
   flat: FlatRig | null
@@ -125,6 +127,8 @@ interface BodyContext {
   /** lower-case bone name -> player bone */
   byName: Map<string, THREE.Object3D>
   mergers: Set<Merger>
+  /** shows the body parts that go with the items and the drawn pieces (playerBodygroups.ts) */
+  switchParts(): void
   pose: PlayerPose
   /** the body's model-space skinning (flatSkin.ts); the Object3D bones then only serve measurements and probes */
   flat: FlatRig | null
@@ -187,6 +191,7 @@ const MergedPiece = React.memo((props: PieceProps) => {
       if ((node as THREE.Mesh).isMesh && node.visible) meshes++
     })
     const merger: Merger = {
+      modelKey: handle.key,
       flat: body.flat ? new FlatRig(copy, null, targetOf, body.flat) : null,
       merge() {
         for (const { node, target, local } of list) {
@@ -209,6 +214,7 @@ const MergedPiece = React.memo((props: PieceProps) => {
   useLayoutEffect(() => {
     if (!piece) return
     body.mergers.add(piece.merger)
+    body.switchParts()
     const unregister = registerThirdPersonCopy({ modelKey, classKey, team, kind, merged: piece.merged, meshes: piece.meshes, copy: piece.copy })
     // the held weapon's muzzle and bounds for the pack particle effects, in the neutral pose
     let measured: ReturnType<typeof measureThirdPersonAnchor> = null
@@ -230,6 +236,7 @@ const MergedPiece = React.memo((props: PieceProps) => {
       if (measured) setThirdPersonAnchor(measured.entityId, null, measured.anchor)
       if (body.anchor?.copy === piece.copy) body.anchor = null
       body.mergers.delete(piece.merger)
+      body.switchParts()
       unregister()
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -371,6 +378,8 @@ export const PackPlayer = React.memo((props: PackPlayerProps) => {
   visibleRef.current = visible
   const defRef = useRef(weaponDef)
   defRef.current = weaponDef
+  const loadoutRef = useRef(loadoutDefs)
+  loadoutRef.current = loadoutDefs
 
   const body = useMemo<BodyContext & { materials: THREE.Material[]; input: PlayerAnimInput }>(() => {
     const rig = playerRig(handle, item)
@@ -393,8 +402,14 @@ export const PackPlayer = React.memo((props: PackPlayerProps) => {
       const mesh = node as THREE.Mesh
       if (mesh.isMesh && /eyeball/i.test((mesh.material as THREE.Material)?.name ?? '')) eyes.push(mesh)
     })
+    const parts = bodygroupParts(copy, item)
     const ctx = {
       eyes, rig, copy, bones, byName, mergers: new Set<Merger>(), pose, flat, materials, input, anchor: null as BodyContext['anchor'],
+      switchParts() {
+        if (!parts.length) return
+        const drawn = new Set(Array.from(ctx.mergers, m => m.modelKey))
+        showBodygroups(parts, item.class, defRef.current, loadoutRef.current, drawn)
+      },
       neutral(def: number) {
         const n = createAnimInput()
         n.slot = playerSlotOf(item, def)
@@ -431,6 +446,11 @@ export const PackPlayer = React.memo((props: PackPlayerProps) => {
   useLayoutEffect(() => {
     applyLook(body.materials, opacity, tint, emissive)
   }, [body, opacity, tint, emissive])
+
+  // the pieces call it too, when they come and go
+  useLayoutEffect(() => {
+    body.switchParts()
+  }, [body, weaponDef, loadoutDefs])
 
   const groupRef = useRef<THREE.Group>(null)
   // hidden (dead, or out of view): three's scene update skips the copy's bones too

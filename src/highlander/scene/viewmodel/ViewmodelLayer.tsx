@@ -151,16 +151,17 @@ export const ViewmodelLayer = React.memo(() => {
   }, [])
 
   const entry = useMemo(() => {
-    if (!key || !extras || !demo || !subject || !weapon || !state?.team) return null
     const instances = cache.current
     if (!packOn) {
-      // Pack viewmodels off or gone: free every cached pack instance now instead of at its LRU eviction
+      // Pack viewmodels off or gone: free every cached pack instance now instead of at its LRU eviction. Before the
+      // return below, because no POV weapon need be out when that happens
       for (const [k, c] of Array.from(instances)) {
         if (c.provider.id !== GLB_PROVIDER_ID) continue
         instances.delete(k)
         c.instance.dispose()
       }
     }
+    if (!key || !extras || !demo || !subject || !weapon || !state?.team) return null
     const hit = instances.get(key)
     if (hit) {
       instances.delete(key)

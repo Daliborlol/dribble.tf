@@ -148,6 +148,8 @@ function attach(root: THREE.Object3D, state: GlowState) {
     const mesh = node as THREE.SkinnedMesh
     if (!mesh.isSkinnedMesh || mesh.type === GLOW_TYPE || state.glows.has(mesh) || !mesh.visible || !mesh.geometry?.attributes?.normal) return
     if (!mesh.geometry.attributes.skinIndex || !mesh.geometry.attributes.skinWeight) return
+    // a part an item can switch (assetpack/playerBodygroups.ts) glows on its own, so that its glow hides with it
+    if (mesh.userData.itemBodygroup) return
     const list = groups.get(mesh.skeleton)
     if (list) list.push(mesh)
     else groups.set(mesh.skeleton, [mesh])

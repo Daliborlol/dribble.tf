@@ -10,6 +10,7 @@
 import React, { useRef } from 'react'
 
 import type { AsyncParser } from '@components/Analyse/Data/AsyncParser'
+import { userAt } from '@components/Analyse/Data/Stays'
 import { CLASS_MAP } from '@constants/mappings'
 import { useInstance, useStore } from '@zus/store'
 import { cn } from '@utils/styling'
@@ -85,8 +86,8 @@ function builderLabel(x: HighlanderExtras, p: number, tick: number, carrying: bo
   return `${carrying ? 'Carrying' : 'Placing'} ${name ?? 'a building'}`
 }
 
-function playerName(demo: AsyncParser, p: number): string {
-  return demo.entityPlayerMap.get(p)?.user.name ?? `#${p}`
+function playerName(demo: AsyncParser, p: number, tick: number): string {
+  return userAt(demo, p, tick)?.name ?? `#${p}`
 }
 
 function teamOf(demo: AsyncParser, p: number, tick: number): Team | null {
@@ -139,10 +140,10 @@ export function weaponHudAt(x: HighlanderExtras, demo: AsyncParser, subject: Pov
     // teammate-death camera (contract 12.2 item 1): the death of the teammate he spectated
     (subject.camera === 'deathcam' && subject.deathOfEntityId !== undefined)
   ) {
-    header = { text: `Spectating ${playerName(demo, subject.p)}`, team: teamOf(demo, subject.p, tick) }
+    header = { text: `Spectating ${playerName(demo, subject.p, tick)}`, team: teamOf(demo, subject.p, tick) }
   } else if (subject.camera === 'deathcam' && subject.killerEntityId !== undefined) {
     const killerP = demo.playerIndexOfEntity(subject.killerEntityId)
-    if (killerP >= 0) header = { text: `Killed by ${playerName(demo, killerP)}`, team: teamOf(demo, killerP, tick) }
+    if (killerP >= 0) header = { text: `Killed by ${playerName(demo, killerP, tick)}`, team: teamOf(demo, killerP, tick) }
   }
 
   const p = subject.p

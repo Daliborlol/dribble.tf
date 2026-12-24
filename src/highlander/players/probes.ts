@@ -8,6 +8,7 @@
 
 import * as THREE from 'three'
 
+import { userAt } from '@components/Analyse/Data/Stays'
 import { getState, useInstance } from '@zus/store'
 import { registerHlProbe } from '@highlander/debug'
 import { HL } from '@highlander/extras/enums'
@@ -96,7 +97,7 @@ registerHlProbe('fx.actor', (entityId: number, tickArg?: number) => {
   const at = actorAt(inputs, id, tick, true)
   if (!at) return { error: `no extras player for entity ${entityId}` }
   const { state } = at
-  const name = inputs.demo.entityPlayerMap.get(at.p)?.user.name ?? null
+  const name = userAt(inputs.demo, at.p, tick)?.name ?? null
   return jsonSafe({
     entityId: id,
     p: at.p,
@@ -133,7 +134,7 @@ registerHlProbe('fx.overlays', (tickArg?: number) => {
     const at = actorAt(inputs, handles.entityId, tick, false)
     rows.push({
       entityId: handles.entityId,
-      name: at ? inputs.demo.entityPlayerMap.get(at.p)?.user.name ?? null : null,
+      name: at ? userAt(inputs.demo, at.p, tick)?.name ?? null : null,
       effects: at ? overlayNames(at.overlays, tick, plateShownAt(handles.entityId, tick)) : [],
       drawn: live ? mountedRigs.get(handles.entityId)?.visibleParts() ?? null : null,
     })

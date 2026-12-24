@@ -55,9 +55,16 @@ export interface TimelineRound {
   winningTeam: string
 }
 
+/** The round ends. The base parser leaves out the wins on the time limit, the extras have every one. */
+function roundEnds(demo: AsyncParser, x: HighlanderExtras | undefined): { endTick: number; winner?: string }[] {
+  const wins = x ? eventsOf(x, 'roundWin') : []
+  if (wins.length === 0) return demo.rounds ?? []
+  return wins.map(({ tick, team }) => ({ endTick: tick, winner: team === 2 ? 'red' : team === 3 ? 'blue' : undefined }))
+}
+
 /** The rounds of a demo: from the round state when the extras have it, else estimated from the round ends. */
 export function timelineRounds(demo: AsyncParser, x: HighlanderExtras | undefined): TimelineRound[] {
-  const ends = demo.rounds ?? []
+  const ends = roundEnds(demo, x)
   const starts = x ? roundStarts(x) : []
 
   if (starts.length === 0) {
@@ -137,7 +144,7 @@ export function timelineKills(
     if (row.suicide || row.feign) continue
     if (x && markers.spy && row.kill?.customKill === 2) continue
     if (drops.size && [-1, 0, 1].some(d => drops.has(`${row.victim}:${row.tick + d}`))) continue
-    const team = teamOfAt(demo, row.killer, row.tick) || row.death.killerTeam
+    const team = teamOfAt(demo, row.killer, row.tick, x) || row.death.killerTeam
     if (team === 2) kills.red.push(row.tick + PLAYBACK_OFFSET)
     else if (team === 3) kills.blue.push(row.tick + PLAYBACK_OFFSET)
   }

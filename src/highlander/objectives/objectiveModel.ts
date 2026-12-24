@@ -356,7 +356,6 @@ export function headerAt(x: HighlanderExtras, tick: number): HeaderView {
       stopwatch: false,
     }
   }
-  const games = gamesWonAt(x, tick)
   const { game, decidedWin } = stopwatchGameAt(x, tick)
   const rules = rulesAt(x, tick)
   const center = decidedWin
@@ -365,8 +364,8 @@ export function headerAt(x: HighlanderExtras, tick: number): HeaderView {
       ? `Game ${game}, overtime`
       : `Game ${game}, half ${stopwatchHalfAt(x, tick)}`
   return {
-    red: { team: RED, name: redName, value: games.get(redName) ?? 0 },
-    blu: { team: BLU, name: bluName, value: games.get(bluName) ?? 0 },
+    red: { team: RED, name: redName, value: gamesWonAt(x, RED, tick) },
+    blu: { team: BLU, name: bluName, value: gamesWonAt(x, BLU, tick) },
     center,
     stopwatch: true,
   }

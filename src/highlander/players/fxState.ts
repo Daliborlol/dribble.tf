@@ -5,6 +5,7 @@
 // and the fx.* probes.
 
 import type { AsyncParser } from '@components/Analyse/Data/AsyncParser'
+import { userAt } from '@components/Analyse/Data/Stays'
 import { CLASS_MAP, HEALTH_MAP } from '@constants/mappings'
 import { CLOAK_TINT, HULL, TEAM_FX, teamKey } from '@highlander/constants'
 import { COND, condSet, HL } from '@highlander/extras/enums'
@@ -272,9 +273,9 @@ export function className(classId: number): string {
   return name && name !== 'empty' ? name.charAt(0).toUpperCase() + name.slice(1) : ''
 }
 
-function playerName(demo: AsyncParser, p: number): string | undefined {
+function playerName(demo: AsyncParser, p: number, tick: number): string | undefined {
   if (!(p >= 0) || p === 255) return undefined
-  return demo.entityPlayerMap.get(p)?.user.name
+  return userAt(demo, p, tick)?.name
 }
 
 /** Nameplate items (section 5 F1). Identity overrides apply whenever the spy is drawn as his disguise. */
@@ -287,7 +288,7 @@ export function computeNameplateExtra(input: FxInput, state: FxState): Nameplate
 
   // A spy drawn as his disguise wears the disguise's name, health, class and team on the plate as well
   if (drawnAsDisguise && disguise) {
-    extra.nameOverride = playerName(demo, disguise.target)
+    extra.nameOverride = playerName(demo, disguise.target, tick)
     extra.healthOverride = disguise.health
     extra.classOverride = disguise.cls
     extra.teamOverride = teamKey(disguise.team) ?? undefined
@@ -334,7 +335,7 @@ export function computeNameplateExtra(input: FxInput, state: FxState): Nameplate
     const disguised = (flags & HL.DISGUISED) !== 0
     const cls = disguising ? disguise.desiredCls || (disguised ? disguise.cls : 0) : disguise.cls
     const team = disguising ? disguise.desiredTeam || (disguised ? disguise.team : 0) : disguise.team
-    extra.disguise = { cls, team, disguising, targetName: disguising ? undefined : playerName(demo, disguise.target), health: disguising ? undefined : disguise.health }
+    extra.disguise = { cls, team, disguising, targetName: disguising ? undefined : playerName(demo, disguise.target, tick), health: disguising ? undefined : disguise.health }
     any = true
   }
 

@@ -57,12 +57,13 @@ function lookupOf(demo: AsyncParser): PlayerLookup {
   return lookup
 }
 
-/** Player index of a base PlayerRef: by steam id and entity, then steam id, then entity id; -1 unknown. */
+/** Player index of a base PlayerRef: by steam id and entity, then entity id (a player somebody replaced), then steam id; -1 unknown. */
 export function playerOfRef(demo: AsyncParser, ref: PlayerRef | null | undefined): number {
   if (!ref?.user) return -1
   const lookup = lookupOf(demo)
   const { steamId, entityId } = ref.user
-  return lookup.bySteamEntity.get(`${steamId}:${entityId}`) ?? lookup.bySteam.get(steamId) ?? demo.playerIndexOfEntity(entityId)
+  const p = lookup.bySteamEntity.get(`${steamId}:${entityId}`) ?? demo.playerIndexOfEntity(entityId)
+  return p >= 0 ? p : lookup.bySteam.get(steamId) ?? -1
 }
 
 const cache = new WeakMap<AsyncParser, { x: HighlanderExtras | undefined; index: DeathIndex }>()

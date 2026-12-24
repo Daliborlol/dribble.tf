@@ -7,6 +7,7 @@
 
 import type { AsyncParser } from '@components/Analyse/Data/AsyncParser'
 import { pausedTicks } from '@components/Analyse/Data/Pauses'
+import { userAt } from '@components/Analyse/Data/Stays'
 import { registerHlProbe } from '@highlander/debug'
 import { itemName, wearableDefs } from '@highlander/items'
 import { getState, useInstance } from '@zus/store'
@@ -201,16 +202,16 @@ function playersAt(tickArg?: number) {
   const tick = Math.max(0, Math.floor(tickArg ?? renderTickNow()))
   const rows = []
   for (let p = 0; p < demo.nextMappedPlayer; p++) {
-    const ref = demo.entityPlayerMap.get(p)
-    if (!ref) continue
-    const base = demo.playerCache.getPlayer(tick, p, ref.user as any)
+    const user = userAt(demo, p, tick)
+    if (!user) continue
+    const base = demo.playerCache.getPlayer(tick, p, user)
     const flags = getters.flagsAt(x, p, tick)
     const weapon = getters.activeWeaponAt(x, p, tick, base.classId)
     const disguise = getters.disguiseAt(x, p, tick)
     rows.push({
       p,
-      entityId: ref.user.entityId,
-      name: ref.user.name,
+      entityId: user.entityId,
+      name: user.name,
       team: base.teamId,
       classId: base.classId,
       health: base.health,

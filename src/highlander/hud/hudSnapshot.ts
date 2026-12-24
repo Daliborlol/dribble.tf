@@ -11,6 +11,7 @@
 // their previous object, so memoized rows skip re-rendering.
 
 import type { AsyncParser } from '@components/Analyse/Data/AsyncParser'
+import { userAt } from '@components/Analyse/Data/Stays'
 import { HEALTH_MAP } from '@constants/mappings'
 import { getState, useInstance, type StoreState } from '@zus/store'
 import { renderTickOf, useStoreValue } from '@utils/tickData'
@@ -498,8 +499,8 @@ export function computeHudSnapshot(
     else if (diff < 0) redBest.advantage = -diff
   }
   if (x) {
-    // Each medic's own latest uber at or before the tick, counted only from the current round's start: the
-    // stopwatch side swap and round restarts never carry another medic's or the previous round's uber over.
+    // Each medic's own latest uber at or before the tick, counted only from the current round's start: the stopwatch
+    // side swap, round restarts and substitutes never carry another medic's or the previous round's uber over.
     const index = scoreIndex(demo, x)
     const starts = stopwatchIndex(x).roundStarts
     const nStarts = countAtOrBefore(starts, tick)
@@ -507,10 +508,12 @@ export function computeHudSnapshot(
     const pOf = new Map<number, number>()
     for (const r of [...blue, ...red]) pOf.set(r.entityId, r.p)
     for (const r of [...medics.blue, ...medics.red]) {
-      const list = index.ubers[pOf.get(r.entityId) ?? -1] ?? []
+      const p = pOf.get(r.entityId) ?? -1
+      const list = index.ubers[p] ?? []
       const n = countAtOrBefore(list, tick)
       const last = n > 0 ? list[n - 1] : -Infinity
-      r.lastUberAgo = last >= roundStart && Number.isFinite(last) ? (tick - last) * ipt : null
+      const his = last >= roundStart && Number.isFinite(last) && userAt(demo, p, last)?.steamId === userAt(demo, p, tick)?.steamId
+      r.lastUberAgo = his ? (tick - last) * ipt : null
     }
   }
 

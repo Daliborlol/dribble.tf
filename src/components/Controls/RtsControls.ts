@@ -253,8 +253,12 @@ export class RtsControls extends THREE.EventDispatcher<{ change: object }> {
 
     const t = this.smoothing ? 1 - Math.exp(-SMOOTHING_RATE * dt) : 1
     const { current, goal } = this
-    current.target.lerp(goal.target, t)
-    current.radius = Math.exp(lerp(Math.log(current.radius), Math.log(goal.radius), t))
+    const { radius } = current
+    current.radius = Math.exp(lerp(Math.log(radius), Math.log(goal.radius), t))
+    // As far along as the distance is, or the spot under the cursor would swing away and back during a fast zoom
+    const zooming = Math.abs(Math.log(radius / goal.radius)) > 1e-3
+    const share = zooming ? (current.radius - radius) / (goal.radius - radius) : t
+    current.target.lerp(goal.target, share)
     current.theta = lerp(current.theta, goal.theta, t)
     current.phi = lerp(current.phi, goal.phi, t)
 

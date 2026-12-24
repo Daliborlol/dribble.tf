@@ -109,6 +109,8 @@ export const Stickers = () => {
 
     const handlePointerDownCapture = (event: PointerEvent) => {
       if (event.button !== 0) return
+      // In flight the hidden cursor stays where it was; a sticker there is not what was clicked
+      if (document.pointerLockElement) return
       if (isStickerPanelPointerEvent(event)) return
 
       const stickerId = isSceneCanvasPointerEvent(event, gl.domElement)
@@ -128,10 +130,7 @@ export const Stickers = () => {
         return
       }
 
-      const currentControls = (useInstance.getState().threeScene as any).controls
-      if (currentControls) {
-        currentControls.enabled = false
-      }
+      disableRtsControls()
 
       event.preventDefault()
       event.stopImmediatePropagation()
@@ -155,10 +154,7 @@ export const Stickers = () => {
   useEffect(() => {
     if (!interactionEnabled || !stickerDrag.active) return
 
-    const currentControls = (useInstance.getState().threeScene as any).controls
-    if (currentControls) {
-      currentControls.enabled = false
-    }
+    disableRtsControls()
 
     dragCursorRef.current = {
       screenX: stickerDrag.screenX,
@@ -897,6 +893,12 @@ function getWorldSpaceSizeForScreenPixels(
   }
 
   return pixelSize
+}
+
+/** Not the spectator camera: its `enabled` says that it holds the mouse, which only its disable() gives back. */
+function disableRtsControls() {
+  const { controls } = useInstance.getState().threeScene as any
+  if (controls?.name === 'rts') controls.enabled = false
 }
 
 function isSceneCanvasPointerEvent(event: PointerEvent, sceneCanvas: HTMLCanvasElement): boolean {

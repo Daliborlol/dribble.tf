@@ -11,8 +11,9 @@ import { isDrawnUnder } from '@utils/raycast'
  *   the centre of the screen (without moving the camera), so rotating swings around what you are
  *   looking at instead of a point in the air.
  * - Dragging to pan keeps the ground you grabbed under the cursor, and zooming goes toward the
- *   cursor, the way map apps and RTS games do. Zooming on at the closest distance goes through a
- *   roof into the room below it.
+ *   cursor, the way map apps and RTS games do. Zooming out always raises the camera, so with the
+ *   cursor at the horizon or on a wall it backs away from the middle of the view instead. Zooming
+ *   on at the closest distance goes through a roof into the room below it.
  * - Mouse: left drag rotates, right or middle drag pans (Ctrl or Cmd swaps the two, and so does
  *   Shift while no move key is down), the wheel zooms, double-click centres on that spot.
  * - Keys (while the canvas has focus): WASD pan, Q/E turn, Shift goes faster, R resets the view.
@@ -40,8 +41,10 @@ type Grab = Hold & { depth: number }
 
 /** A run of wheel events, or a pinch. */
 type ZoomGesture = Hold & {
-  /** The way on from the closest distance: how far, and in which direction */
-  passage: { direction: THREE.Vector3; left: number } | null
+  /** Zooming out has moved the spot from under the pointer: about the middle of the view, or at the limits. */
+  lost: boolean
+  /** The way on from the closest distance: to which surface, how far, and in which direction */
+  passage: { point: THREE.Vector3; direction: THREE.Vector3; left: number } | null
   /** What the closest distance has kept the gesture from zooming in: since when, and how much */
   stopped: { since: number; zoom: number } | null
 }
@@ -66,6 +69,8 @@ const WHEEL_PICK_MS = 300
 const MIN_PAN_DEPTH = 300
 /** How many times faster than the ground at the grabbed distance a drag may slide the map. */
 const MAX_GRAB_SPEED = 3
+/** Zooming out holds the ground under the pointer up to this many times as far away as what the view shows there. */
+const MAX_HOLD_DEPTH = 2
 /** The free height behind a surface that makes it a roof to zoom through, not a floor. */
 const ROOM_HEIGHT = 72
 /** How far away the surface behind it may be: across a building, not across the map. */
@@ -76,6 +81,7 @@ const MAX_PASSAGE = 1000
  */
 const STOPPED_MS = 400
 const STOPPED_ZOOM = 0.4
+const DOWN = new THREE.Vector3(0, 0, -1)
 /** As close to straight above as a pose can be and still have a heading. */
 const STRAIGHT_ABOVE = 1e-6
 /** The mouse buttons' bits in PointerEvent.buttons, by PointerEvent.button. */
@@ -253,17 +259,20 @@ export class RtsControls extends THREE.EventDispatcher<{ change: object }> {
 
     const t = this.smoothing ? 1 - Math.exp(-SMOOTHING_RATE * dt) : 1
     const { current, goal } = this
-    current.target.lerp(goal.target, t)
-    current.radius = Math.exp(lerp(Math.log(current.radius), Math.log(goal.radius), t))
+    const { radius } = current
+    current.radius = Math.exp(lerp(Math.log(radius), Math.log(goal.radius), t))
+    // As far along as the distance is, or the spot under the cursor would swing away and back during a fast zoom
+    const zooming = Math.abs(Math.log(radius / goal.radius)) > 1e-3
+    const share = zooming ? (current.radius - radius) / (goal.radius - radius) : t
+    current.target.lerp(goal.target, share)
     current.theta = lerp(current.theta, goal.theta, t)
     current.phi = lerp(current.phi, goal.phi, t)
 
     if (this.isSettled()) {
       copyState(current, goal)
       if (this.anchorAt === 'rest' && !this.isInteracting()) {
-        this.anchor(goal)
+        this.anchorAt = this.anchor(goal) ? null : 'turn'
         copyState(current, goal)
-        this.anchorAt = null
       }
     }
 
@@ -363,27 +372,35 @@ export class RtsControls extends THREE.EventDispatcher<{ change: object }> {
 
   /**
    * Moves the orbit point to the ground at the centre of the view, keeping the camera where it
-   * is. Skipped when that ground is out of reach or outside the limits, which would move it.
+   * is. Skipped when that ground is out of reach or outside the limits, which would move it. False
+   * when it is nearer than the closest distance, which leaves the orbit point behind it.
    */
-  private anchor(state: OrbitState) {
+  private anchor(state: OrbitState): boolean {
     const position = this.positionOf(state)
     const direction = state.target.clone().sub(position).normalize()
     const hit = this.raycastWorld(position, direction)
-    if (!hit) return
+    if (!hit) return true
 
     const distance = hit.distanceTo(position)
-    if (distance < this.minDistance || distance > this.maxDistance) return
-    if (this.limits && !this.limits.containsPoint(new THREE.Vector2(hit.x, hit.y))) return
+    if (distance < this.minDistance) return distance > this.minDistance * 0.99
+    if (distance > this.maxDistance) return true
+    if (this.limits && !this.limits.containsPoint(new THREE.Vector2(hit.x, hit.y))) return true
 
     state.target.copy(hit)
     state.radius = distance
+    return true
   }
 
   /** Before a turn: anchors both where the camera is and where it is heading. */
   private anchorToTurn() {
     if (!this.anchorAt) return
+    const { goal } = this
     this.anchor(this.current)
-    this.anchor(this.goal)
+    if (!this.anchor(goal) && this.isClosest()) {
+      // Low in a room the orbit point can be under the floor, and the turn would take the camera there
+      const floor = this.raycastWorld(this.positionOf(goal), DOWN)
+      if (floor) goal.target.z = Math.max(goal.target.z, floor.z)
+    }
     this.anchorAt = null
     this.apply()
   }
@@ -528,6 +545,24 @@ export class RtsControls extends THREE.EventDispatcher<{ change: object }> {
     return (2 * Math.tan(THREE.MathUtils.degToRad(this.object.fov / 2))) / height
   }
 
+  /** How far the near plane reaches below the camera. */
+  private nearPlaneDrop() {
+    const { near, fov } = this.object
+    const { phi } = this.goal
+    return near * (Math.cos(phi) + Math.tan(THREE.MathUtils.degToRad(fov / 2)) * Math.sin(phi))
+  }
+
+  /**
+   * What zooming out keeps under the pointer: the ground there, at the orbit point's height. The camera then always
+   * rises, and the orbit point stays on the ground. About a wall higher than the camera it would sink under the map.
+   * Null for the middle of the view: at the horizon, and where that ground is far behind what is under the pointer.
+   */
+  private groundUnder({ x, y, point }: ZoomGesture) {
+    const ground = this.planeAt(x, y, this.goal, this.goal.target.z)
+    const reach = MAX_HOLD_DEPTH * Math.max(this.goal.radius, this.depthOf(point))
+    return this.depthOf(ground) < reach ? ground : null
+  }
+
   /** Scales the distance by `factor`, keeping `point` (if any) where it is on screen. */
   private zoomAt(point: THREE.Vector3 | null, factor: number) {
     const radius = clamp(this.goal.radius * factor, this.minDistance, this.maxDistance)
@@ -545,7 +580,7 @@ export class RtsControls extends THREE.EventDispatcher<{ change: object }> {
 
   private startZoom(x: number, y: number): ZoomGesture {
     const point = this.pickGround(x, y, this.goal)
-    const gesture: ZoomGesture = { x, y, point, passage: null, stopped: null }
+    const gesture: ZoomGesture = { x, y, point, lost: false, passage: null, stopped: null }
     if (this.isClosest()) this.findPassage(gesture)
     return gesture
   }
@@ -566,12 +601,23 @@ export class RtsControls extends THREE.EventDispatcher<{ change: object }> {
         distance - passed > ROOM_HEIGHT &&
         (!surface || this.canZoomThrough(surface, point))
       ) {
-        gesture.point = point
-        gesture.passage = {
-          direction: ray.direction,
-          left: Math.max(distance - this.minDistance, passed + ROOM_HEIGHT / 4),
+        const { direction } = ray
+        let left = distance - this.minDistance
+        const floor = this.raycastWorld(ray.at(distance - 1, new THREE.Vector3()), DOWN)
+        if (floor && direction.z < 0) {
+          // On a floor the camera stops as high as it stands over the orbit point, which goes along
+          let height = this.minDistance * Math.cos(this.goal.phi)
+          const above = point.z - floor.z
+          // Toward the foot of a wall it stops before the near plane cuts the floor there
+          if (above >= 2) height = this.nearPlaneDrop() + 1 - above
+          left = Math.min(left, distance - height / -direction.z)
         }
-        return
+        if (surface) left = Math.max(left, passed + ROOM_HEIGHT / 4)
+        if (left > 1) {
+          gesture.passage = { point, direction, left }
+          return
+        }
+        surface = point
       }
       passed = distance
     }
@@ -581,7 +627,16 @@ export class RtsControls extends THREE.EventDispatcher<{ change: object }> {
     const zoom = -Math.log(factor)
     if (zoom <= 0 || !this.isClosest()) {
       gesture.passage = gesture.stopped = null
-      this.zoomAt(gesture.point, factor)
+      if (zoom > 0 && gesture.lost) {
+        gesture.point = this.pickGround(gesture.x, gesture.y, this.goal)
+        gesture.lost = false
+      }
+      const point = zoom > 0 ? gesture.point : this.groundUnder(gesture)
+      this.zoomAt(point, factor)
+      const { target } = this.goal
+      const { x, y } = target
+      this.clampState(this.goal)
+      if (zoom < 0 && (!point || target.x !== x || target.y !== y)) gesture.lost = true
       return
     }
 
@@ -596,6 +651,7 @@ export class RtsControls extends THREE.EventDispatcher<{ change: object }> {
 
     const { passage } = gesture
     if (!passage) return
+    gesture.point = passage.point
     const step = Math.min(passage.left, zoom * 2 * this.minDistance)
     this.goal.target.addScaledVector(passage.direction, step)
     passage.left -= step
@@ -698,9 +754,11 @@ export class RtsControls extends THREE.EventDispatcher<{ change: object }> {
     const { drag } = this
     if (!drag || drag.pointerId !== event.pointerId) return
     const { clientX: x, clientY: y, buttons } = event
+    // Released where the canvas did not hear of it, such as in a system dialog
+    if (!buttons) return this.onPointerUp(event)
 
     // While a button is down, another one only sends a pointermove: the drag goes on with the one pressed last
-    if (buttons && buttons !== drag.buttons) {
+    if (buttons !== drag.buttons) {
       const added = BUTTON_BITS.findIndex(bit => buttons & bit & ~drag.buttons)
       const held = BUTTON_BITS.findIndex(bit => buttons & bit)
       drag.buttons = buttons

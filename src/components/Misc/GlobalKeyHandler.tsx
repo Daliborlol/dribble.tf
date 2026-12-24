@@ -110,6 +110,7 @@ export const GlobalKeyHandler = () => {
             break
 
           case 'c':
+            if (event.repeat) break // also of a C that was held to fly down
             if (document.pointerLockElement) break // the spectator camera flies down with C
             if (drawing.enabled && drawing.tool === DrawingTool.BRUSH) {
               drawingCanvas?.clear()

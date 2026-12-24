@@ -1,8 +1,8 @@
 // Round banner (contract section 5 F5, setting hud.roundBanner): for 330 ticks after each roundWin, fading over
 // the last 33, "<team name> wins the round" with the reason in words. After a stopwatch first half it says what
 // the next attackers must beat; after a decided stopwatch game, who won it and the games score. HighlanderHud
-// places it at top 84 px, centred; it is 420 px wide (narrower when the player columns need the room, but never under
-// 300 px, which the text needs) and of fixed height, so the killfeed can start right below it.
+// places it at top 84 px, centred; it is 420 px wide (narrower when the player columns need the room, but up to 300 px
+// when its text does) and of fixed height, so the killfeed can start right below it.
 
 import React from 'react'
 
@@ -12,6 +12,9 @@ import { useHlSetting } from '@highlander/extras/hooks'
 import { jsonEqual, useHudSelect } from '@highlander/hud/hudSnapshot'
 import { bannerOpacity, type BannerView } from '@highlander/objectives/banner'
 import { HUD_LAYOUT } from '@highlander/objectives/layout'
+
+/** Between the player columns the banner grows with its text up to this width. */
+const TEXT_WIDTH = 300
 
 export const RoundBanner = React.memo(() => {
   const on = useHlSetting<boolean>('hud.roundBanner')
@@ -28,19 +31,26 @@ const BannerBox = React.memo(({ banner, opacity, mobile }: { banner: BannerView;
   const compact = useHlSetting<boolean>('hud.compactStatuses')
   const playerColumns = useHlSetting<boolean>('view.playerColumns') !== false
   const columns = compact && playerColumns && !mobile
-  // between the two player columns: 72 + 232 + 8 on each side; below 924 px it covers the inner ends of their top rows
-  const sideRoom = 2 * (HUD_LAYOUT.bluLeft + HUD_LAYOUT.rowWidth + 8)
+  // between the two player columns: 72 + 232 + 8 on each side. Below 924 px it moves toward the middle of their gap,
+  // which is 32 px to the right, and covers the inner ends of their top rows only when its text is wider than the gap
+  const side = HUD_LAYOUT.bluLeft + HUD_LAYOUT.rowWidth + 8
+  const gapShift = (HUD_LAYOUT.bluLeft - HUD_LAYOUT.redRight) / 2
   return (
     <div
       data-hl-layout="banner"
       className="flex select-none flex-col items-center justify-center overflow-hidden rounded-lg text-center leading-tight text-white shadow-lg"
       style={{
-        width: HUD_LAYOUT.bannerWidth,
-        maxWidth: columns ? `max(300px, calc(100vw - ${sideRoom}px))` : 'calc(100vw - 24px)',
+        width: 'max-content',
+        minWidth: `min(${HUD_LAYOUT.bannerWidth}px, calc(100vw - ${columns ? 2 * side : 24}px))`,
+        maxWidth: TEXT_WIDTH,
         height: HUD_LAYOUT.bannerHeight,
         opacity,
         // on mobile the reduced objective HUD sits lower (below the toolbar row)
-        transform: mobile ? `translateY(${HUD_LAYOUT.mobileBannerShift}px)` : undefined,
+        transform: mobile
+          ? `translateY(${HUD_LAYOUT.mobileBannerShift}px)`
+          : columns
+            ? `translateX(clamp(0px, calc(${side + TEXT_WIDTH / 2}px - 50vw), ${gapShift}px))`
+            : undefined,
         background: `linear-gradient(180deg, ${color}, ${color}e8)`,
         boxShadow: '0 0 0 1px rgb(0 0 0 / 0.5), 0 6px 16px rgb(0 0 0 / 0.35)',
       }}

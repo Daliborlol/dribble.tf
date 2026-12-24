@@ -26,6 +26,9 @@
 // .webp, scripts/assets/lib/texture-export.mjs). The entry gains files.{world, lightmap, conversion} and
 // `textures` (the keys with an item). A key another map already wrote in this build is reused.
 //
+// Prop textures are at most propsTextureMax=<px> (default 512) large, those of the models stage's models as large as
+// there (textureMaxSize=<px>, default 1024).
+//
 // Options (--set): propsMeshopt=false (quantization only), propsBakeVertexBudget=<n>, propsKeepTmp=true,
 // mapTextures=false (no textured world), mapTextureMax=<px> (default 2048; larger top mips are dropped),
 // mapWebp=false (no WebP fallback for DXT textures), mapWebpMax=<px> (default 512, the WebP fallback's largest
@@ -41,6 +44,9 @@ import { convertStaticProps } from '../../lib/static-props.mjs'
 import { findBspToGlb, bspToGlbVersion } from '../lib/model-export.mjs'
 import { sha256File } from '../lib/fsutil.mjs'
 import { exportVtf, textureGpuBytes } from '../lib/texture-export.mjs'
+import { MODEL_LIST } from '../models/list.mjs'
+import { mdlMaterials } from '../models/mdl.mjs'
+import { studioMaterials } from '../models/stage.mjs'
 
 const HERE = path.dirname(fileURLToPath(import.meta.url))
 // Every source file whose code decides the bytes of props-stock.glb, in a fixed order: this stage, the
@@ -151,10 +157,25 @@ function indexDir(dir) {
 const EXPORT_HASH = sourcesHash([path.resolve(HERE, '..', 'lib', 'texture-export.mjs'), path.resolve(HERE, '..', 'lib', 'vtf.mjs')])
 
 /**
+ * Base textures of the models stage's models, sorted. That stage reuses the item it finds here, so props that draw one
+ * of them (the payload cart, an ammo box) export it with that stage's cap instead of their smaller one.
+ */
+function modelTextureKeys(vpk) {
+  const keys = new Set()
+  for (const { model } of MODEL_LIST) {
+    const mdl = vpk.read(model)
+    if (!mdl) continue // in the PAK of a map
+    const { names, dirs } = mdlMaterials(mdl)
+    for (const { key } of studioMaterials([vpk], { materials: names.map(name => ({ name, searchPaths: dirs })) })) if (key) keys.add(key)
+  }
+  return [...keys].sort()
+}
+
+/**
  * Exports every texture of `textureList` ({ key: { lookup, source: 'pak' | 'vpk', alpha, cutoff } }) as a texture
  * item, reusing items with the same input key. Returns { textures, stats, unsupported }.
  */
-async function exportTextures(ctx, { folder, textureList, pakDir, options, written, reuseWritten = false, otherOptions = null, keptWorldTextures = null }) {
+async function exportTextures(ctx, { folder, textureList, pakDir, options: caps, modelTextures = [], written, reuseWritten = false, otherOptions = null, keptWorldTextures = null }) {
   const exportHash = EXPORT_HASH
   const pak = indexDir(pakDir)
   const textures = []
@@ -163,6 +184,7 @@ async function exportTextures(ctx, { folder, textureList, pakDir, options, writt
   for (const [key, t] of Object.entries(textureList)) {
     const vtf = t.source === 'pak' ? (pak.has(t.lookup) ? fs.readFileSync(pak.get(t.lookup)) : null) : ctx.vpk.read(t.lookup)
     if (!vtf) { unsupported[key] = 'not found'; continue }
+    const options = modelTextures.includes(key) ? { ...caps, textureMax: Math.max(caps.textureMax, caps.modelTextureMax) } : caps
     // Reuse an item this build (another map) or the previous one wrote from the same VTF bytes and options; its
     // `alpha` is the first map's VMT rule, and every world material carries its own (contract 12.3).
     const vtfSha = crypto.createHash('sha256').update(vtf).digest('hex')
@@ -296,6 +318,7 @@ export async function run(ctx) {
     lod: set.propsLod !== false,
     pak: set.propsPak !== false,
     textureMax: Number.isFinite(set.propsTextureMax) ? set.propsTextureMax : 512,
+    modelTextureMax: Number(set.textureMaxSize ?? 1024), // the models stage's cap (modelTextureKeys)
     webp: set.mapWebp !== false,
     webpMax: Number.isFinite(set.propsWebpMax) ? set.propsWebpMax : 256,
     sky: set.propsSky !== false,
@@ -312,6 +335,7 @@ export async function run(ctx) {
 
   const report = { maps: {}, built: [], kept: [], skipped: [] }
   const written = new Set() // texture keys this run wrote
+  const modelTextures = options.textured ? modelTextureKeys(ctx.vpk) : []
   const bspPathOf = info => ctx.bspPath(info.mapName)
   // The entries this run keeps as they are: folders --maps leaves out and folders whose BSP is missing. A missing BSP
   // says nothing against what an earlier build made from it (and --prune would delete those files), but an entry from
@@ -374,7 +398,7 @@ export async function run(ctx) {
     let lighting = { set: conversion.lightmap?.set ?? 'hdr', exposure: conversion.lightmap?.exposure ?? 1, floor: conversion.lightmap?.floor ?? 0 }
     let sunDirection = conversion.lightEnvironment?.direction ?? null
     const file = `maps/${folder}/props-stock.glb`
-    const inputKey = ctx.inputKey({ folder, bspSha256, mapName: info.mapName, publicProps: info.props, lighting, sunDirection, options, worldOptions, converterHash, toolVersion })
+    const inputKey = ctx.inputKey({ folder, bspSha256, mapName: info.mapName, publicProps: info.props, lighting, sunDirection, options, modelTextures, worldOptions, converterHash, toolVersion })
 
     const previous = ctx.manifest.maps[folder]
     if (!ctx.options.force && previous?.stats?.inputKey === inputKey && ctx.hasPackFile(file) && Object.values(previous.files ?? {}).every(f => ctx.hasPackFile(f))) {
@@ -453,7 +477,7 @@ export async function run(ctx) {
     // Prop textures after the world's, so a key both use keeps the world item (its larger cap).
     const propTextureList = { ...(result.textures ?? {}), ...(pakResult?.textures ?? {}), ...(skyResult?.textures ?? {}) }
     const propTextures = options.textured && Object.keys(propTextureList).length
-      ? await exportTextures(ctx, { folder, textureList: propTextureList, pakDir: path.join(tmp, 'pak'), options, written, reuseWritten: true, otherOptions: worldOptions, keptWorldTextures })
+      ? await exportTextures(ctx, { folder, textureList: propTextureList, pakDir: path.join(tmp, 'pak'), options, modelTextures, written, reuseWritten: true, otherOptions: worldOptions, keptWorldTextures })
       : null
     if (propTextures) ctx.log(`${folder}: prop textures ${propTextures.stats.textures} (${propTextures.stats.texturesWritten} written, ${propTextures.stats.texturesReused} reused, ${propTextures.stats.texturesUnsupported} unsupported), ${(propTextures.stats.textureGpuBytes / 1048576).toFixed(1)} MB GPU`)
     if (world) ctx.log(`${folder}: textured world, ${world.stats.textures} textures (${world.stats.texturesWritten} written, ${world.stats.texturesReused} reused, ${world.stats.texturesUnsupported} unsupported), ${(world.stats.textureGpuBytes / 1048576).toFixed(1)} MB GPU, ${(worldMs / 1000).toFixed(1)} s`)

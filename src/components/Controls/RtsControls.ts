@@ -275,6 +275,7 @@ export class RtsControls extends THREE.EventDispatcher<{ change: object }> {
       if (this.anchorAt === 'rest' && !this.isInteracting()) {
         this.anchorAt = this.anchor(goal) ? 'turn' : null
         copyState(current, goal)
+        this.leaveHill()
       }
     }
 
@@ -416,8 +417,34 @@ export class RtsControls extends THREE.EventDispatcher<{ change: object }> {
       }
       goal.radius = minDistance
     }
-    this.anchorAt = null
+    // The turn does not get it out of a hill
+    this.anchorAt = this.hillOver() ? 'rest' : null
     this.apply()
+  }
+
+  /**
+   * The ground over a camera that a pan took into a hill. Surfaces are only there from the front, so the camera has
+   * nothing below it then and nothing in view. Null anywhere else, such as in a room or under a bridge.
+   */
+  private hillOver() {
+    const { goal } = this
+    const position = this.positionOf(goal)
+    if (this.raycastWorld(position, DOWN)) return null
+    if (this.raycastWorld(position, goal.target.clone().sub(position).normalize())) return null
+    position.z += this.maxDistance
+    return this.intersectWorld(position, DOWN, false).pop()?.point ?? null
+  }
+
+  /** Raises a camera that has come to rest inside a hill to as high over it as the view is zoomed out. */
+  private leaveHill() {
+    const { goal } = this
+    const ground = this.hillOver()
+    if (!ground) return
+    const height = Math.min(goal.radius, this.panDepth) * Math.cos(goal.phi)
+    goal.target.z += ground.z + height - this.positionOf(goal).z
+    this.anchorAt = 'rest'
+    // Other ground is under the pointer now
+    this.wheel = null
   }
 
   //

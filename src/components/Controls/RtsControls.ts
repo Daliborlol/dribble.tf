@@ -66,6 +66,8 @@ const WHEEL_PICK_MS = 300
 const MIN_PAN_DEPTH = 300
 /** How many times faster than the ground at the grabbed distance a drag may slide the map. */
 const MAX_GRAB_SPEED = 3
+/** Zooming out holds the ground under the pointer up to this many times as far away as what the view shows there. */
+const MAX_HOLD_DEPTH = 2
 /** The free height behind a surface that makes it a roof to zoom through, not a floor. */
 const ROOM_HEIGHT = 72
 /** How far away the surface behind it may be: across a building, not across the map. */
@@ -532,6 +534,17 @@ export class RtsControls extends THREE.EventDispatcher<{ change: object }> {
     return (2 * Math.tan(THREE.MathUtils.degToRad(this.object.fov / 2))) / height
   }
 
+  /**
+   * What zooming out keeps under the pointer: the ground there, at the orbit point's height. The camera then always
+   * rises, and the orbit point stays on the ground. About a wall higher than the camera it would sink under the map.
+   * Null for the middle of the view: at the horizon, and where that ground is far behind what is under the pointer.
+   */
+  private groundUnder({ x, y, point }: ZoomGesture) {
+    const ground = this.planeAt(x, y, this.goal, this.goal.target.z)
+    const reach = MAX_HOLD_DEPTH * Math.max(this.goal.radius, this.depthOf(point))
+    return this.depthOf(ground) < reach ? ground : null
+  }
+
   /** Scales the distance by `factor`, keeping `point` (if any) where it is on screen. */
   private zoomAt(point: THREE.Vector3 | null, factor: number) {
     const radius = clamp(this.goal.radius * factor, this.minDistance, this.maxDistance)
@@ -585,7 +598,7 @@ export class RtsControls extends THREE.EventDispatcher<{ change: object }> {
     const zoom = -Math.log(factor)
     if (zoom <= 0 || !this.isClosest()) {
       gesture.passage = gesture.stopped = null
-      this.zoomAt(gesture.point, factor)
+      this.zoomAt(zoom > 0 ? gesture.point : this.groundUnder(gesture), factor)
       return
     }
 

@@ -184,7 +184,9 @@ export const MatchKillfeedPanel = React.memo(() => {
           )}
 
           {isOpen && (
+            // Keyed by demo: useExtras keeps the extras of a component's first render for as long as it is mounted
             <EventList
+              key={demoId}
               tickRate={tickRate}
               filterText={filterText}
               chips={hlEnabled ? chips : null}
@@ -235,7 +237,7 @@ const EventList = React.memo(({ tickRate, filterText, chips, onSeek, onFilter }:
 
   const ticks = useMemo(() => filteredEvents.map(event => event.tick), [filteredEvents])
   const now = useStore(state => countAtOrBefore(ticks, renderTickOf(state.playback.tick)) - 1)
-  const { listRef, nowOutOfView, onScroll, scrollToNow } = useFollowNow(now, filteredEvents, parser)
+  const { listRef, nowOutOfView, onScroll, scrollToNow } = useFollowNow(now, filteredEvents)
 
   return (
     <div className="relative">
@@ -273,11 +275,8 @@ const EventList = React.memo(({ tickRate, filterText, chips, onSeek, onFilter }:
   )
 })
 
-/**
- * Keeps the row at index `now` of a scrolling list in its middle until the user scrolls the list. Another `demo`
- * resumes that.
- */
-function useFollowNow(now: number, rows: unknown, demo: unknown) {
+/** Keeps the row at index `now` of a scrolling list in its middle until the user scrolls the list. */
+function useFollowNow(now: number, rows: unknown) {
   const listRef = useRef<HTMLDivElement>(null)
   const following = useRef(true)
   const ownScrollTop = useRef(0) // where scrollToNow left the list; any other position is the user's
@@ -317,10 +316,6 @@ function useFollowNow(now: number, rows: unknown, demo: unknown) {
   }, [checkNow])
 
   const follow = useCallback(() => (following.current ? scrollToNow() : checkNow()), [scrollToNow, checkNow])
-
-  useLayoutEffect(() => {
-    following.current = true
-  }, [demo])
 
   // Also under the mouse, where a row's filter button is clicked: a shorter list clamps its scroll, and unless
   // scrollToNow has set a new position by then, that scroll event reads as the user's

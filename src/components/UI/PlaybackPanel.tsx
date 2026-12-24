@@ -745,7 +745,8 @@ export const PlaybackPanel = () => {
           <TimelineSlider maxTicks={maxTicks} isMobile={isMobile} layers={layers} onSeek={seekFromPanel} />
 
           {/* Highlander timeline markers ([ and ] step through them) */}
-          {!isMobile && <HlTimelineMarkers maxTicks={maxTicks} />}
+          {/* Keyed by demo: mounted over one, when a phone is turned, useExtras would keep that demo's extras */}
+          {!isMobile && <HlTimelineMarkers key={parsedDemo?.id} maxTicks={maxTicks} />}
 
           {!isMobile && hasDemo && <TimelineHover containerRef={timelineRef} maxTicks={maxTicks} />}
 

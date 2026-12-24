@@ -46,17 +46,23 @@ function folderReader(dir) {
   }
 }
 
-const pakBsp = (ctx, folder) => path.join(ctx.options.bspDir, `${ctx.publicMapInfo(folder).mapName}.bsp`)
+const pakBsp = (ctx, folder) => ctx.bspPath(ctx.publicMapInfo(folder).mapName)
 
 /**
- * Carries the item `key` and its textures over from the previous build when that read the same VPKs and their files
- * are still in the pack. Returns their keys, or null when there is nothing to keep.
+ * Carries the item `key`, which comes out of the BSP of map `folder`, and its textures over from the previous build when
+ * that read the same VPKs and their files are still in the pack. Returns their keys, or null when there is nothing to
+ * keep. Throws for one from other VPKs, as the maps stage does, unless --maps leaves its map out.
  */
-function keepPrevious(ctx, key) {
-  const items = ctx.previous?.builtFrom.fingerprint === ctx.fingerprint ? ctx.previous.items : null
+function keepPrevious(ctx, key, folder) {
+  const items = ctx.previous?.items
   if (items?.[key]?.stage !== ctx.stage) return null
   const keys = [key, ...(items[key].textures ?? [])].filter(k => items[k])
   if (!keys.every(k => [items[k].file, items[k].webp].filter(Boolean).every(f => ctx.hasPackFile(f)))) return null
+  if (ctx.previous.builtFrom.fingerprint !== ctx.fingerprint) {
+    if (!ctx.options.maps.includes(folder)) return null
+    throw new Error(`this pack has ${key} from other VPKs, and it cannot be built again, because the BSP of ${folder} is not in ${ctx.options.bspDirs.join(' or ')}. ` +
+      'Pass a --bsp-dir that has it (TF2 keeps maps downloaded from servers in tf/download/maps), or drop the model by leaving that map out of --maps')
+  }
   for (const k of keys) {
     const { stage: _stage, ...item } = items[k]
     if (!ctx.manifest.items[k]) ctx.addItem(k, item)
@@ -142,7 +148,7 @@ export async function run(ctx) {
     let source = 'vpk'
     if (entry.pak) {
       // Without the BSP the model an earlier build made from it stays, as in the maps stage
-      const kept = fs.existsSync(pakBsp(ctx, entry.pak)) ? null : keepPrevious(ctx, key)
+      const kept = fs.existsSync(pakBsp(ctx, entry.pak)) ? null : keepPrevious(ctx, key, entry.pak)
       if (kept) {
         for (const k of kept) wanted.add(k)
         stats.skipped++

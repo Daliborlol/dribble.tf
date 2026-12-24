@@ -20,14 +20,17 @@
 //   8. --force --stages maps keeps the model items and gives the same bytes
 //   9. a stage that rewrites a carried map file without setMap gets the new size in the manifest
 //  10. SIGINT during a stage exits 130, keeps the manifest and leaves no <out>/.tmp
+//  11. the real maps and models stages without the BSP that a map or the cart in the pack came from, with --force and
+//      --prune: kept from the same VPKs; from other VPKs exit 1 and nothing changed; dropped when --maps leaves it out
 
 import fs from 'node:fs'
 import path from 'node:path'
 import { spawn, spawnSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 import assert from 'node:assert/strict'
-import { readManifest, verifyManifestFiles } from '../lib/manifest.mjs'
+import { readManifest, verifyManifestFiles, writeManifest } from '../lib/manifest.mjs'
 import { sha256File, walkFiles } from '../lib/fsutil.mjs'
+import { canonicalJson, sha256 } from '../lib/vpk.mjs'
 
 const HERE = path.dirname(fileURLToPath(import.meta.url))
 const ASSETS = path.resolve(HERE, '..')
@@ -188,6 +191,51 @@ assert.equal(Object.keys(m9.manifest.items).length, 6)
   assert.equal(sha256File(path.join(a, 'manifest.json')), manifestBefore)
   assert.equal(fs.existsSync(path.join(a, '.tmp')), false, '.tmp left after SIGINT')
   assert.equal(fs.existsSync(path.join(a, '.build.lock')), false, 'lock left after SIGINT')
+}
+
+// 11. maps and the cart whose BSP is not where the build looks
+{
+  const pack = path.join(absBase, 'no-bsps'), bsps = path.join(absBase, 'bsps'), tool = path.join(absBase, 'bsp-to-glb')
+  fs.mkdirSync(bsps)
+  fs.writeFileSync(tool, '#!/bin/sh\necho no BSP, no use\n', { mode: 0o755 })
+  const real = [...vpkArgs, '--out', pack, '--bsp-dir', bsps, '--bsp-to-glb', tool, '--force', '--prune']
+  const cart = 'models/props_tow/tow_cart.mdl', cartOnly = ['--set', `modelsOnly=["${cart}"]`]
+  assert.equal(build('fixture maps for the missing BSPs', [...vpkArgs, '--out', pack, '--stage-dir', path.join(HERE, 'fixture-stages'), '--stages', 'maps']).status, 0)
+  const m11 = readManifest(pack).manifest
+  const cartFile = 'models/props_tow/tow_cart.glb'
+  fs.mkdirSync(path.join(pack, path.dirname(cartFile)), { recursive: true })
+  fs.writeFileSync(path.join(pack, cartFile), 'cart')
+  m11.items[cart] = { kind: 'model', file: cartFile, bytes: 4, sha256: sha256File(path.join(pack, cartFile)), stage: 'models', textures: [] }
+  writeManifest(pack, m11)
+  const built = snapshot(pack)
+  const files = () => Object.keys(snapshot(pack)).filter(f => f !== 'manifest.json')
+
+  const same = build('maps stage without BSPs, same VPKs', [...real, '--stages', 'maps'])
+  assert.equal(same.status, 0, same.stderr)
+  assert.equal(same.stdout.match(/missing; kept the previous entry/g)?.length, Object.keys(m11.maps).length)
+  const sameCart = build('models stage without the BSP of the cart, same VPKs', [...real, '--stages', 'models', ...cartOnly])
+  assert.equal(sameCart.status, 0, sameCart.stderr)
+  assert.match(sameCart.stdout, /missing; kept the previous item/)
+  assert.deepEqual(files(), Object.keys(built).filter(f => f !== 'manifest.json'))
+
+  // the pack was built before a TF2 update
+  const old = readManifest(pack).manifest
+  old.builtFrom.vpks[0].bytes += 1
+  old.builtFrom.fingerprint = sha256(canonicalJson(old.builtFrom.vpks))
+  writeManifest(pack, old)
+  const before11 = snapshot(pack)
+  for (const [name, args] of [['maps', ['--stages', 'maps']], ['models', ['--stages', 'models', ...cartOnly]]]) {
+    const r = build(`${name} stage without BSPs, other VPKs`, [...real, ...args])
+    assert.equal(r.status, 1, r.stdout)
+    assert.match(r.stderr, /cannot be built again/)
+    assert.deepEqual(snapshot(pack), before11, name)
+  }
+  const others = Object.keys(old.maps)
+  const dropped = build('maps stage that leaves the maps out, other VPKs', [...real, '--stages', 'maps', '--maps', 'pl_vigil_rc10'])
+  assert.ok(!others.includes('pl_vigil_rc10'))
+  assert.equal(dropped.status, 0, dropped.stderr)
+  assert.match(dropped.stdout, /dropped the previous entries of maps, models/)
+  assert.deepEqual(readManifest(pack).manifest.maps, {})
 }
 
 if (opt('out')) fs.writeFileSync(opt('out'), `${JSON.stringify(results, null, 2)}\n`)

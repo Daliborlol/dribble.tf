@@ -1134,6 +1134,8 @@ export const applySetupAction = async (
     dispatch({ type: 'APPLY_SETUP_STICKERS', payload: { stickers, name: setup.name } })
     setupCameraBridge.apply(camera)
     dispatch({ type: 'CLEAR_PENDING_SHARED_SETUP' })
+    // A shared one is what the address bar names
+    if (!options.fromShared) replaceDemoPageUrl()
 
     addEventHistoryAction(options.fromShared ? 'loadSharedSetup' : 'loadSetup', setup.name)
     return true

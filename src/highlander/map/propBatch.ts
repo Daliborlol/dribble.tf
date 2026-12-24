@@ -124,7 +124,7 @@ function sourceArrays(geometry: THREE.BufferGeometry, cache: Map<THREE.BufferGeo
 
 // Frees a CPU copy after its one upload. This assumes nothing re-uploads the attribute or the array texture: a
 // WebGL context restore, or disposing the geometry and drawing it again, would send empty data (black or broken
-// props). Nothing in this app does either. Only the colours
+// props). StaticProps bakes the file again after a restore, and nothing in this app does the other. Only the colours
 // and the array mips are freed; `dribbleLayer` (1 byte per vertex) keeps its Uint8 copy.
 function freeArray(this: THREE.BufferAttribute) {
   ;(this as unknown as { array: ArrayLike<number> }).array = new Float32Array(0)

@@ -229,7 +229,7 @@ const ChatLines = (props: ChatHudProps) => {
 
   return (
     // Ends before the playback bar: half of its 482 px, the layer's margin and a gap
-    <div className="text-outline pointer-events-none max-w-[max(16rem,min(46rem,calc(50vw-18.5rem)))] select-none space-y-1 [overflow-wrap:anywhere]">
+    <div className="text-outline pointer-events-none max-w-[min(46rem,calc(50vw-18.5rem))] select-none space-y-1 [overflow-wrap:anywhere]">
       {visible.map((entry, idx) => {
         const opacity = chatOpacity(entry.tick, tick, intervalPerTick)
 

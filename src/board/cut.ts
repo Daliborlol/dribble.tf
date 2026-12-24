@@ -270,36 +270,44 @@ class MapClipper {
    * compiling one holds the picture up for some tens of milliseconds.
    */
   warmUp(gl: THREE.WebGLRenderer, scene: THREE.Scene, camera: THREE.Camera) {
-    if (this.queue.length === 0) return
+    // Asking a lost context for a shader throws
+    if (this.queue.length === 0 || gl.getContext().isContextLost()) return
     const drawnInto = gl.getRenderTarget()
     const wasClipping = gl.localClippingEnabled
     const { scene: one, target } = (this.warmUpScene ??= makeWarmUpScene())
 
     // three takes the number of planes of a new shader from the last thing it drew: one clipped triangle sets it
     gl.localClippingEnabled = true
-    gl.setRenderTarget(target)
-    gl.render(one, camera)
-    gl.setRenderTarget(this.warmedIntoBuffer ? target : null)
+    try {
+      gl.setRenderTarget(target)
+      gl.render(one, camera)
+      gl.setRenderTarget(this.warmedIntoBuffer ? target : null)
 
-    const known = gl.info.programs?.length ?? 0
-    const start = performance.now()
-    while (
-      this.queue.length > 0 &&
-      (gl.info.programs?.length ?? 0) === known &&
-      performance.now() - start < WARM_UP_MS
-    ) {
-      const mesh = this.queue.pop()!
-      // compile() walks what it is given and looks for the lights in the scene
-      const only = { traverse: (visit: (object: THREE.Object3D) => void) => visit(mesh), traverseVisible: () => {} }
-      gl.compile(only as unknown as THREE.Object3D, camera, scene)
-      for (const material of Array.isArray(mesh.material) ? mesh.material : [mesh.material]) {
-        const program = gl.properties.get(material).currentProgram
-        if (program) this.compiling.add(program)
-        this.warmed.add(material)
+      const known = gl.info.programs?.length ?? 0
+      const start = performance.now()
+      while (
+        this.queue.length > 0 &&
+        (gl.info.programs?.length ?? 0) === known &&
+        performance.now() - start < WARM_UP_MS
+      ) {
+        const mesh = this.queue.pop()!
+        // compile() walks what it is given and looks for the lights in the scene
+        const only = { traverse: (visit: (object: THREE.Object3D) => void) => visit(mesh), traverseVisible: () => {} }
+        gl.compile(only as unknown as THREE.Object3D, camera, scene)
+        for (const material of Array.isArray(mesh.material) ? mesh.material : [mesh.material]) {
+          const program = gl.properties.get(material).currentProgram
+          if (program) this.compiling.add(program)
+          this.warmed.add(material)
+        }
       }
+    } catch (error) {
+      // The context went meanwhile. The cut then compiles its shaders when it shows
+      console.error('[board] the shaders of the cut could not be prepared', error)
+      this.stopWaiting()
+    } finally {
+      gl.setRenderTarget(drawnInto)
+      gl.localClippingEnabled = wasClipping
     }
-    gl.setRenderTarget(drawnInto)
-    gl.localClippingEnabled = wasClipping
   }
 
   /** The shaders asked for are compiled: a cut shows without a freeze. */

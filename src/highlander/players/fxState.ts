@@ -439,6 +439,8 @@ export interface OverlayState {
   milk: boolean
   gas: boolean
   marked: boolean
+  /** a nameplate on screen says so with a lasting MARKED tag: no skull there */
+  markedOnPlate: boolean
   stun: boolean
   overheal: boolean
   teleport: boolean
@@ -506,11 +508,11 @@ export function computeOverlays(input: FxInput, state: FxState): OverlayState | 
     milk: debuffs && on(HL.MILKED),
     gas: debuffs && state.gas,
     // The game hides the mark-for-death icon on stealthed and disguised players (C_TFPlayer::UpdatedMarkedForDeathEffect).
+    marked: debuffs && !unseen && on(HL.MARKED) && !state.cloaked && !on(HL.DISGUISED),
     // Where every plate keeps its tags, the plate's MARKED tag (with a skull) carries it instead: the plate covers the
-    // space above the head where the skull would float. The TF2 look hides most plates and drops the tag after 2 s.
-    marked:
-      debuffs && !unseen && on(HL.MARKED) && !state.cloaked && !on(HL.DISGUISED) &&
-      !(s.nameplates && s.nameplateExtras && s.platesAll && s.plateTagsStay),
+    // space above the head where the skull would float. The TF2 look hides most plates and drops the tag after 2 s, and
+    // the X1 cap hides the plates of the farthest players, who keep the skull.
+    markedOnPlate: s.nameplates && s.nameplateExtras && s.platesAll && s.plateTagsStay,
     stun: debuffs && !unseen && on(HL.STUNNED),
     overheal: overheal && !unseen && on(HL.OVERHEALED),
     teleport: overheal && !unseen && on(HL.TELEPORTED),
@@ -521,8 +523,8 @@ export function computeOverlays(input: FxInput, state: FxState): OverlayState | 
   return o
 }
 
-/** Names of the overlay effects in `o` that draw at `tickF` (the fx.overlays probe). */
-export function overlayNames(o: OverlayState | null, tickF: number): string[] {
+/** Names of the overlay effects in `o` that draw at `tickF` (the fx.overlays probe), with his nameplate on screen or not. */
+export function overlayNames(o: OverlayState | null, tickF: number, plateShown: boolean): string[] {
   if (!o) return []
   const names: string[] = []
   if (o.quickfix) names.push('quickfix')
@@ -537,7 +539,7 @@ export function overlayNames(o: OverlayState | null, tickF: number): string[] {
   if (o.jarate) names.push('jarate')
   if (o.milk) names.push('milk')
   if (o.gas) names.push('gas')
-  if (o.marked) names.push('marked')
+  if (o.marked && !(o.markedOnPlate && plateShown)) names.push('marked')
   if (o.stun) names.push('stun')
   if (o.overheal) names.push('overheal')
   if (o.teleport) names.push('teleport')

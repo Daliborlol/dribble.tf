@@ -11,7 +11,8 @@
 //   CAP scoring.caps, else captured events listing the player
 //   BLD destroyed events with that attacker; a removed sapper is no building there, as on TF2's scoreboard
 //   classes played: class icons in order of first play, from the base meta cache (64-tick resolution)
-// The counts start at the last round start that reset the scores (matchRestarts), as the game's own totals do.
+// The counts and the classes start at the last round start that reset the scores (matchRestarts), as the game's own
+// totals do.
 // Columns whose source has no data in this demo hide (section 3.9). The rows are the players connected at the tick;
 // at the end of a demo, after players left the finished match, everyone who was there shortly before (rosterAt).
 
@@ -37,6 +38,7 @@ export interface ScoreIndex {
   headshots: number[][]
   caps: number[][]
   destroyed: number[][]
+  /** every change of class; 0 while the player is on neither RED nor BLU */
   classes: { tick: number; cls: number }[][]
   /** round starts that reset the scores; the lists above also hold the ticks before them */
   restarts: number[]
@@ -196,16 +198,14 @@ export function scoreIndex(demo: AsyncParser, x?: HighlanderExtras): ScoreIndex 
     }
   }
 
-  // classes played, in order of first play
   for (let p = 0; p < n; p++) {
     if (!demo.entityPlayerMap.has(p)) continue
-    const seen = new Set<number>()
+    let held = 0
     for (let t = 0; t < demo.ticks; t += META_STEP) {
-      const cls = demo.playerCache.metaCache.getMeta(p, t).classId
-      if (cls >= 1 && cls <= 9 && !seen.has(cls)) {
-        seen.add(cls)
-        index.classes[p].push({ tick: t, cls })
-      }
+      const { classId, teamId } = demo.playerCache.metaCache.getMeta(p, t)
+      const cls = (teamId === 2 || teamId === 3) && classId >= 1 && classId <= 9 ? classId : 0
+      if (cls !== held) index.classes[p].push({ tick: t, cls })
+      held = cls
     }
   }
 
@@ -324,6 +324,17 @@ export function rosterAt(demo: AsyncParser, tick: number): { players: CachedPlay
   return { players: roster, tick: found }
 }
 
+/** Classes a player had between the ticks, in order of first play; the one he entered `from` with is the first. */
+function classesBetween(changes: { tick: number; cls: number }[], from: number, tick: number): number[] {
+  const classes: number[] = []
+  for (let i = 0; i < changes.length && changes[i].tick <= tick; i++) {
+    const { cls } = changes[i]
+    const over = i + 1 < changes.length && changes[i + 1].tick <= from
+    if (cls > 0 && !over && !classes.includes(cls)) classes.push(cls)
+  }
+  return classes
+}
+
 /** Player stats at the tick for every connected RED/BLU player (rosterAt); BLU table first. */
 export function scoreboardAt(demo: AsyncParser, x: HighlanderExtras | undefined, tick: number): ScoreboardView {
   const index = scoreIndex(demo, x)
@@ -368,7 +379,7 @@ export function scoreboardAt(demo: AsyncParser, x: HighlanderExtras | undefined,
       headshots: at(index.headshots[p]),
       caps: scoring ? scoring.caps : at(index.caps[p]),
       destroyed: at(index.destroyed[p]),
-      classes: (index.classes[p] ?? []).filter(c => c.tick <= tick).map(c => c.cls),
+      classes: classesBetween(index.classes[p] ?? [], from, tick),
     }
     if (row.classes.length === 0 && player.classId >= 1) row.classes.push(player.classId)
     teams[player.teamId === 3 ? 0 : 1].rows.push(row)

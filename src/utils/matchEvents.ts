@@ -2,11 +2,11 @@ import { AsyncParser, CachedDeath } from '@components/Analyse/Data/AsyncParser'
 import type { PlayerRef } from '@components/Analyse/Data/Types'
 import type { HighlanderExtras } from '@highlander/extras/types'
 import { findTicks } from '@highlander/extras/findTicks'
-import { medigunAt } from '@highlander/extras/getters'
 import { deathIndex } from '@highlander/objectives/deaths'
 import { prettyPointName } from '@highlander/objectives/format'
 import { teamOfAt } from '@highlander/objectives/scoreboardModel'
 import { eventsOf, teamNameAt } from '@highlander/objectives/stopwatch'
+import { isMinorPop, uberPops } from '@highlander/objectives/uberPops'
 
 export interface MatchKillEvent {
   type: 'kill'
@@ -33,6 +33,10 @@ export interface MatchUberEvent {
   medicEntityId: number
   /** medigun type name, when the extras know it */
   medigun?: string
+  /** Vaccinator charges used back to back (uberPops.ts), else 1 */
+  charges?: number
+  /** a Vaccinator charge or two: no uber next to the others */
+  minor?: boolean
 }
 
 /** Highlander match-feed rows: captures, round results, buildings, medic drops and spy moments (extras only). */
@@ -153,24 +157,26 @@ export function getAllKills(parser: AsyncParser, extras?: HighlanderExtras): Mat
 const MEDIGUN_NAMES: Record<string, string> = { medigun: 'Medi Gun', kritzkrieg: 'Kritzkrieg', quickfix: 'Quick-Fix', vaccinator: 'Vaccinator' }
 
 /**
- * Uber pops. With the extras: the player_chargedeployed events (exact tick and medigun type). Without them, or
- * on old demos that never recorded the event: a charge drop below 95 % in the base uber cache (16-tick steps).
+ * Uber pops. With the extras: the player_chargedeployed events (exact tick and medigun type), a run of Vaccinator
+ * charges as one. Without them, or on old demos that never recorded the event: a charge drop below 95 % in the base
+ * uber cache (16-tick steps).
  */
 export function getUberPops(parser: AsyncParser, extras?: HighlanderExtras): MatchUberEvent[] {
   const deployed = extras ? eventsOf(extras, 'uberDeployed') : []
   if (extras && deployed.length > 0) {
     const events: MatchUberEvent[] = []
-    for (const e of deployed) {
+    for (const e of uberPops(extras, deployed)) {
       const ref = parser.entityPlayerMap.get(e.medic)
       if (!ref) continue
-      const type = medigunAt(extras, e.medic, e.tick)?.type
       events.push({
         type: 'uber',
         tick: e.tick,
         medicName: ref.user.name,
         medicTeam: teamOfAt(parser, e.medic, e.tick),
         medicEntityId: ref.user.entityId,
-        medigun: type ? MEDIGUN_NAMES[type] : undefined,
+        medigun: e.type ? MEDIGUN_NAMES[e.type] : undefined,
+        charges: e.charges,
+        minor: isMinorPop(e),
       })
     }
     return events

@@ -755,6 +755,8 @@ export class RtsControls extends THREE.EventDispatcher<{ change: object }> {
     this.lastDownAt = performance.now()
 
     if (event.pointerType === 'touch') {
+      // The first finger: none that was missed on its way out is still there
+      if (event.isPrimary) this.touches.clear()
       this.touches.set(event.pointerId, { x: event.clientX, y: event.clientY })
       if (this.touches.size === 1 && !this.pointerTool) this.anchorToTurn()
       if (this.touches.size === 2) this.startPinch()

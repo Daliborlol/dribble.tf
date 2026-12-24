@@ -314,6 +314,17 @@ const applySource = async (source: SessionSource, rev: number) => {
   alignPlayback()
 }
 
+/** Back from what this person picked while they drove, and the session never took. */
+const dropUnheardPick = () => {
+  const live = useLive.getState()
+  const { source, sourceRev } = live
+  if (!link || applying !== null || !source || selectIsDriver(live)) return
+  // One that could not be loaded here would be tried again for ever
+  if (reported.state !== 'ready' || isOnScreen(source)) return
+  showToast(`${selectDriver(live)?.name ?? 'Someone else'} picks the demo now, so yours was closed`)
+  void applySource(source, sourceRev)
+}
+
 /** The demo or map of the session, after joining or when it changed. */
 export const receiveSource = (
   source: SessionSource,
@@ -333,7 +344,7 @@ export const receiveSource = (
     // The same demo from elsewhere: the upload is through, or it was offered again
     if (reported.state === 'failed' && source.kind === 'demo' && source.origin.kind !== 'none') {
       void applySource(source, rev)
-    }
+    } else dropUnheardPick()
     return
   }
   useLive.setState({ isSynced: true })
@@ -350,9 +361,9 @@ const onOwnLoad = () => {
   if (isOnScreen(source)) {
     reportLoad({ state: 'ready' })
     alignPlayback()
-  } else if (reported.state === 'ready') {
-    reportLoad({ state: 'failed' })
-  }
+  } else if (source.kind === 'demo' && source.origin.kind === 'none') {
+    if (reported.state === 'ready') reportLoad({ state: 'failed' })
+  } else dropUnheardPick()
 }
 
 //
@@ -375,6 +386,12 @@ const openLink = (demoLink: DemoLink): boolean => {
     reportError("You can't open this now", reason)
     return true
   }
+  const { hash } = 'viewerUrl' in demoLink ? new URL(demoLink.viewerUrl) : { hash: '' }
+  if (parseSetupHash(hash)) {
+    // As if it had been opened in this tab, but without leaving the page
+    window.location.hash = hash
+    return true
+  }
   const wanted = readDemoLink(demoLink)
   if (!wanted) return false
   void (async () => {
@@ -382,18 +399,19 @@ const openLink = (demoLink: DemoLink): boolean => {
     const request = await resolveDemoAction(wanted)
     if (!request || load.aborted) return
     const loaded = await loadUrlDemoAction(request, load)
-    if (loaded?.tick) goToTickAction(loaded.tick)
+    // Not loaded.tick: after a reload of the page that can be where an older viewing left the demo
+    if (loaded && request.tick) goToTickAction(request.tick)
   })()
   return true
 }
 
-/** The demo a link names. Null for a setup or another session, which are for the page to open. */
+/** The demo a link names. Null for another session, which is for the page to open. */
 const readDemoLink = (demoLink: DemoLink): Parameters<typeof resolveDemoAction>[0] | null => {
   if ('param' in demoLink) {
     return demoLink.param === 'demo' ? { demoId: demoLink.value } : { demoUrl: demoLink.value }
   }
   const { hash, searchParams } = new URL(demoLink.viewerUrl)
-  if (parseSetupHash(hash) || parseSessionHash(hash)) return null
+  if (parseSessionHash(hash)) return null
   return {
     demoId: searchParams.get('demo'),
     demoUrl: searchParams.get('demoUrl'),
@@ -438,5 +456,8 @@ export const onDriverChange = (name: string | undefined) => {
   const live = useLive.getState()
   isUnheard = false
   if (selectIsDriver(live)) showToast('You control the playback and the demo now')
-  else if (name) showToast(`${name} controls the playback now`)
+  else {
+    if (name) showToast(`${name} controls the playback now`)
+    dropUnheardPick()
+  }
 }

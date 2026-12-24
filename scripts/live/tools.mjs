@@ -400,6 +400,33 @@ export default async ({ open, ready, until, check, log, shot, sleep }) => {
   await touch('touchEnd')
   await until(async () => !isSameView(await view(tablet), resting), 'two fingers move the camera')
   check((await isClean(tablet, 'two fingers')).length === 1, 'a second finger drops the arrow')
+  // The first of the two leaves over the bar, which takes its release
+  const bar = await tablet.getByRole('button', { name: 'Undo' }).first().boundingBox()
+  const overBar = [bar.x + bar.width / 2, bar.y + bar.height / 2]
+  await touch('touchStart', from)
+  await touch('touchMove', middle)
+  await touch('touchStart', middle, [middle[0] + 80, middle[1] - 60])
+  await touch('touchMove', overBar, [middle[0] + 80, middle[1] - 60])
+  await cdp.send('Input.dispatchTouchEvent', {
+    type: 'touchEnd',
+    touchPoints: [{ x: middle[0] + 80, y: middle[1] - 60, id: 1 }],
+  })
+  await touch('touchEnd')
+  let rested = await view(tablet)
+  await until(async () => {
+    await frames(tablet, 15)
+    const now = await view(tablet)
+    const isAtRest = isSameView(rested, now)
+    rested = now
+    return isAtRest
+  }, 'the camera is at rest')
+  await touch('touchStart', from)
+  await touch('touchMove', middle)
+  await touch('touchMove', to)
+  await touch('touchEnd')
+  await frames(tablet, 10)
+  check(isSameView(rested, await view(tablet)), 'and the next stroke leaves the camera alone')
+  await run(tablet, ({ edit }) => edit.undoBoard())
 
   await use(tablet, 'pen')
   await run(tablet, ({ useInstance }) => useInstance.getState().threeScene.controls.reset(true))

@@ -46,6 +46,13 @@ const draw = (page, id, changes = {}) =>
     { id, changes }
   )
 
+const paste = (page, text) =>
+  page.evaluate(text => {
+    const data = new DataTransfer()
+    data.setData('text', text)
+    window.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true }))
+  }, text)
+
 export default async ({ open, ready, until, check, sleep, log, shot, demoPath, demoUrl, server, errors }) => {
   const same = async (what, ...pages) => {
     await until(async () => {
@@ -255,14 +262,7 @@ export default async ({ open, ready, until, check, sleep, log, shot, demoPath, d
   )
 
   // ─── A link to this viewer ───
-  await host.evaluate(
-    url => {
-      const data = new DataTransfer()
-      data.setData('text', url)
-      window.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true }))
-    },
-    `${server.url}/?demoUrl=${encodeURIComponent(demoUrl('1434434'))}&tick=5000`
-  )
+  await paste(host, `${server.url}/?demoUrl=${encodeURIComponent(demoUrl('1434434'))}&tick=5000`)
   await until(
     async () => (await viewer(ben)).playback.tick === 5000,
     'a pasted link with a moment opens for all',
@@ -270,6 +270,39 @@ export default async ({ open, ready, until, check, sleep, log, shot, demoPath, d
   )
   check((await session(host)).status === 'online', 'and the host is still in the session')
   await until(allReady, 'everyone has that one too', 60_000)
+
+  // ─── A demo picked by someone who loses the playback meanwhile ───
+  await run(host, ({ live }, id) => live.session.handOver(id), annaId)
+  await until(async () => (await session(anna)).room.driverId === annaId, 'Anna drives again')
+  await anna.locator('input[type=file]').first().setInputFiles(demoPath('1426663'))
+  await run(host, ({ live }, id) => live.session.handOver(id), hostId)
+  await until(async () => (await session(host)).room.driverId === hostId, 'and loses it while her demo loads')
+  const hasSame = async () => (await viewer(anna)).demo?.ticks === (await viewer(host)).demo?.ticks
+  const isTold = async () => (await session(anna)).toasts.some(text => text.includes('yours was closed'))
+  await until(isTold, 'her demo comes too late, and she is told', 60_000)
+  await until(async () => (await hasSame()) && (await allReady()), 'she is back on the one of the session', 60_000)
+  await inSync('and in step with the host', host, anna)
+
+  // ─── A link to a setup ───
+  await host.getByRole('button', { name: 'Setups' }).click()
+  await host.getByPlaceholder(/defending/).fill('Hold')
+  await host.getByRole('button', { name: 'Save', exact: true }).click()
+  await host.getByRole('button', { name: 'Copy link' }).click()
+  await until(() => host.evaluate(async () => (await navigator.clipboard.readText()).includes('#s=')), 'a setup link')
+  const setupLink = await host.evaluate(() => navigator.clipboard.readText())
+  await host.getByRole('button', { name: 'Setups' }).click()
+  await paste(host, setupLink)
+  const loadAnyway = host.getByRole('button', { name: 'Load anyway' })
+  await loadAnyway.waitFor()
+  check(!!(await viewer(ben)).demo && (await ids(ben)).includes('alone'), 'a setup link asks before it closes the demo')
+  check(host.url().endsWith(`#session=${sessionId}`), 'and the address still names the session')
+  await loadAnyway.click()
+  await until(
+    async () => (await session(ben)).source?.kind === 'map' && !(await viewer(ben)).demo,
+    'then it opens for all'
+  )
+  await until(allReady, 'and nobody waits for anything')
+  check(host.url().endsWith(`#session=${sessionId}`), 'and a reload would still lead back in')
 
   // ─── A demo picked while the connection is down ───
   // The server writes a change 1.5 s later at the latest, and killed before that it comes back with the demo before
@@ -288,7 +321,7 @@ export default async ({ open, ready, until, check, sleep, log, shot, demoPath, d
   await server.start()
   await until(async () => (await session(ben)).status === 'online', 'the others are back')
   check((await session(host)).status === 'reconnecting', 'the host is not')
-  const ticksBefore = (await viewer(host)).demo.ticks
+  const ticksBefore = (await viewer(host)).demo?.ticks
   const input = host.locator('input[type=file]').first()
   await input.evaluate(element => (element.value = '')) // the same file as last time would be no change
   await input.setInputFiles(demoPath('1426663'))

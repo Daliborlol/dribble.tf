@@ -10,7 +10,8 @@ import {
   startAtTickAction,
 } from '@zus/actions'
 import { getState } from '@zus/store'
-import { openSessionLink } from '@live/link'
+import { openSessionLink, parseSessionHash, showSessionInAddress } from '@live/link'
+import { useLive } from '@live/store'
 import { loadUrlDemoAction, resolveUrlDemoAction } from '@utils/embed'
 import { openPastedMatchLink } from '@utils/matchLink'
 
@@ -25,6 +26,9 @@ const blockContextMenu = (event: MouseEvent) => {
 // Opening a session or setup link in a tab that already shows the viewer only changes the hash
 const openHashLink = async () => {
   if (!(await openSessionLink())) await bootstrapSharedSetupFromHashAction()
+  // In a session the address goes on naming it, or a reload would leave it
+  const { sessionId } = useLive.getState()
+  if (sessionId && !parseSessionHash(window.location.hash)) showSessionInAddress(sessionId)
 }
 
 class App extends React.Component {

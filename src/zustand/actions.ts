@@ -28,6 +28,7 @@ import {
 import { replaceDemoPageUrl } from '@utils/matchLink'
 import { clearNotice, reportError } from '@utils/notice'
 import { rememberDemoSource } from '@utils/demoSource'
+import { lossOf } from '@utils/setupLoss'
 import { followHook, isPickBlocked } from '@live/hooks'
 import type { BoardElement, Point } from '@live/shared/board'
 import {
@@ -1023,7 +1024,7 @@ export const bootstrapSharedSetupFromHashAction = async () => {
       dispatch({ type: 'SET_UI_PANEL_INACTIVE', payload: { name } })
     )
     // Below this width (useIsMobile) the panel is a sheet that covers the board
-    if (window.innerWidth >= 768) {
+    if (window.innerWidth >= 768 || lossOf(setup.map)) {
       dispatch({ type: 'SET_UI_PANEL_ACTIVE', payload: { name: UIPanelType.SETUPS } })
     }
     return setup

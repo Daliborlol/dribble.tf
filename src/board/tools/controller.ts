@@ -470,10 +470,12 @@ export class ToolController implements Toolbox {
     this.afterPress(press)
   }
 
-  private afterPress({ pointerId, controls }: Press) {
+  private afterPress({ pointerId, controls, isTouch }: Press) {
     if (controls) controls.boostWithShift = true
     releaseDemo()
     this.isRingStale = true
+    // A finger's ends with the finger. Without it the cameras would not hear of a release over the HUD.
+    if (isTouch) return
     try {
       this.canvas.releasePointerCapture(pointerId)
     } catch {}

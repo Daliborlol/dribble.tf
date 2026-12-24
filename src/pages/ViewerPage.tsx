@@ -18,6 +18,7 @@ import { HudHidden } from '@components/UI/HudHidden'
 import { useStore, useInstance } from '@zus/store'
 import { applySetupAction } from '@zus/actions'
 import { useIsMobile } from '@utils/hooks'
+import { lossOf } from '@utils/setupLoss'
 
 const Viewer = () => {
   const parser = useStore(state => state.parser)
@@ -50,6 +51,8 @@ const Viewer = () => {
 
   useEffect(() => {
     if (!pendingSharedSetup || !setupCameraBridge) return
+    // The setups panel asks first
+    if (lossOf(pendingSharedSetup.map)) return
     applySetupAction(pendingSharedSetup, { fromShared: true })
   }, [pendingSharedSetup, setupCameraBridge])
 

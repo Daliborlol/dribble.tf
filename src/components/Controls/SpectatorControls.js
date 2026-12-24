@@ -115,8 +115,10 @@ export class SpectatorControls {
     document.removeEventListener('mousemove', this._processLookEvent)
   }
   /** Fingers cannot fly, but a drag or a pinch ends the view of someone else. A tap does not. */
-  _processTouchDownEvent({ pointerType, pointerId, clientX: x, clientY: y }) {
-    if (pointerType === 'touch') this._touches.set(pointerId, { x, y })
+  _processTouchDownEvent({ pointerType, pointerId, isPrimary, clientX: x, clientY: y }) {
+    if (pointerType !== 'touch') return
+    if (isPrimary) this._touches.clear()
+    this._touches.set(pointerId, { x, y })
   }
   _processTouchMoveEvent({ pointerId, clientX: x, clientY: y }) {
     const start = this._touches.get(pointerId)

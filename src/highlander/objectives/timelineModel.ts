@@ -76,11 +76,11 @@ export function timelineMarkers(demo: AsyncParser, x: HighlanderExtras): Timelin
     if (isMinorPop(e)) continue
     const times = e.charges > 1 ? ` ×${e.charges}` : ''
     const on = e.target >= 0 && e.target !== NONE_U8 ? ` on ${nameOf(demo, e.target, e.tick)}` : ''
-    add(e.tick, 'medic', 'uber', teamOfAt(demo, e.medic, e.tick), `${MEDIGUN_NAMES[e.type ?? 'medigun'] ?? 'Uber'}${times}: ${nameOf(demo, e.medic, e.tick)}${on}`)
+    add(e.tick, 'medic', 'uber', teamOfAt(demo, e.medic, e.tick, x), `${MEDIGUN_NAMES[e.type ?? 'medigun'] ?? 'Uber'}${times}: ${nameOf(demo, e.medic, e.tick)}${on}`)
   }
   for (const e of eventsOf(x, 'medicDeath')) {
     if (!e.charged) continue
-    add(e.tick, 'medic', 'drop', teamOfAt(demo, e.medic, e.tick), `Medic drop: ${nameOf(demo, e.medic, e.tick)} (killed by ${nameOf(demo, e.attacker, e.tick)})`)
+    add(e.tick, 'medic', 'drop', teamOfAt(demo, e.medic, e.tick, x), `Medic drop: ${nameOf(demo, e.medic, e.tick)} (killed by ${nameOf(demo, e.attacker, e.tick)})`)
   }
 
   // objective
@@ -97,27 +97,27 @@ export function timelineMarkers(demo: AsyncParser, x: HighlanderExtras): Timelin
   // spy
   for (const row of deathIndex(demo, x).rows) {
     if (row.feign) {
-      add(row.tick, 'spy', 'feign', teamOfAt(demo, row.victim, row.tick), `Dead Ringer: ${row.death.victim.user.name}`)
+      add(row.tick, 'spy', 'feign', teamOfAt(demo, row.victim, row.tick, x), `Dead Ringer: ${row.death.victim.user.name}`)
     } else if (row.kill?.customKill === 2) {
-      add(row.tick, 'spy', 'backstab', teamOfAt(demo, row.killer, row.tick), `Backstab: ${row.death.killer?.user.name ?? '?'} on ${row.death.victim.user.name}`)
+      add(row.tick, 'spy', 'backstab', teamOfAt(demo, row.killer, row.tick, x), `Backstab: ${row.death.killer?.user.name ?? '?'} on ${row.death.victim.user.name}`)
     }
   }
   for (const e of eventsOf(x, 'sapped')) {
-    add(e.tick, 'spy', 'sapped', teamOfAt(demo, e.spy, e.tick), `Sapper: ${nameOf(demo, e.spy, e.tick)} on ${nameOf(demo, e.owner, e.tick)}'s ${BUILDING_NAMES[e.type] ?? 'building'}`)
+    add(e.tick, 'spy', 'sapped', teamOfAt(demo, e.spy, e.tick, x), `Sapper: ${nameOf(demo, e.spy, e.tick)} on ${nameOf(demo, e.owner, e.tick)}'s ${BUILDING_NAMES[e.type] ?? 'building'}`)
   }
   for (const r of findTicks(x, 'decloak', { limit: 1e6 })) {
     if (r.player === undefined) continue
-    add(r.tick, 'spy', 'decloak', teamOfAt(demo, r.player, r.tick), `Decloak${r.note === 'feign' ? ' (Dead Ringer)' : ''}: ${nameOf(demo, r.player, r.tick)}`)
+    add(r.tick, 'spy', 'decloak', teamOfAt(demo, r.player, r.tick, x), `Decloak${r.note === 'feign' ? ' (Dead Ringer)' : ''}: ${nameOf(demo, r.player, r.tick)}`)
   }
 
   // engineer
   for (const e of eventsOf(x, 'buildDone')) {
     if (e.type !== BUILDING_TYPE.SENTRY) continue
-    add(e.tick, 'engineer', 'sentryBuilt', teamOfAt(demo, e.builder, e.tick), `Sentry built: ${nameOf(demo, e.builder, e.tick)}`)
+    add(e.tick, 'engineer', 'sentryBuilt', teamOfAt(demo, e.builder, e.tick, x), `Sentry built: ${nameOf(demo, e.builder, e.tick)}`)
   }
   for (const e of eventsOf(x, 'destroyed')) {
     if (e.type !== BUILDING_TYPE.SENTRY) continue
-    const team = e.building >= 0 ? x.buildings.team[e.building] : teamOfAt(demo, e.owner, e.tick)
+    const team = e.building >= 0 ? x.buildings.team[e.building] : teamOfAt(demo, e.owner, e.tick, x)
     add(e.tick, 'engineer', 'sentryDestroyed', team, `Sentry destroyed: ${nameOf(demo, e.owner, e.tick)}'s, by ${nameOf(demo, e.attacker, e.tick)}`)
   }
 

@@ -125,8 +125,8 @@ export function annotateKillstreaks(
 }
 
 /** Team of a player at the tick; `fallback` while he is on neither RED nor BLU there. */
-const teamAt = (parser: AsyncParser, p: number, tick: number, fallback: number): number => {
-  const team = teamOfAt(parser, p, tick)
+const teamAt = (parser: AsyncParser, p: number, tick: number, fallback: number, extras?: HighlanderExtras): number => {
+  const team = teamOfAt(parser, p, tick, extras)
   return team === 2 || team === 3 ? team : fallback
 }
 
@@ -146,9 +146,9 @@ export function getAllKills(parser: AsyncParser, extras?: HighlanderExtras): Mat
       victim: death.victim,
       assister: death.assister,
       weapon: death.weapon,
-      killerTeam: teamAt(parser, row.killer, tick, death.killerTeam),
-      victimTeam: teamAt(parser, row.victim, tick, death.victimTeam),
-      assisterTeam: teamAt(parser, row.assister, tick, death.assisterTeam),
+      killerTeam: teamAt(parser, row.killer, tick, death.killerTeam, extras),
+      victimTeam: teamAt(parser, row.victim, tick, death.victimTeam, extras),
+      assisterTeam: teamAt(parser, row.assister, tick, death.assisterTeam, extras),
       ...(extras && { crit: row.kill?.critType ?? 0, customKill: row.kill?.customKill ?? 0 }),
     })
   }
@@ -173,7 +173,7 @@ export function getUberPops(parser: AsyncParser, extras?: HighlanderExtras): Mat
         type: 'uber',
         tick: e.tick,
         medicName: medic.name,
-        medicTeam: teamOfAt(parser, e.medic, e.tick),
+        medicTeam: teamOfAt(parser, e.medic, e.tick, extras),
         medicEntityId: medic.entityId,
         medigun: e.type ? MEDIGUN_NAMES[e.type] : undefined,
         charges: e.charges,
@@ -252,8 +252,8 @@ export function getMatchNotes(parser: AsyncParser, extras: HighlanderExtras): Ma
     })
   }
   for (const e of eventsOf(extras, 'destroyed')) {
-    const ownerTeam = e.building >= 0 ? extras.buildings.team[e.building] : teamOfAt(parser, e.owner, e.tick)
-    const team = player(e.attacker, e.tick) ? teamAt(parser, e.attacker, e.tick, ownerTeam) : ownerTeam
+    const ownerTeam = e.building >= 0 ? extras.buildings.team[e.building] : teamOfAt(parser, e.owner, e.tick, extras)
+    const team = player(e.attacker, e.tick) ? teamAt(parser, e.attacker, e.tick, ownerTeam, extras) : ownerTeam
     notes.push({
       type: 'note',
       category: 'buildings',
@@ -270,7 +270,7 @@ export function getMatchNotes(parser: AsyncParser, extras: HighlanderExtras): Ma
       type: 'note',
       category: 'drops',
       tick: e.tick,
-      team: teamOfAt(parser, e.medic, e.tick),
+      team: teamOfAt(parser, e.medic, e.tick, extras),
       entityId: player(e.medic, e.tick)?.entityId ?? 0,
       names: [name(e.medic, e.tick), name(e.attacker, e.tick)],
       text: `Medic drop: ${name(e.medic, e.tick)} (killed by ${name(e.attacker, e.tick)})`,
@@ -285,7 +285,7 @@ export function getMatchNotes(parser: AsyncParser, extras: HighlanderExtras): Ma
         type: 'note',
         category: 'spy',
         tick: row.tick,
-        team: teamOfAt(parser, row.victim, row.tick),
+        team: teamOfAt(parser, row.victim, row.tick, extras),
         entityId: row.victimEntity,
         names: [victim],
         text: `Dead Ringer feign: ${victim} (by ${killer})`,
@@ -295,7 +295,7 @@ export function getMatchNotes(parser: AsyncParser, extras: HighlanderExtras): Ma
         type: 'note',
         category: 'spy',
         tick: row.tick,
-        team: teamOfAt(parser, row.killer, row.tick),
+        team: teamOfAt(parser, row.killer, row.tick, extras),
         entityId: row.killerEntity,
         names: [killer, victim],
         text: `Backstab: ${killer} on ${victim}`,
@@ -307,7 +307,7 @@ export function getMatchNotes(parser: AsyncParser, extras: HighlanderExtras): Ma
       type: 'note',
       category: 'spy',
       tick: e.tick,
-      team: teamOfAt(parser, e.spy, e.tick),
+      team: teamOfAt(parser, e.spy, e.tick, extras),
       entityId: player(e.spy, e.tick)?.entityId ?? 0,
       names: [name(e.spy, e.tick), name(e.owner, e.tick)],
       text: `Sapper: ${name(e.spy, e.tick)} on ${name(e.owner, e.tick)}'s ${BUILDING_NAMES[e.type] ?? 'building'}`,
@@ -319,7 +319,7 @@ export function getMatchNotes(parser: AsyncParser, extras: HighlanderExtras): Ma
       type: 'note',
       category: 'spy',
       tick: r.tick,
-      team: teamOfAt(parser, r.player, r.tick),
+      team: teamOfAt(parser, r.player, r.tick, extras),
       entityId: player(r.player, r.tick)?.entityId ?? 0,
       names: [name(r.player, r.tick)],
       text: `Decloak${r.note === 'feign' ? ' (Dead Ringer)' : ''}: ${name(r.player, r.tick)}`,

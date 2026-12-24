@@ -144,7 +144,7 @@ export function timelineKills(
     if (row.suicide || row.feign) continue
     if (x && markers.spy && row.kill?.customKill === 2) continue
     if (drops.size && [-1, 0, 1].some(d => drops.has(`${row.victim}:${row.tick + d}`))) continue
-    const team = teamOfAt(demo, row.killer, row.tick) || row.death.killerTeam
+    const team = teamOfAt(demo, row.killer, row.tick, x) || row.death.killerTeam
     if (team === 2) kills.red.push(row.tick + PLAYBACK_OFFSET)
     else if (team === 3) kills.blue.push(row.tick + PLAYBACK_OFFSET)
   }

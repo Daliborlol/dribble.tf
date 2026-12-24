@@ -105,7 +105,7 @@ export function killfeedModel(demo: AsyncParser, x: HighlanderExtras | undefined
   if (cached && cached.x === x && cached.key === key) return cached.model
 
   const actor = (p: number, entityId: number, name: string, tick: number, fallbackTeam: number): FeedActor => {
-    const team = p >= 0 ? teamOfAt(demo, p, tick) : 0
+    const team = p >= 0 ? teamOfAt(demo, p, tick, x) : 0
     return { entityId, name, team: team === 2 || team === 3 ? team : fallbackTeam }
   }
   const playerActor = (p: number, tick: number): FeedActor | null => {

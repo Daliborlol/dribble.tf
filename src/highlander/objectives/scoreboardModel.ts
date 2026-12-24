@@ -59,8 +59,32 @@ const NONE_U8 = 255
 const NONE_U16 = 65535
 const valid = (p: number, n: number) => p >= 0 && p !== NONE_U8 && p < n
 
-export function teamOfAt(demo: AsyncParser, p: number, tick: number): number {
+const teamChanges = new WeakMap<HighlanderExtras, { ticks: number[]; teams: number[] }[]>()
+
+/** The team each player's spawn and team change events name, per player in tick order. */
+function teamChangesOf(x: HighlanderExtras): { ticks: number[]; teams: number[] }[] {
+  let changes = teamChanges.get(x)
+  if (!changes) {
+    teamChanges.set(x, (changes = Array.from({ length: x.players.count }, () => ({ ticks: [], teams: [] }))))
+    for (const e of x.events) {
+      if (e.t !== 'spawn' && e.t !== 'teamChange') continue
+      const list = changes[e.player]
+      list?.ticks.push(e.tick)
+      list?.teams.push(e.team)
+    }
+  }
+  return changes
+}
+
+/**
+ * Team of a player at the tick. The meta cache holds one team per 64 ticks, so just before a side switch it already
+ * has the new one: with the extras, his last spawn or team change says it exactly.
+ */
+export function teamOfAt(demo: AsyncParser, p: number, tick: number, x?: HighlanderExtras): number {
   if (p < 0) return 0
+  const changes = x && teamChangesOf(x)[p]
+  const team = changes?.teams[countAtOrBefore(changes.ticks, tick) - 1]
+  if (team === 2 || team === 3) return team
   return demo.playerCache.metaCache.getMeta(p, Math.max(0, Math.min(tick, demo.ticks - 1))).teamId
 }
 

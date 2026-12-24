@@ -23,6 +23,7 @@ import { RecentDemo, deleteRecentDemo, listRecentDemos } from '@utils/recentDemo
 import { getDurationFromTicks } from '@utils/parser'
 import { MAP_NAME_SEARCH_MAP } from '@constants/mappings'
 import { SHORTCUTS, TOUCH_CONTROLS } from '@constants/shortcuts'
+import { useHlSetting } from '@highlander/extras/hooks'
 
 //
 // ─── ABOUT PANEL ────────────────────────────────────────────────────────────────
@@ -146,6 +147,10 @@ const RecentDemos = ({ isOpen }: { isOpen: boolean }) => {
 
 export const AboutPanel = () => {
   const isOpen = useStore(state => state.ui.activePanels.includes('About'))
+  const highlanderOn = useHlSetting<boolean>('enabled')
+  const controls = isTouchScreen()
+    ? TOUCH_CONTROLS.filter(({ highlander }) => highlanderOn || !highlander)
+    : BASIC_SHORTCUTS
 
   const {
     open: openFileBrowser,
@@ -289,7 +294,7 @@ export const AboutPanel = () => {
           <p className="mb-2 mt-10 text-xs font-black uppercase opacity-60">Controls</p>
 
           <div className="grid grid-cols-[auto,1fr] gap-y-1">
-            {(isTouchScreen() ? TOUCH_CONTROLS : BASIC_SHORTCUTS).map(({ keys, label }) => (
+            {controls.map(({ keys, label }) => (
               <React.Fragment key={`controls-${label}`}>
                 <div className="flex items-center">
                   <b className="flex-shrink-0">{keys.join(' / ')}</b>

@@ -212,6 +212,7 @@ export const openDemoFileAction = async (
   // Load the demo's map during the parse instead of after it, as a ?demo= link does. A demo that is already open
   // stays on screen until the new one has parsed, and a map board comes back when the file cannot be parsed.
   const map = readDemoMap(fileBuffer)
+  const request = mapRequest
   let restoreBoard: (() => void) | undefined
   if (map && map !== getState().scene.map && !useInstance.getState().parsedDemo) {
     restoreBoard = rememberBoard()
@@ -223,7 +224,8 @@ export const openDemoFileAction = async (
   } catch (error) {
     if (load.aborted) return undefined
     console.error(error) // parseDemoAction has set the notice
-    if (getState().scene.map === map) restoreBoard?.()
+    // Not over a setup in the page's own URL, which can open the same map meanwhile
+    if (getState().scene.map === map && mapRequest === request) restoreBoard?.()
     return undefined
   }
 }
@@ -284,9 +286,14 @@ export const parseDemoAction = async (
     // The loaded demo stays on screen, but its extras parse was cancelled and its file buffer went with the
     // worker: give it a terminal status, so the notice says why and nothing waits for 'ready'.
     const instance = useInstance.getState()
-    if (cancelledExtras && previousDemo && instance.parsedDemo === previousDemo && instance.extrasStatus === 'loading') {
-      instance.setExtras(undefined)
-      instance.setExtrasStatus('error', 100, `cancelled by the ${load.aborted ? '' : 'failed '}load of another file; reload the demo`)
+    if (previousDemo && instance.parsedDemo === previousDemo) {
+      if (cancelledExtras && instance.extrasStatus === 'loading') {
+        instance.setExtras(undefined)
+        instance.setExtrasStatus('error', 100, `cancelled by the ${load.aborted ? '' : 'failed '}load of another file; reload the demo`)
+      } else if (instance.extrasStatus === 'idle') {
+        // openRecentDemoAction was loading this demo again for its extras
+        instance.setExtrasStatus('error', 100, 'the reload of the demo did not finish; try again')
+      }
     }
     if (load.aborted) return undefined
     dispatch({ type: 'PARSE_DEMO_ERROR', payload: error })

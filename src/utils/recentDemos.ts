@@ -69,9 +69,14 @@ const locked = async (task: () => Promise<void>) => {
 
 const readList = async () => (await readStored<RecentDemo[]>(LIST_KEY)) ?? []
 
+const unlist = (key: string) =>
+  updateStored<RecentDemo[]>(LIST_KEY, saved => (saved ?? []).filter(demo => demo.key !== key))
+
+// The file first: a browser without storage left refuses the list, although it is shorter, until a file is gone. Listed
+// without its file, a demo is forgotten when it is opened.
 const forget = async (key: string) => {
-  await updateStored<RecentDemo[]>(LIST_KEY, saved => (saved ?? []).filter(demo => demo.key !== key))
   await files().removeItem(key)
+  await unlist(key)
 }
 
 //
@@ -85,24 +90,30 @@ const storeFile = async (key: string, file: File, others: RecentDemo[]) => {
   let missing = usage + file.size + RESERVED_BYTES - quota
   if (missing > removable) return false
 
+  let removed = 0
   const oldestFirst = [...others].reverse()
   const removeOldest = async () => {
     const oldest = oldestFirst.shift()
     if (!oldest) return false
     missing -= oldest.bytes
-    await forget(oldest.key)
+    removed += oldest.bytes
+    await files().removeItem(oldest.key)
+    // Refused, the change waits for the next write to the list, at the latest the one that adds this demo
+    await unlist(oldest.key).catch(console.warn)
     return true
   }
 
   while (missing > 0) await removeOldest()
 
-  // The estimate is only that, and Chrome's says nothing about a full disk
+  // The estimate is only that, and Chrome's says nothing about a full disk. A write that fails although the file's own
+  // size has been freed does not lack that space: the other demos stay.
   for (;;) {
     try {
       await files().setItem(key, file)
       return true
     } catch (error) {
-      if ((error as Error)?.name !== 'QuotaExceededError' || !(await removeOldest())) throw error
+      const isFull = (error as Error)?.name === 'QuotaExceededError' && removed < file.size
+      if (!isFull || !(await removeOldest())) throw error
     }
   }
 }
@@ -112,20 +123,24 @@ const store = async (demo: RecentDemo, file?: File) => {
   const settings = await readStored<StoreState['settings']>('settings')
   if (settings?.ui?.recentDemos === false) return
 
-  const others = (await readList()).filter(({ key }) => key !== demo.key)
-  if (!(await files().keys()).includes(demo.key)) {
+  const kept = await readList()
+  const others = kept.filter(({ key }) => key !== demo.key)
+  // The key is only the header and the size, which any file can copy. What a demos.tf id opens from now on must be the
+  // file that came from there, not one that another link or a drop left under the same key.
+  const isNewId = !!demo.demoId && kept.find(({ key }) => key === demo.key)?.demoId !== demo.demoId
+  if (isNewId || !(await files().keys()).includes(demo.key)) {
     if (!file || !(await storeFile(demo.key, file, others))) return
   }
 
   const list = await updateStored<RecentDemo[]>(LIST_KEY, saved => {
     const known = saved?.find(({ key }) => key === demo.key)
     const rest = (saved ?? []).filter(({ key }) => key !== demo.key)
-    return [{ ...known, ...demo }, ...rest].slice(0, MAX_RECENT_DEMOS)
+    return [{ ...known, ...(isNewId ? { demoUrl: undefined } : {}), ...demo }, ...rest].slice(0, MAX_RECENT_DEMOS)
   })
 
   // Those past the limit, and what a tab closed in the middle of this left behind
   for (const key of await files().keys()) {
-    if (!list.some(kept => kept.key === key)) await files().removeItem(key)
+    if (!list.some(recent => recent.key === key)) await files().removeItem(key)
   }
 
   noteFrom(demo.key, list.find(({ key }) => key === demo.key)?.left)
@@ -265,6 +280,6 @@ export const deleteRecentDemo = (key: string) => locked(() => forget(key)).catch
 
 export const clearRecentDemos = () =>
   locked(async () => {
+    await files().clear() // before the list, as in forget
     await updateStored<RecentDemo[]>(LIST_KEY, () => [])
-    await files().clear()
   }).catch(console.error)

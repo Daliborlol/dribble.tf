@@ -287,6 +287,12 @@ const medianAlivePlayerPosition = (demo: AsyncParser, fraction: number) => {
   }
 }
 
+/** World asks for a map only when it changes, so one that failed is asked for again when the user opens it again. */
+const retryFailedMap = (mapName: string) => {
+  const { mapStatus, retryMap } = useInstance.getState()
+  if (mapStatus.state === 'error' && getState().scene.map === mapName) retryMap()
+}
+
 export const loadSceneFromDemoAction = async (parsedDemo: AsyncParser, load?: AbortSignal) => {
   try {
     toggleUIPanelAction('About', false)
@@ -325,6 +331,7 @@ export const loadSceneFromDemoAction = async (parsedDemo: AsyncParser, load?: Ab
     useInstance.getState().setLastFocusedPOV(undefined)
     useInstance.getState().setMapCenterPickerActive(false)
     useInstance.getState().setScoreboardOpen(false)
+    retryFailedMap(parsedDemo.header.map)
 
     dispatch({
       type: 'LOAD_SCENE_FROM_PARSER',
@@ -418,6 +425,7 @@ export const loadEmptySceneMapAction = async (
     useInstance.getState().setLastFocusedPOV(undefined)
     useInstance.getState().setMapCenterPickerActive(false)
     useInstance.getState().setScoreboardOpen(false)
+    retryFailedMap(mapName)
 
     dispatch({
       type: 'LOAD_SCENE_FROM_PARSER',

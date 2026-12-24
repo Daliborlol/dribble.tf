@@ -18,6 +18,7 @@ import {
   getMapFileUrl,
   getMapFolder,
   getMapModelUrl,
+  isCachedMapConversion,
   publicMapIdentity,
 } from '@utils/mapAssets'
 import { useHlSetting } from '@highlander/extras/hooks'
@@ -137,6 +138,7 @@ export const World = (props: WorldProps) => {
   const camera = useThree(state => state.camera)
 
   const bounds = useStore(state => state.scene.bounds)
+  const mapRetries = useInstance(state => state.mapRetries)
   const brightness = useHlSetting<number>('map.brightness') ?? 1
   const showRespawnVisualizers = useHlSetting<boolean>('map.respawnVisualizers') ?? false
   const fogSetting = useHlSetting<boolean>('map.fog') ?? false
@@ -224,8 +226,13 @@ export const World = (props: WorldProps) => {
         await resolveAssetPack()
         if (isStale()) return
       }
-      const conversion = await fetchMapConversion(map)
+      const request = fetchMapConversion(map)
+      const conversion = await request
       if (isStale()) return
+      // Without it the map would pass for one of the older textured ones, whose model a bsp-to-glb folder does not have
+      if (!conversion && !isCachedMapConversion(map, request)) {
+        throw new Error(`conversion.json of ${folder} did not load`)
+      }
       pipeline = conversion?.pipeline === 'bsp-to-glb' ? 'bsp-to-glb' : 'textured'
 
       // Textured world from the asset pack (contract 12.5); any failure falls back to the public files. A folder
@@ -294,7 +301,7 @@ export const World = (props: WorldProps) => {
         mapLoadRequestIdRef.current += 1
       }
     }
-  }, [map, mode])
+  }, [map, mode, mapRetries])
 
   // Free the GPU resources of a replaced map (module-level shared materials stay).
   useEffect(() => {

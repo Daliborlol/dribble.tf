@@ -101,6 +101,8 @@ export type InstanceState = {
   setMapNodes: (nodes?: Map<number, THREE.Object3D>) => void
   mapStatus: { state: 'idle' | 'loading' | 'ready' | 'missing' | 'error'; message?: string; folder?: string; pipeline?: string }
   setMapStatus: (status: InstanceState['mapStatus']) => void
+  mapRetries: number                        // World loads the map again when it changes
+  retryMap: () => void
   actorRegistryVersion: number              // bumped when an actor mounts or unmounts
   bumpActorRegistryVersion: () => void
 }
@@ -182,6 +184,8 @@ const useInstance = create<InstanceState>()((set, get) => ({
   setMapNodes: mapNodes => set({ mapNodes }),
   mapStatus: { state: 'idle' },
   setMapStatus: mapStatus => set({ mapStatus }),
+  mapRetries: 0,
+  retryMap: () => set(state => ({ mapRetries: state.mapRetries + 1 })),
   actorRegistryVersion: 0,
   bumpActorRegistryVersion: () => set(state => ({ actorRegistryVersion: state.actorRegistryVersion + 1 })),
 }))

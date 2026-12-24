@@ -277,7 +277,13 @@ const StaticPropsFile = React.memo((props: StaticPropsProps) => {
       const { dispose: _dispose, ...batchStats } = loaded.batch
       current.batch = batchStats
     } else current.batch = null
+    // After a WebGL context restore a frame can come before the remount below: the emptied batch sits it out
+    const hideBatch = () => {
+      if (loaded.batch) loaded.root.visible = false
+    }
+    gl.domElement.addEventListener('webglcontextrestored', hideBatch)
     return () => {
+      gl.domElement.removeEventListener('webglcontextrestored', hideBatch)
       lod.dispose()
       disposeProps(loaded.root)
       loaded.batch?.dispose()

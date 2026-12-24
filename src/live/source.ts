@@ -11,9 +11,11 @@ import {
   applyTransportAction,
   beginDemoLoad,
   downloadFileAction,
+  forgetBoard,
   loadEmptySceneMapAction,
   goToTickAction,
   openDemoFileAction,
+  restoreBoard,
 } from '@zus/actions'
 import { getState, useInstance, useStore } from '@zus/store'
 
@@ -232,6 +234,8 @@ const loadDemo = async (source: Extract<SessionSource, { kind: 'demo' }>) => {
     await loadEmptySceneMapAction(map, { keepDemoLoad: true, quiet: true, load })
   }
   if (load.aborted) return
+  // When the demo does not come, this map stays: the others draw on it
+  forgetBoard()
 
   switch (origin.kind) {
     case 'file':
@@ -397,7 +401,8 @@ const openLink = (demoLink: DemoLink): boolean => {
   void (async () => {
     const load = beginDemoLoad()
     const request = await resolveDemoAction(wanted)
-    if (!request || load.aborted) return
+    if (load.aborted) return
+    if (!request) return restoreBoard()
     const loaded = await loadUrlDemoAction(request, load)
     // Not loaded.tick: after a reload of the page that can be where an older viewing left the demo
     if (loaded && request.tick) goToTickAction(request.tick)

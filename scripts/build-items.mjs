@@ -280,7 +280,12 @@ export const parseKeyValues = text => {
 
 const loadText = async (args, key) => {
   const local = args.get(key)
-  if (local) return fs.readFileSync(path.resolve(local), 'utf8')
+  if (local) {
+    // the game's own resource/*.txt are UTF-16 LE with a byte order mark; the downloads and items_game.txt UTF-8
+    const bytes = fs.readFileSync(path.resolve(local))
+    const utf16 = bytes[0] === 0xff && bytes[1] === 0xfe
+    return bytes.toString(utf16 ? 'utf16le' : 'utf8').replace(/^\ufeff/, '')
+  }
   const url = SOURCES[key]
   process.stderr.write(`Downloading ${url}\n`)
   const res = await fetch(url)

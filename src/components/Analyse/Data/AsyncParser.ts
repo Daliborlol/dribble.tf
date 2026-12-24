@@ -5,6 +5,7 @@ import { PlayerCache, CachedPlayer } from './PlayerCache'
 import { BuildingCache, CachedBuilding } from './BuildingCache'
 import { ProjectileCache, CachedProjectile, ProjectileReader } from './ProjectileCache'
 import { PauseStep } from './Pauses'
+import { userAt } from './Stays'
 import { ChatEntry, Header, PlayerRef, Round, Vector, World } from './Types'
 import { POSITION_FIXED_SCALE } from './PositionEncoding'
 
@@ -174,6 +175,7 @@ export class AsyncParser {
   header!: Header
   playerCache!: PlayerCache
   nextMappedPlayer = 0
+  /** The last user of every slot; userAt (Stays.ts) knows who had it at a tick. */
   entityPlayerMap: Map<number, PlayerRef> = new Map()
   ticks!: number
   startTick = 0
@@ -399,10 +401,8 @@ export class AsyncParser {
   getPlayersAtTick(tick: number) {
     const players: CachedPlayer[] = []
     for (let i = 0; i < this.nextMappedPlayer; i++) {
-      let entity = this.entityPlayerMap.get(i)
-      if (entity) {
-        players.push(this.playerCache.getPlayer(tick, i, entity.user as any))
-      }
+      const user = userAt(this, i, tick)
+      if (user) players.push(this.playerCache.getPlayer(tick, i, user))
     }
 
     // fake teams in 1v1 ffa

@@ -37,6 +37,7 @@ import {
   createElementId,
   ownAuthor,
   putElement,
+  rememberSteps,
   removeElements,
   replaceElements,
 } from '@board/edit'
@@ -96,6 +97,10 @@ let picks = 0
 let lastPick = 0
 let sharedSetupPick = 0
 
+// Brings back the map board that a demo load has replaced with its demo's map. A load that supersedes this one takes it
+// over. It is only set while such loads run: restoreBoard, a loaded demo and a map or setup picked meanwhile drop it.
+let heldBoard: (() => void) | undefined
+
 /** Stops the demo load in progress: its download, its parse worker and everything it would still do. */
 const cancelDemoLoad = () => {
   if (!demoLoad) return
@@ -145,6 +150,7 @@ export const onUploadDemoAction = async (files: File[]) => {
       "Couldn't open this file",
       `${demoFile.name} could not be read. It may have been moved, or it may still be being written.`
     )
+    if (load) restoreBoard() // without its header this file has stopped nothing: the board is the running load's
     return
   }
 
@@ -181,6 +187,7 @@ export const openRecentDemoAction = async (key: string) => {
       "Couldn't load this demo",
       "This browser's copy of the file could not be read. Try again, or reload the page first."
     )
+    restoreBoard()
     return
   }
   if (load.aborted) return
@@ -189,6 +196,7 @@ export const openRecentDemoAction = async (key: string) => {
       "Couldn't load this demo",
       'This browser no longer has its copy of the file. Open the file or its link again.'
     )
+    restoreBoard()
     return
   }
 
@@ -204,17 +212,31 @@ export const openRecentDemoAction = async (key: string) => {
   if (recent.left) startAtTickAction(recent.left.demoTick - demo.startDemoTick)
 }
 
-/** Remembers the empty map on screen with its camera. The returned function brings it back. */
+/** Remembers the empty map on screen with its camera and undo steps. The returned function brings it back. */
 const rememberBoard = () => {
   const { scene, playback, bookmarks } = getState()
   const camera = useInstance.getState().setupCameraBridge?.capture()
+  const restoreSteps = rememberSteps()
   return () => {
     dispatch({
       type: 'RESTORE_BOARD',
       payload: { scene, playback, bookmarks },
     })
+    // Drawings belong to their map and are still there; undo is forgotten with every change of the map
+    restoreSteps()
     if (camera) useInstance.getState().setupCameraBridge?.apply(camera)
   }
+}
+
+/** Call it when a demo load ends without a demo, but not when it was aborted: the newer pick then decides. */
+export const restoreBoard = () => {
+  heldBoard?.()
+  heldBoard = undefined
+}
+
+/** The map that a demo load shows stays, also when the demo does not come. */
+export const forgetBoard = () => {
+  heldBoard = undefined
 }
 
 /**
@@ -231,16 +253,14 @@ export const openDemoFileAction = async (
 
   if (!isDemoFile(fileBuffer)) {
     reportNoDemoFile()
+    restoreBoard()
     return undefined
   }
 
   // Load the demo's map during the parse instead of after it, as a ?demo= link does. A demo that is already open
   // stays on screen until the new one has parsed, and a map board comes back when the file cannot be parsed.
   const map = readDemoMap(fileBuffer)
-  const request = mapRequest
-  let restoreBoard: (() => void) | undefined
   if (map && map !== getState().scene.map && !useInstance.getState().parsedDemo) {
-    restoreBoard = rememberBoard()
     await loadEmptySceneMapAction(map, { keepDemoLoad: true, quiet: true, load })
   }
 
@@ -249,8 +269,7 @@ export const openDemoFileAction = async (
   } catch (error) {
     if (load.aborted) return undefined
     console.error(error) // parseDemoAction has set the notice
-    // Not over a setup in the page's own URL, which can open the same map meanwhile
-    if (getState().scene.map === map && mapRequest === request) restoreBoard?.()
+    restoreBoard()
     return undefined
   }
 }
@@ -402,6 +421,7 @@ export const loadSceneFromDemoAction = async (parsedDemo: AsyncParser, load?: Ab
         )
       : medianAlivePlayerPosition(parsedDemo, 0.1) // unsupported map: centre on the players
 
+    heldBoard = undefined
     leaveRecentDemo()
 
     // Remember to update the non-redux instances!
@@ -498,6 +518,8 @@ export const loadEmptySceneMapAction = async (
     }
 
     if (!keepDemoLoad) cancelDemoLoad()
+    // The first load of a chain holds the board, a later one finds only the map of the load before it
+    heldBoard = load ? heldBoard ?? rememberBoard() : undefined
     leaveRecentDemo()
 
     // Remember to update the non-redux instances!
@@ -1187,6 +1209,7 @@ export const applySetupAction = async (
       }
     } else {
       mapRequest++
+      heldBoard = undefined
       if (!keepDemoLoad) {
         lastPick = ++picks
         cancelDemoLoad()

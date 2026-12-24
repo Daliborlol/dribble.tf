@@ -50,7 +50,7 @@ function isTextEntryTarget(target: EventTarget | null) {
   )
 }
 
-// The clicked toolbar button still has the focus; let go of it, or Space would open the panel again
+// A toolbar button used with the keyboard still has the focus; let go of it, or Space would open the panel again
 const popPanel = () => {
   if (document.activeElement instanceof HTMLButtonElement) document.activeElement.blur()
   popUIPanelAction()

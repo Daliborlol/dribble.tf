@@ -1,6 +1,6 @@
 import axios from 'axios'
 
-import { beginDemoLoad, downloadFileAction, openDemoFileAction } from '@zus/actions'
+import { beginDemoLoad, downloadFileAction, openDemoFileAction, restoreBoard } from '@zus/actions'
 import { replaceDemoPageUrl } from '@utils/matchLink'
 import { clearNotice, reportError, showStatus } from '@utils/notice'
 import { getLeftTick, readRecentDemo } from '@utils/recentDemos'
@@ -201,6 +201,7 @@ export const loadUrlDemoAction = async (
     if (load.aborted) return null
     console.error('[url-demo] failed to download demo', error)
     reportUrlDemoError(describeRequestError(error, request.url), request.demoId)
+    restoreBoard()
     return null
   }
 

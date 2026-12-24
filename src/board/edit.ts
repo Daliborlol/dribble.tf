@@ -159,6 +159,18 @@ export const forgetSteps = () => {
   show()
 }
 
+/** Keeps the steps for a map that may come back. The returned function brings them back once they are forgotten. */
+export const rememberSteps = () => {
+  const [ofBoard, undo, redo] = [board, undoSteps, redoSteps]
+  return () => {
+    // Joining or leaving a session changes the board, and steps on the same map were never forgotten
+    if (board !== ofBoard || undoSteps.length > 0 || redoSteps.length > 0) return
+    undoSteps = undo
+    redoSteps = redo
+    show()
+  }
+}
+
 //
 // ─── IN A SESSION ───────────────────────────────────────────────────────────────
 //

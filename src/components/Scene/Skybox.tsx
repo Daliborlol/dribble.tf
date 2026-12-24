@@ -131,10 +131,20 @@ export const Skybox = (props: SkyboxProps) => {
         textureRef.current = skyboxTexture
         scene.background = showBackgroundRef.current ? skyboxTexture : null
 
+        // A context lost again right after a restore makes the generator throw halfway, and the renderer would go on
+        // drawing into its target: always put the old one back, and leave the environment to the restore that comes.
+        if (gl.getContext().isContextLost()) return
+        const target = gl.getRenderTarget()
+        const autoClear = gl.autoClear
         // The target is what has to be disposed later: disposing its texture frees nothing. The generator holds a
         // second target of the same size (24 to 96 MB), so it goes right away.
         pmrem = new THREE.PMREMGenerator(gl)
-        environmentTarget = pmrem.fromCubemap(skyboxTexture)
+        try {
+          environmentTarget = pmrem.fromCubemap(skyboxTexture)
+        } finally {
+          gl.setRenderTarget(target)
+          gl.autoClear = autoClear
+        }
         scene.environment = environmentTarget.texture
         pmrem.dispose()
         pmrem = null

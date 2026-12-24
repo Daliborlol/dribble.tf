@@ -812,7 +812,8 @@ class DemoViewer extends Component<DemoViewerProps> {
     const { settings } = this.state
     const { demo, map } = this.props
     // Not the demo itself: React and the DOM keep the props of an earlier render, some for as long as the page is open.
-    // The parts that are given the demo have it in their key.
+    // The parts that are given the demo, or that the Highlander switch can mount while one is shown, have it in their
+    // key (see HighlanderScene).
     const demoId = demo?.id ?? 0
     // Cap Retina/high-density DPR so fill-rate does not erase later draw-call wins.
     const canvasDpr =
@@ -962,7 +963,7 @@ class DemoViewer extends Component<DemoViewerProps> {
             </ErrorBoundary>
           )}
 
-          <ErrorBoundary name="Highlander HUD" notify resetKey={demoId}>
+          <ErrorBoundary key={`highlander-${demoId}`} name="Highlander HUD" notify>
             <HighlanderHud />
           </ErrorBoundary>
 

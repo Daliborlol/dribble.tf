@@ -336,7 +336,10 @@ const RELEASE_REPLACED_DEMO_MS = 2000
  * (extras off, skipped, failed or not ready yet). The rest is small enough to wait for a garbage collection.
  */
 const releaseReplacedDemo = (replaced: AsyncParser | undefined) => {
-  if (replaced) setTimeout(() => replaced.releaseProjectileCache(NO_PROJECTILES), RELEASE_REPLACED_DEMO_MS)
+  if (!replaced) return
+  setTimeout(() => {
+    if (useInstance.getState().parsedDemo !== replaced) replaced.releaseProjectileCache(NO_PROJECTILES)
+  }, RELEASE_REPLACED_DEMO_MS)
 }
 
 export const loadSceneFromDemoAction = async (parsedDemo: AsyncParser, load?: AbortSignal) => {

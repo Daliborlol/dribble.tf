@@ -14,12 +14,14 @@ import React, { useEffect, useState } from 'react'
 import { useInstance, useStore } from '@zus/store'
 import { useIsMobile } from '@utils/hooks'
 import { cn } from '@utils/styling'
+import { useHlSetting } from '@highlander/extras/hooks'
 import { HUD_LAYOUT } from '@highlander/objectives/layout'
 
 const MESSAGE_MS = 8000
 const FADE = 'opacity 400ms ease'
+const MAX_WIDTH = '28rem'
 /** Up to the objective HUD: its half width, the notice's own 4 rem and a gap. At least 200 px, to stay readable. */
-const MAX_WIDTH = `min(28rem, max(200px, calc(50vw - ${HUD_LAYOUT.objectiveWidth / 2}px - 4.5rem)))`
+const MAX_WIDTH_BESIDE_HUD = `min(${MAX_WIDTH}, max(200px, calc(50vw - ${HUD_LAYOUT.objectiveWidth / 2}px - 4.5rem)))`
 
 // A number per loaded demo (0 without one), so the store selector returns a primitive (contract rule
 // 1.6.4) that still changes when another demo loads: the notice shows again even when its text repeats.
@@ -41,6 +43,8 @@ export const MapNotice = React.memo(() => {
   const folder = useInstance(s => s.mapStatus.folder)
   const demoId = useInstance(s => demoLoadId(s.parsedDemo))
   const isMobile = useIsMobile()
+  const enabled = useHlSetting<boolean>('enabled')
+  const objectiveHud = useHlSetting<boolean>('hud.objective')
 
   const message =
     state === 'missing'
@@ -74,7 +78,7 @@ export const MapNotice = React.memo(() => {
         )}
         style={{
           marginTop: isMobile ? HUD_LAYOUT.mobileNoticeTop : undefined,
-          maxWidth: isMobile ? undefined : MAX_WIDTH,
+          maxWidth: isMobile ? undefined : enabled && objectiveHud ? MAX_WIDTH_BESIDE_HUD : MAX_WIDTH,
           opacity: visible ? 1 : 0,
           transition: FADE,
           pointerEvents: visible ? 'auto' : 'none',

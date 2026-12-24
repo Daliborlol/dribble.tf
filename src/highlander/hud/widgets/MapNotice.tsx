@@ -45,9 +45,11 @@ export const MapNotice = React.memo(() => {
   const isMobile = useIsMobile()
   const enabled = useHlSetting<boolean>('enabled')
   const objectiveHud = useHlSetting<boolean>('hud.objective')
-  // Without extras the objective HUD never draws; while they load it keeps its room, so the notice does not reflow
+  // Without a demo or its extras the objective HUD never draws; while they load it keeps its room, so the notice does
+  // not reflow
   const extrasStatus = useExtrasStatus()
-  const besideHud = enabled && objectiveHud && extrasStatus !== 'error' && extrasStatus !== 'disabled'
+  const besideHud =
+    enabled && objectiveHud && demoId > 0 && extrasStatus !== 'error' && extrasStatus !== 'disabled'
 
   const message =
     state === 'missing'

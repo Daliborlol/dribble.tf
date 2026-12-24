@@ -28,7 +28,8 @@ export const TogglePanel = (props: TogglePanelProps) => {
   const panelRef = useRef<HTMLDivElement>(null)
   const wasOpen = useRef(isOpen)
 
-  // A closed panel gives the keyboard back to the canvas, whatever closed it
+  // A closed panel gives the keyboard back to the canvas, whatever closed it. Only a toolbar button that was used with
+  // the keyboard keeps it, so that it opens the panel again.
   useEffect(() => {
     const hasClosed = wasOpen.current && !isOpen
     wasOpen.current = isOpen
@@ -162,6 +163,7 @@ export type TogglePanelButtonProps = {
   active?: boolean
 } & React.ButtonHTMLAttributes<HTMLButtonElement>
 
+// Not marked data-toggle-panel: after a click the canvas has the keyboard, so Space pauses with the panel open
 export const TogglePanelButton = (props: TogglePanelButtonProps) => {
   const { children, className, label, active, ...otherProps } = props
   const isMobile = useIsMobile()
@@ -172,7 +174,6 @@ export const TogglePanelButton = (props: TogglePanelButtonProps) => {
       aria-label={label}
       aria-pressed={active}
       title={label}
-      data-toggle-panel
       className={cn(
         'flex items-center justify-center rounded-xl bg-pp-panel/75 transition-all hover:scale-110 hover:invert active:scale-95',
         isMobile ? 'mr-1.5 h-11 w-11' : 'mr-2 h-9 w-9',

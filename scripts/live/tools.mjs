@@ -125,6 +125,12 @@ export default async ({ open, ready, until, check, log, shot, sleep }) => {
     return window.__dribble.goToTick(tick)
   }, TICK)
   await page.evaluate(() => window.__dribble.hl.waitReady())
+  // A press waits a second for the map too, and with an asset pack that takes longer after the start
+  await until(
+    () => run(page, ({ useInstance }) => useInstance.getState().threeScene.controls.treesReady),
+    'a map to draw on',
+    40_000
+  )
   await page.route(/assets\/BoardTools/, async route => {
     await sleep(300)
     await route.continue()

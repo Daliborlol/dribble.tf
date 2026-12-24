@@ -58,6 +58,10 @@ Run big builds under the shared lock (`flock <lock> ...`, called directly) and c
   whenever the VPK fingerprint is the same, so `--force --stages maps` keeps the model items. After a generator
   bump they are kept with a warning naming the stages to rebuild; built from other VPKs they are dropped, again
   with a warning.
+- A texture that two stages use is one item. `models` and `viewmodels` reuse the other's when it is at least as large
+  as their own export would be; else they write it again and own it from then on (`foreignItemServes`). Neither makes
+  the other's smaller, so a fresh build and an incremental one end with the same file. What the maps stage wrote always
+  stays, and it writes the props' textures that the models of `models/list.mjs` use too at the cap of that stage.
 - A map without its BSP keeps the entry, the files and the textures an earlier build of the same VPKs gave it, with
   `--force` too, and so does the payload cart of `models/list.mjs`, which comes out of a BSP. The log says `missing;
   kept the previous entry`. An entry from other VPKs cannot stay, so there the build ends with exit 1 before it changes

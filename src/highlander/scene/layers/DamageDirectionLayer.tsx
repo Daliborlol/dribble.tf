@@ -1,5 +1,6 @@
-// Damage direction in POV, after TF2's CHudDamageIndicator (setting pov.damageDirection): a red arc round the middle of
-// the screen on the side a hit on the subject came from, turning with his view and fading.
+// Damage direction in POV (setting pov.damageDirection): a red arc round the middle of the screen on the side a hit on
+// the subject came from, turning with his view and fading. It looks like TF2's CHudDamageIndicator but shows where the
+// shot was fired, not the place the game reports (combat/hurtSource.ts).
 //
 // One arc per attacker, from his latest hit; combat/hurtSource.ts finds where it came from. Only through the subject's
 // own eyes (no chase or death camera). A pure function of the extras, the base caches, tickF and the camera (D12).

@@ -1,4 +1,4 @@
-import { useCallback, useEffect } from 'react'
+import { useCallback, useEffect, useRef } from 'react'
 import keycode from 'keycode'
 import { get } from 'lodash'
 import { isMobile } from 'react-device-detect'
@@ -69,6 +69,7 @@ export const CanvasKeyHandler = () => {
   const { gl } = useThree()
 
   const controls = useStore(state => state.scene.controls)
+  const isTabHeld = useRef(false)
 
   const canvasKeyDown = useCallback(
     (event: KeyboardEvent) => {
@@ -205,6 +206,7 @@ export const CanvasKeyHandler = () => {
             // Shift+Tab is the keyboard's way from the canvas to the toolbar; in flight Shift is the sprint key
             if (event.shiftKey && !document.pointerLockElement) break
             event.preventDefault() // Tab would move the focus away from the canvas
+            isTabHeld.current = true
             useInstance.getState().setScoreboardOpen(true)
             break
         }
@@ -215,11 +217,17 @@ export const CanvasKeyHandler = () => {
     [controls] // eslint-disable-line react-hooks/exhaustive-deps
   )
 
-  // The scoreboard closes on Tab keyup wherever the focus went, and when the window loses focus
+  // The scoreboard closes on Tab keyup wherever the focus went. With the window's focus that keyup is lost, so then
+  // too, but not when a click on the objective HUD opened it.
   const closeScoreboardOnTabUp = useCallback((event: KeyboardEvent) => {
-    if (keycode(event) === 'tab') useInstance.getState().setScoreboardOpen(false)
+    if (keycode(event) !== 'tab') return
+    isTabHeld.current = false
+    useInstance.getState().setScoreboardOpen(false)
   }, [])
-  const closeScoreboard = useCallback(() => useInstance.getState().setScoreboardOpen(false), [])
+  const closeHeldScoreboard = useCallback(() => {
+    if (isTabHeld.current) useInstance.getState().setScoreboardOpen(false)
+    isTabHeld.current = false
+  }, [])
 
   // The canvas gets the focus from code (focusMainCanvas), which would draw the browser's focus ring around the view
   useEffect(() => {
@@ -228,7 +236,7 @@ export const CanvasKeyHandler = () => {
 
   useEventListener('keydown', canvasKeyDown, gl.domElement)
   useEventListener('keyup', closeScoreboardOnTabUp, window)
-  useEventListener('blur', closeScoreboard, window)
+  useEventListener('blur', closeHeldScoreboard, window)
 
   return null
 }

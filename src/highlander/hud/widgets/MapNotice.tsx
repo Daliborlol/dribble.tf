@@ -14,7 +14,7 @@ import React, { useEffect, useState } from 'react'
 import { useInstance, useStore } from '@zus/store'
 import { useIsMobile } from '@utils/hooks'
 import { cn } from '@utils/styling'
-import { useHlSetting } from '@highlander/extras/hooks'
+import { useExtrasStatus, useHlSetting } from '@highlander/extras/hooks'
 import { HUD_LAYOUT } from '@highlander/objectives/layout'
 
 const MESSAGE_MS = 8000
@@ -45,6 +45,9 @@ export const MapNotice = React.memo(() => {
   const isMobile = useIsMobile()
   const enabled = useHlSetting<boolean>('enabled')
   const objectiveHud = useHlSetting<boolean>('hud.objective')
+  // Without extras the objective HUD never draws; while they load it keeps its room, so the notice does not reflow
+  const extrasStatus = useExtrasStatus()
+  const besideHud = enabled && objectiveHud && extrasStatus !== 'error' && extrasStatus !== 'disabled'
 
   const message =
     state === 'missing'
@@ -78,7 +81,7 @@ export const MapNotice = React.memo(() => {
         )}
         style={{
           marginTop: isMobile ? HUD_LAYOUT.mobileNoticeTop : undefined,
-          maxWidth: isMobile ? undefined : enabled && objectiveHud ? MAX_WIDTH_BESIDE_HUD : MAX_WIDTH,
+          maxWidth: isMobile ? undefined : besideHud ? MAX_WIDTH_BESIDE_HUD : MAX_WIDTH,
           opacity: visible ? 1 : 0,
           transition: FADE,
           pointerEvents: visible ? 'auto' : 'none',

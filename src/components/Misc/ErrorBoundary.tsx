@@ -20,7 +20,7 @@ export interface ErrorBoundaryProps {
   notify?: boolean
   /** The children mount again when this changes, e.g. with another demo */
   resetKey?: unknown
-  /** Waits (ms) before the children mount again by themselves, one per failure; then the boundary gives up */
+  /** Waits (ms) before the children mount again by themselves, one per failure; the last one repeats */
   retryDelays?: readonly number[]
   onError?: (error: Error) => void
   /** Runs before the children mount again, e.g. to drop a cached rejection */
@@ -46,8 +46,8 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, { error: Error 
     failed.add(this)
     if (notify) reportFault(this, { name, message: caught.message })
 
-    const delay = retryDelays?.[this.failures++]
-    if (delay !== undefined) this.timer = setTimeout(this.retry, delay)
+    if (!retryDelays?.length) return
+    this.timer = setTimeout(this.retry, retryDelays[Math.min(this.failures++, retryDelays.length - 1)])
   }
 
   componentDidUpdate(prev: ErrorBoundaryProps) {
